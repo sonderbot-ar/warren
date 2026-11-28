@@ -136,3 +136,17 @@ def test_the_command_refuses_an_unknown_ticker_in_one_line(tst, monkeypatch, cap
     monkeypatch.setattr(cli, "get_db_connection", lambda: Conn())
     assert cli.main(["misdated-scan", "--ticker", "ZZZ"]) == 2
     assert capsys.readouterr().err.strip() == "misdated-scan: not in universe.csv: ['ZZZ']"
+
+
+def test_a_two_year_candidate_proposes_the_year_two_back(company, monkeypatch):
+    # backlog #623: 2014's figure filed again for 2016, with 2015 and 2014 not equal in the 10-K
+    monkeypatch.setattr(universe, "load_universe", lambda: [universe.UniverseCompany("TST")])
+    listing(monkeypatch)
+    f2014 = ("0000000123-15-000001", "2015-02-26")
+    add(company, 2014, -320, f2014)
+    add(company, 2016, -320, F2016)
+    [result] = mf.scan(company, LATE)
+    [(candidate, listed)] = result.candidates
+    assert (candidate.shift, candidate.stated_fiscal_year, listed) == (2, 2014, None)
+    template = mf.scan_lines(result)[1].split("add: ", 1)[1]
+    assert template.startswith(f"TST,{ITEM},2016,{F2016[0]},2014,")

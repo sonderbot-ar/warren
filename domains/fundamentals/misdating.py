@@ -11,24 +11,36 @@ annual figure for: an amendment of the same year's report (a 10-K/A that re-file
 P&G's 0000080424-20-000059 and Exxon's 0001193125-11-050134 do) is a copy, not a second source,
 so it does not corroborate.
 
+The same column can also land two years off (backlog #623 item 1): Y's figure is exactly the one
+filed earlier for Y-2, and the filing gives neither Y-2 nor Y-1 an equal figure (one equal for
+Y-1 too is a figure repeated year after year, not a moved column). A 10-K's three years put a
+comparative at most two years off (three years of income statement and of cash flows,
+Regulation S-X 3-02), so no wider shift is tried. A fact with both shapes is proposed once, at
+one year back: there the earlier Y-1 and Y-2 figures were equal too, and the nearer year is where
+a reader looks first (a tie-break, not a likelihood).
+
 This module finds that shape in the facts as known on a date and proposes each hit as a
-candidate. It never leaves a figure out: only the filing's own text can say the year is wrong, so
-a person reads it and, if it names Y-1, adds a row to the list. A candidate can appear on one
-date and go away on a later one, when a later filing gives the year the same figure.
+candidate. It never leaves a figure out: only the filing's own text can say the year is wrong,
+so a person reads it and, if it names the earlier year, adds a row to the list. A candidate can
+appear on one date and go away on a later one, when a later filing gives the year the same
+figure.
 
 On the snapshot of nov.27.2026 the shape alone gives 27 hits over the eight companies; 25 are
 true repeats of rounded figures (J&J's amortization of 1,200M two years running) or a filing
 repeating itself. With the conditions it finds the two listed rows and nothing else on the first
 of every month from 2009 to 2026, but the conditions were fitted on those two errors, so that is
-in sample by construction: a tripwire, not a measured detector. It misses a misdated figure a
+in sample by construction: a tripwire, not a measured detector. Two years back, the shape alone
+gives 8 hits on that snapshot and none pass the conditions. It misses a misdated figure a
 later filing repeats (staff also name "context dates carried over from a prior period's filing"),
-a figure moved two years or moved and revised, and quarters and balances.
+a figure moved three years or more, or moved and revised, and quarters and balances.
 """
 
 import sqlite3
 from collections import defaultdict
 from dataclasses import dataclass
 from datetime import date
+
+SHIFTS = (1, 2)  # years back; a 10-K's three-year statements put a comparative at most two off
 
 QUERY = """
 SELECT f.xbrl_concept, f.fiscal_year, f.value, f.accession_no, f.form, f.filed_at,
@@ -49,13 +61,14 @@ class MisdatingCandidate:
     accession_no: str  # the filing that gives Y the figure
     form: str
     filed_at: str
-    prior_accession_no: str  # the earliest earlier filing that gave Y-1 the same figure
+    prior_accession_no: str  # the earliest earlier filing that gave Y-shift the same figure
     prior_filed_at: str
+    shift: int = 1  # how many years back the same figure was filed: 1 or 2 (backlog #623)
 
     @property
     def stated_fiscal_year(self) -> int:
         """The year to look for in the filing's text: the one the same figure was filed for."""
-        return self.fiscal_year - 1
+        return self.fiscal_year - self.shift
 
 
 def misdating_candidates(
@@ -77,41 +90,60 @@ def misdating_candidates(
         )
     found: dict[tuple, MisdatingCandidate] = {}
     for (name, tag, year), same_year in rows.items():
-        year_before = rows.get((name, tag, year - 1), [])
         for row in same_year:
-            value, accession = row["value"], row["accession_no"]
-            if value == 0:
+            if row["value"] == 0:
                 continue
-            earlier = sorted(
-                (p for p in year_before if p["value"] == value and p["filed_at"] < row["filed_at"]),
-                key=lambda p: (p["filed_at"], p["accession_no"]),
-            )
-            if not earlier:
-                continue
-            if any(p["accession_no"] == accession and p["value"] == value for p in year_before):
-                continue  # the filing states both years: a true repeat
-            own_report = report_year[accession]
-            if any(
-                o["accession_no"] != accession
-                and o["value"] == value
-                and report_year[o["accession_no"]] != own_report
-                for o in same_year
-            ):
-                continue  # a filing on another year gives this year the same figure: corroborated
-            key = (name, tag, year, accession)
-            found.setdefault(
-                key,
-                MisdatingCandidate(
-                    ticker=ticker,
-                    canonical_name=name,
-                    xbrl_concept=tag,
-                    fiscal_year=year,
-                    value=value,
-                    accession_no=accession,
-                    form=row["form"],
-                    filed_at=row["filed_at"],
-                    prior_accession_no=earlier[0]["accession_no"],
-                    prior_filed_at=earlier[0]["filed_at"],
-                ),
-            )
+            for shift in SHIFTS:
+                earlier = _shifted_match(rows, report_year, name, tag, year, row, shift)
+                if earlier is None:
+                    continue
+                found.setdefault(
+                    (name, tag, year, row["accession_no"]),
+                    MisdatingCandidate(
+                        ticker=ticker,
+                        canonical_name=name,
+                        xbrl_concept=tag,
+                        fiscal_year=year,
+                        value=row["value"],
+                        accession_no=row["accession_no"],
+                        form=row["form"],
+                        filed_at=row["filed_at"],
+                        prior_accession_no=earlier["accession_no"],
+                        prior_filed_at=earlier["filed_at"],
+                        shift=shift,
+                    ),
+                )
+                break  # one candidate per fact, at the nearer year (module docstring)
     return [found[k] for k in sorted(found)]
+
+
+def _shifted_match(
+    rows: dict, report_year: dict, name: str, tag: str, year: int, row: sqlite3.Row, shift: int
+) -> sqlite3.Row | None:
+    """The earliest earlier filing that gave year - `shift` the row's figure, when the row has
+    the misdated shape at that shift (module docstring); otherwise None."""
+    value, accession = row["value"], row["accession_no"]
+    target = rows.get((name, tag, year - shift), [])
+    earlier = sorted(
+        (p for p in target if p["value"] == value and p["filed_at"] < row["filed_at"]),
+        key=lambda p: (p["filed_at"], p["accession_no"]),
+    )
+    if not earlier:
+        return None
+    # the filing states the figure for the shifted year (or, two years back, for the year
+    # between too): a true repeat of a figure, not a column under the wrong year
+    for between in range(1, shift + 1):
+        if any(
+            p["accession_no"] == accession and p["value"] == value
+            for p in rows.get((name, tag, year - between), [])
+        ):
+            return None
+    own_report = report_year[accession]
+    if any(
+        o["accession_no"] != accession
+        and o["value"] == value
+        and report_year[o["accession_no"]] != own_report
+        for o in rows[(name, tag, year)]
+    ):
+        return None  # a filing on another year gives this year the same figure: corroborated
+    return earlier[0]
