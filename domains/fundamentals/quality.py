@@ -307,11 +307,13 @@ class QualityReport:
             "An annual figure a filing gives year Y that is exactly the figure filed earlier for "
             "Y-1 under the same tag, where the filing gives Y-1 no equal figure and no other "
             "filing gives Y that figure: the shape of the two misdated Coca-Cola figures "
-            "(backlog #610). Every mapped flow is scanned, optional items too. Nothing is left "
-            "out on this basis: check the filing's text for the year it gives the figure, and if "
-            "it names Y-1, add a row to `domains/analysis/misdated_facts.csv` "
-            "(`python -m domains.analysis misdated-scan` compares). Missed: a figure a later "
-            "filing repeats, one moved two years or revised, quarters and balances. A candidate "
+            "(backlog #610). The same is checked two years back, for Y-2, where the filing gives "
+            "neither Y-2 nor Y-1 an equal figure (backlog #623). Every mapped flow is scanned, "
+            "optional items too. Nothing is left out on this basis: check the filing's text for "
+            "the year it gives the figure, and if it names the earlier year, add a row to "
+            "`domains/analysis/misdated_facts.csv` (`python -m domains.analysis misdated-scan` "
+            "compares). Missed: a figure a later filing repeats, one moved three years or more "
+            "or revised, quarters and balances. A candidate "
             "can go away on a later date, when a later filing gives the year the same figure.",
             "",
         ]

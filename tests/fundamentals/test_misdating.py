@@ -195,3 +195,85 @@ def test_a_fact_with_no_fiscal_year_is_skipped(ko_shape):
         "UPDATE financial_facts SET fiscal_year = NULL WHERE accession_no = ?", (FY2016_10K[0],)
     )
     assert found(ko_shape) == []
+
+
+# Two years back (backlog #623 item 1): 2014's figure in the FY2014 10-K filed again for 2016 in
+# the FY2016 10-K, which gives 2014 and 2015 no equal figure.
+FY2014_10K = ("0000000123-15-000001", "2015-02-26")
+
+
+@pytest.fixture
+def two_back(ingested):
+    conn, _ = ingested
+    add(conn, 2014, -320, FY2014_10K)
+    add(conn, 2016, -320, FY2016_10K)
+    return conn
+
+
+def test_the_coca_cola_shape_is_one_year_back(ko_shape):
+    [c] = misdating_candidates(ko_shape, TEST_CIK, LATE)
+    assert c.shift == 1
+
+
+def test_a_figure_two_years_back_is_found(two_back):
+    [c] = misdating_candidates(two_back, TEST_CIK, LATE)
+    assert (c.fiscal_year, c.shift, c.stated_fiscal_year) == (2016, 2, 2014)
+    assert (c.accession_no, c.prior_accession_no, c.prior_filed_at) == (
+        FY2016_10K[0],
+        *FY2014_10K,
+    )
+
+
+def test_found_two_back_when_the_filing_gives_those_years_other_figures(two_back):
+    add(two_back, 2014, -300, FY2016_10K)
+    add(two_back, 2015, -310, FY2016_10K)
+    assert [(c[1], c[3]) for c in found(two_back)] == [(2016, FY2016_10K[0])]
+
+
+def test_not_found_two_back_when_the_filing_also_gives_that_year_the_figure(two_back):
+    add(two_back, 2014, -320, FY2016_10K)
+    assert found(two_back) == []
+
+
+def test_not_found_two_back_when_the_filing_gives_the_year_between_the_figure(two_back):
+    add(two_back, 2015, -320, FY2016_10K)  # 320 for 2015 and 2016 in one 10-K: a repeat
+    # 2016 is not proposed; 2015's figure is, one year back, as before #623
+    assert [(c[1], c[3]) for c in found(two_back)] == [(2015, FY2016_10K[0])]
+
+
+def test_not_found_two_back_when_another_filing_gives_the_year_the_figure(two_back):
+    add(two_back, 2017, -10, FY2017_10K)
+    add(two_back, 2016, -320, FY2017_10K)
+    assert found(two_back) == []
+    assert len(found(two_back, as_of=date(2017, 3, 1))) == 1
+
+
+def test_two_back_the_earlier_figure_must_be_filed_before(ingested):
+    conn, _ = ingested
+    add(conn, 2016, -320, FY2016_10K)
+    add(conn, 2014, -320, ("0000000123-19-000001", "2019-02-21"))
+    assert found(conn) == []
+
+
+def test_three_years_back_is_not_scanned(ingested):
+    conn, _ = ingested
+    add(conn, 2013, -320, ("0000000123-14-000001", "2014-02-27"))
+    add(conn, 2016, -320, FY2016_10K)
+    assert found(conn) == []
+
+
+def test_a_fact_with_both_shapes_is_proposed_once_one_year_back(ko_shape):
+    add(ko_shape, 2014, -320, FY2014_10K)
+    by_year = {c.fiscal_year: c for c in misdating_candidates(ko_shape, TEST_CIK, LATE)}
+    assert sorted(by_year) == [2015, 2016]  # 2015 is itself 2014's figure, one year back
+    c = by_year[2016]
+    assert (c.fiscal_year, c.shift, c.stated_fiscal_year) == (2016, 1, 2015)
+    assert c.prior_accession_no == FY2015_10K[0]
+
+
+def test_the_quality_report_names_the_year_two_back(two_back, monkeypatch):
+    monkeypatch.setattr(quality, "FISCAL_YEARS", range(2023, 2025))
+    markdown = build_report(two_back, "TST", as_of=LATE, known_gaps=[]).to_markdown()
+    section = markdown[markdown.index("## Possible misdated figures") :]
+    assert "the same as FY2014 in " + FY2014_10K[0] in section
+    assert "does its text put the figure in 2014?" in section
