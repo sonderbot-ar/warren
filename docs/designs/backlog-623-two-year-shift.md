@@ -2,7 +2,7 @@
 
 Issue: https://github.com/sonderbot-ar/warren/issues/623 (item 1, from the analyst's review of `backlog-613-misdated-scan.md`) · Branch `backlog-623-two-year-shift` · Version v0.10.63 when merged.
 
-Status: In progress (nov.28.2026): Steps 0–2 built, PR open.
+Status: Done (nov.28.2026), merged as v0.10.63 in `59c6061` (PR #643). Step 2 is the real-data check; its results are in this doc (no code of its own).
 
 ## Problem
 
@@ -40,6 +40,7 @@ On the restored snapshot `warren-20261128T052153Z`:
 - **Explainer.** No blockers for Step 1. One for Step 2's exit: "the 8 raw hits are recounted" gave no expected count or place; now it expects 8 and writes the result here. The rest (where `shift` sits, the reading-rules row, months after the snapshot's date, which are simply as of a later day) are answered by the code and the row added.
 - **Analyst, GO.** On the snapshot, with its own copy of the rule and with the branch's code: 8 raw hits, 0 after the conditions, and the 216-month sweep finds only the two Coca-Cola rows, shift 1. Taken: the 8 → 6 → 5 → 0 breakdown in the results, and the in-sample caveat (the 8 raw hits are the whole test set).
 - **Professor, GO.** The SEC reminder does not limit the error to one year; S-X 3-02's three years cap the shift at two. Taken: S-X 3-02 covers cash flows too (Microsoft's interest paid is a cash-flow item); the tie-break is worded as a tie-break, not a likelihood; the docstring keeps "a tripwire, not a measured detector" (shift 2 has never met a real error). Idea, not built: name both years when both shifts match.
+- **Gatekeeper (PR #643), GO.** 55 targeted tests pass, ruff clean, scan on the snapshot matches the results; shift 1 behaves exactly as before; point-in-time unchanged; reading-rules row right; no test removed. Ideas: the status line's Step 2 has no commit (now said above); the quality report's intro could state one rule with a shift.
 
 ## Alternatives considered
 
