@@ -69,6 +69,17 @@ BALANCE_NOTES = (
 )
 # The cost-of-debt note for a company whose interest line is net of swap gains (backlog #542)
 HEDGE_NOTE = "interest_net_of_hedge_gains"
+# The cost-of-debt note for a book rate far from the company's own stated rate (backlog #543)
+STATED_NOTE = "far_from_stated_rate"
+# The cost-of-debt note for a filed figure left out because its filing put it under the wrong
+# year (misdated_facts.csv; backlog #613)
+MISDATED_NOTE = "misdated_fact_left_out"
+# The cost-of-debt notes for charges the year's interest still holds, from interest_caveats.csv
+# (backlog #613 items 2 and 3)
+UNTAGGED_NOTE = "extinguishment_not_tagged"
+RECLASS_NOTE = "hedge_reclass_in_interest"
+CHARGES_NOTES = (UNTAGGED_NOTE, RECLASS_NOTE)
+READ_DIFFERENTLY_NOTE = "run_read_differently"
 # Notes of this module, a closed list
 POINT_NOTES = (
     "run_date",  # the run's own date (the last point of a monthly series), not a month start
@@ -84,10 +95,34 @@ POINT_NOTES = (
     # (interest_caveats.csv), with its own stated effective rate beside; replaces
     # below_risk_free on the years it covers, keeping its params inside (backlog #542)
     HEDGE_NOTE,
+    # cost of debt: the book rate is more than STATED_RATE_GAP from the rate the company states
+    # on its own debt (stated_debt_rates.csv), averaged over the year's two year ends; never on
+    # a year an interest caveat covers, whose note already compares the two (backlog #543)
+    STATED_NOTE,
+    # cost of debt: a filed figure of the year was left out of its interest because the filing
+    # put it under the wrong year (misdated_facts.csv); first among the point's notes, since it
+    # explains a part that is missing. Params fiscal_year, item, value (as filed, signed),
+    # filing (#140 shape), stated_fiscal_year (the year the filing's text gives),
+    # stated_year_value (that year's own figure as known on the run's date, or None),
+    # evidence (the filing's words, English) (backlog #613)
+    MISDATED_NOTE,
+    # cost of debt: the year's interest still holds a charge Warren cannot take out
+    # (interest_caveats.csv): an early payoff charge no annual filing tags, or hedge losses
+    # moved out of other comprehensive income with the payoffs; after any misdated note,
+    # before the others, and only once a cited filing is public on the run's date. Params
+    # fiscal_year, from_fiscal_year, to_fiscal_year, cost_of_debt, evidence_filings, evidence
+    # ([{filing, quote}], public filings only) (backlog #613 items 2 and 3)
+    *CHARGES_NOTES,
 )
 CELL_NOTES = (
     # the run's own cost-of-debt year is one an interest caveat covers (backlog #542)
     HEDGE_NOTE,
+    # the run's own cost-of-debt year is far from the company's stated rate (backlog #543)
+    STATED_NOTE,
+    # the run's own cost-of-debt year still holds a charge an interest caveat names (#613)
+    *CHARGES_NOTES,
+    # the run's own cost-of-debt row differs from today's reading of its year (backlog #618)
+    READ_DIFFERENTLY_NOTE,
     "follows_risk_free",  # terminal growth equals the risk-free rate by the owner's method
     "computed_from_other_cells",  # params inputs: the rows it is computed from
     # a what-if child's cost of debt is the risk-free rate, not a book year (backlog #481)
@@ -299,7 +334,7 @@ def single_cell(singles: Singles, name: str, cell_rows: list):
             "so its history is the risk-free rate's",
         )
         series = _cached(singles, "risk_free", lambda: _risk_free(singles))
-        series = _checked(series, cell_rows)
+        series = _checked(series, cell_rows, reading_versions(singles))
         return Cell(name, cell_rows, [series], None, [note])
     builders = {
         "risk_free": lambda: [_risk_free(singles)],
@@ -312,19 +347,28 @@ def single_cell(singles: Singles, name: str, cell_rows: list):
     }
     if name not in builders:
         return None
-    history = [_checked(s, cell_rows) for s in builders[name]()]
+    history = [_checked(s, cell_rows, reading_versions(singles)) for s in builders[name]()]
     notes = []
     if name == "cost_of_debt":
-        notes = _cost_of_debt_cell_notes(singles, singles.cache.get("hedge_note_used"))
+        notes = _cost_of_debt_cell_notes(singles, singles.cache.get("cost_of_debt_used_notes"))
     return Cell(name, cell_rows, history, None, notes)
 
 
-def _cost_of_debt_cell_notes(singles: Singles, used_hedge_note: Coded | None) -> list[Coded]:
+def _cost_of_debt_cell_notes(singles: Singles, used_point) -> list[Coded]:
     """The `cost_of_debt` cell's notes: `floored_at_risk_free` on a floored what-if, else the
-    used year's caveat note, so a screen showing only the run's figure has it too."""
+    used year's caveat note or its `far_from_stated_rate` (never both), so a screen showing only
+    the run's figure has it too. `used_point` is the used year's point, or None."""
     if (floored := _floored_note(singles)) is not None:
         return [floored]
-    return [used_hedge_note] if used_hedge_note is not None else []
+    if used_point is None:
+        return []
+    # an older run whose row differs from today's reading of its year says so first, so a screen
+    # showing only the run's figure does not read the notes below against today's (backlog #618)
+    marked = _read_differently(
+        used_point, _run_row(singles, "cost_of_debt"), reading_versions(singles)
+    )
+    first = [n for n in marked.notes if n.code == READ_DIFFERENTLY_NOTE]
+    return first + [n for n in marked.notes if n.code in (HEDGE_NOTE, *CHARGES_NOTES, STATED_NOTE)]
 
 
 def _cached(singles: Singles, key: str, build):
@@ -333,35 +377,73 @@ def _cached(singles: Singles, key: str, build):
     return singles.cache[key]
 
 
-def _checked(series, cell_rows):
+def _checked(series, cell_rows, versions: dict):
     """Mark the primary series' used point when its value differs from the run's row (a run
     stored before a filing or a download changed the figure): `run_read_differently`."""
     from domains.analysis.inputs import Series, _fields_of
 
     if not series.primary or not cell_rows or cell_rows[0].value is None:
         return series
-    points = [_read_differently(p, cell_rows[0].value) for p in series.points]
+    points = [_read_differently(p, cell_rows[0].value, versions) for p in series.points]
     return Series(**{**_fields_of(series), "points": points})
 
 
-def _read_differently(p, run_value: float | None):
+def reading_versions(singles: Singles) -> dict:
+    """What the run read with against today, as stored facts, never a cause (backlog #626):
+    `run_rules_version` (the run's stored reading rules version; null on runs stored before
+    v0.9.67, which says nothing, never "the same"), `rules_version` (today's) and
+    `run_concept_map_same` (the run's stored concept map fingerprint equals today's map's;
+    never unknown, since every run stores its map's fingerprint).
+
+    One-sided: different versions or maps mean the reading changed since the run (the gap may
+    still hold a later filing or download too). Equal versions and the same map rule out a change
+    to the versioned code, to `misdated_facts.csv` and to the map, leaving a later filing or
+    download. The version is one number for all the rules, so on a market cell a different
+    version does not say the rules changed that cell. The same params sit on the history cells'
+    copy of `run_read_differently` (`inputs._with_run_reads`)."""
+    if "reading_versions" not in singles.cache:
+        singles.cache["reading_versions"] = run_reading_versions(singles.run)
+    return singles.cache["reading_versions"]
+
+
+def run_reading_versions(run) -> dict:
+    """`reading_versions` for a stored run row (see there)."""
+    from domains.analysis.reading_rules import READING_RULES_VERSION
+    from domains.fundamentals.concepts import concept_map_sha256
+
+    return {
+        "run_rules_version": run["reading_rules_version"],
+        "rules_version": READING_RULES_VERSION,
+        "run_concept_map_same": run["concept_map_sha256"] == concept_map_sha256(),
+    }
+
+
+def _read_differently(p, run_value: float | None, versions: dict):
     """The point with `run_read_differently` added when it is the used one and its value
-    differs from the run's row."""
+    differs from the run's row, with the run's reading versions (`reading_versions`)."""
     from domains.analysis.inputs import Point, _fields
 
     if (
         p.used
-        and run_value is not None
-        and p.value is not None
-        and abs(p.value - run_value) > 1e-9 * max(1.0, abs(run_value))
+        and _differs(p.value, run_value)
+        and not any(n.code == READ_DIFFERENTLY_NOTE for n in p.notes)
     ):
         note = Coded(
-            "run_read_differently",
-            {"period": p.period, "run_value": run_value, "value": p.value},
+            READ_DIFFERENTLY_NOTE,
+            {"period": p.period, "run_value": run_value, "value": p.value, **versions},
             f"the run read {p.period} as {run_value:.6g}, not {p.value:.6g}",
         )
         p = Point(**{**_fields(p), "notes": [*p.notes, note]})
     return p
+
+
+def _differs(value: float | None, run_value: float | None) -> bool:
+    """Both known and further apart than rounding: the run's row was read differently."""
+    return (
+        value is not None
+        and run_value is not None
+        and abs(value - run_value) > 1e-9 * max(1.0, abs(run_value))
+    )
 
 
 # -- market cells -----------------------------------------------------------------------------
@@ -680,14 +762,12 @@ def _cost_of_debt(singles: Singles):
     last_year = max(singles.reader.latest(quarterly=False).fiscal_year, last_quarter.fiscal_year)
     labels = _year_labels(last_year, singles.years, {used_label} if used_label else set())
     points = []
-    singles.cache["hedge_note_used"] = None
+    singles.cache["cost_of_debt_used_notes"] = None
     for label in labels:
         point = _cost_of_debt_point(singles, int(label[2:]), label == used_label)
         if point.used:
-            # the run's own year is covered: a screen showing only the run's figure has the note
-            singles.cache["hedge_note_used"] = next(
-                (n for n in point.notes if n.code == HEDGE_NOTE), None
-            )
+            # a screen showing only the run's figure has the used year's notes too
+            singles.cache["cost_of_debt_used_notes"] = point
         points.append(point)
     return Series("cost_of_debt", "year", "latest", True, None, points)
 
@@ -909,7 +989,114 @@ def _cost_of_debt_point(singles: Singles, year: int, used: bool):
         shown = _run_row(singles, "cost_of_debt") if used else kd
         # `below_risk_free`'s sentence gives the wrong cause here (#542)
         notes = [_hedge_note(singles, caveat, year, shown, period_end, notes)]
+    else:
+        # the run's own row on the used year, as `below_risk_free` compares (product lead, #542)
+        shown = _run_row(singles, "cost_of_debt") if used else kd
+        notes += _stated_rate_note(singles, year, shown, opening, closing)
+    notes = _misdated_notes(singles, year, paid) + _charges_notes(singles, year, shown, kd) + notes
     return Point(label, year, "FY", period_end, kd, used, parts, notes)
+
+
+def _charges_notes(
+    singles: Singles, year: int, kd: float | None, today: float | None
+) -> list[Coded]:
+    """`extinguishment_not_tagged` and `hedge_reclass_in_interest` (backlog #613 items 2 and 3):
+    the year's interest still holds a charge interest_caveats.csv names. Shown only when at
+    least one filing the row cites was filed on or before the run's date (point in time).
+    `kd` is the run's own row on the used year (the point's value otherwise) and `today` the
+    point's value; when they differ (an older run read the year differently) the text gives both,
+    since the run's figure may hold more than the charge named (backlog #618)."""
+    from domains.analysis.interest_caveats import charges_caveats
+
+    notes = []
+    for caveat in charges_caveats(singles.run["ticker"], year):
+        public = [a for a in caveat.accessions if _public_filings(singles, [a])]
+        if not public:
+            continue
+        quotes = caveat.quotes
+        params = {
+            "fiscal_year": year,
+            "from_fiscal_year": caveat.from_fiscal_year,
+            "to_fiscal_year": caveat.to_fiscal_year,
+            "cost_of_debt": kd,
+            "todays_cost_of_debt": today,  # today's reading of the year (backlog #618)
+            "evidence_filings": _public_filings(singles, public),
+            # each public filing with its own words (English), so a run dated before a later
+            # filing never quotes its figure (product lead)
+            "evidence": [{"filing": _filing_of(singles, a), "quote": quotes[a]} for a in public],
+        }
+        what = (
+            "a charge for paying debt off early that no annual filing tags"
+            if caveat.code == UNTAGGED_NOTE
+            else "hedge losses moved out of other comprehensive income with the early payoffs, "
+            "not tagged apart"
+        )
+        text = (
+            f"FY{year}'s interest expense still holds {what}, so Warren cannot take it out "
+            "and this cost of debt reads a little high (interest_caveats.csv)"
+        )
+        if _prints_differently(today, kd):
+            text = (
+                f"FY{year}'s interest expense still holds {what}, so Warren cannot take it out "
+                f"and today's reading, {today:.2%}, reads a little high; this run used "
+                f"{kd:.2%}, read under older rules or before a later filing, "
+                f"{'higher' if kd > today else 'lower'} than today's reading "
+                "(interest_caveats.csv)"
+            )
+        notes.append(Coded(caveat.code, params, text))
+    return notes
+
+
+def _prints_differently(today: float | None, kd: float | None) -> bool:
+    """Both known and different as the note prints them (two decimals of a percentage), so the
+    sentence never calls one figure higher than another it prints the same (backlog #626)."""
+    return today is not None and kd is not None and f"{today:.2%}" != f"{kd:.2%}"
+
+
+def _public_filings(singles: Singles, accessions) -> list[dict]:
+    """The #140 shape of each accession Warren knows was filed on or before the run's date, in
+    the order given; an unknown or later one is left out (backlog #551)."""
+    return [
+        _filing_of(singles, a)
+        for a in accessions
+        if (filed := singles.filings.get(a).filed_at) is not None and filed <= singles.as_of
+    ]
+
+
+def _misdated_notes(singles: Singles, year: int, interest) -> list[Coded]:
+    """`misdated_fact_left_out` (backlog #613): the year's interest left out a filed figure that
+    misdated_facts.csv lists. Fires exactly when the engine left it out for that reason: the
+    year's fact (as known on the run's date) is listed, is not one of the interest's facts, and
+    the interest's method traces it (the cash fallback and the cash-paid path never read it)."""
+    from domains.analysis.math_engine import trace
+    from domains.analysis.misdated_facts import CHECKED_ITEMS, misdated_fact
+
+    notes = []
+    get = singles.history.year(year)
+    for item in CHECKED_ITEMS:
+        fact = get(item)
+        if fact is None or fact in interest.facts or trace(fact) not in interest.method:
+            continue
+        row = misdated_fact(item, fact.fiscal_year, fact.accession_no)
+        if row is None:
+            continue
+        stated = singles.history.year(row.stated_fiscal_year)(item)
+        params = {
+            "fiscal_year": year,
+            "item": item,
+            "value": fact.value,
+            "filing": _filing_of(singles, fact.accession_no),
+            "stated_fiscal_year": row.stated_fiscal_year,
+            "stated_year_value": stated.value if stated is not None else None,
+            "evidence": row.evidence,
+        }
+        text = (
+            f"FY{year}'s {item} ({fact.value:,.0f} as filed in {fact.accession_no}) is left out "
+            f"of the interest: the filing's own text puts it in FY{row.stated_fiscal_year} "
+            "(misdated_facts.csv)"
+        )
+        notes.append(Coded(MISDATED_NOTE, params, text))
+    return notes
 
 
 def _refuse_outside_window(singles: Singles, fiscal_year: int) -> None:
@@ -996,7 +1183,9 @@ def cost_of_debt_notes(
         run_value = _run_row(singles, "cost_of_debt")
         used = None
         if used_year is not None:
-            used = _read_differently(_cost_of_debt_point(singles, used_year, True), run_value)
+            used = _read_differently(
+                _cost_of_debt_point(singles, used_year, True), run_value, reading_versions(singles)
+            )
         year = used_year if fiscal_year is None else fiscal_year
         if year is None:
             point = None
@@ -1004,8 +1193,7 @@ def cost_of_debt_notes(
             point = used
         else:
             point = _cost_of_debt_point(singles, year, False)
-        hedge = next((n for n in used.notes if n.code == HEDGE_NOTE), None) if used else None
-        cell_notes = _cost_of_debt_cell_notes(singles, hedge)
+        cell_notes = _cost_of_debt_cell_notes(singles, used)
     except ConceptsNotSyncedError as e:  # one coded refusal, as `inputs_behind` (backlog #548)
         raise InputsError(str(e), e.code, dict(e.params)) from e
     return CostOfDebtNotes(run_id, year, point, cell_notes)
@@ -1071,11 +1259,7 @@ def _hedge_note(
         "below_risk_free": dict(below[0].params) if below else None,
         # the filings the data file cites for the caveat, each only when Warren knows it was
         # filed on or before the run's date (backlog #551); an unknown accession is left out
-        "evidence_filings": [
-            _filing_of(singles, a)
-            for a in caveat.accessions
-            if (filed := singles.filings.get(a).filed_at) is not None and filed <= singles.as_of
-        ],
+        "evidence_filings": _public_filings(singles, caveat.accessions),
     }
     shown = "this cost of debt" if kd is None else f"this cost of debt ({kd:.2%})"
     if rate:
@@ -1103,6 +1287,131 @@ def _hedge_note(
         f"debt into lower-rate foreign-currency debt, {beside}; a valuation in dollars needs a "
         "dollar cost of debt, and Warren cannot yet separate the two",
     )
+
+
+# How far a year's book cost of debt may sit from the rate the company states on its own debt
+# before the chart says so: one percentage point, a Warren working rule chosen from Coca-Cola's,
+# P&G's and J&J's years (backlog #543 design doc): P&G's quiet years stay within 0.65 points of
+# their two-year-end average, while J&J's hedge-netted years and Coca-Cola's FY2020 and FY2021,
+# whose interest line holds charges for repaying debt early, are 1.4 points or more away. Stated
+# rates are rounded (Coca-Cola's to 0.1%), so a gap of a few tenths says nothing.
+STATED_RATE_GAP = 0.01
+
+
+def _stated_rate_on(singles: Singles, item: str, day: date):
+    """The company's stated rate dated exactly `day` (a year end), as known on `as_of` (the
+    newest filing's version); None when there is none. Each item's facts are read once per
+    answer."""
+    from domains.fundamentals.facts import get_facts
+
+    def read():
+        newest = {}
+        for f in get_facts(singles.conn, singles.run["cik"], [item], singles.as_of):
+            if f.period_start is not None or f.filed_at > singles.as_of:
+                continue
+            kept = newest.get(f.period_end)
+            if kept is None or (f.filed_at, f.accession_no or "") > (
+                kept.filed_at,
+                kept.accession_no or "",
+            ):
+                newest[f.period_end] = f
+        return newest
+
+    return _cached(singles, f"stated_rate:{item}", read).get(day)
+
+
+def _stated_year_end(singles: Singles, rates, total: float, debt: list) -> dict | None:
+    """One year end's stated rate, blended by the debt Warren counted there (`debt`, whose
+    values add up to `total`): the short-term rate on the part `rates.short_rate_covers` names,
+    the long-term rate on the rest, or the long-term rate on all of it when the company states
+    no short-term rate Warren reads. None when the year end has no long-term rate, its debt is
+    not above zero, or a short-term rate is stated for it but not at this year end."""
+    from domains.analysis.stated_debt_rates import SHORT_RATE_COVERS
+
+    if not debt or total <= 0:
+        return None
+    day = max(f.period_end for f in debt)
+    long_rate = _stated_rate_on(singles, rates.long_rate_item, day)
+    if long_rate is None:
+        return None
+    short_rate, short = None, 0.0
+    if rates.short_rate_item is not None:
+        covered = SHORT_RATE_COVERS[rates.short_rate_covers]
+        short = sum(f.value for f in debt if f.canonical_name in covered and f.value > 0)
+        if short > 0:
+            short_rate = _stated_rate_on(singles, rates.short_rate_item, day)
+            if short_rate is None:
+                return None
+    short = min(short, total)
+    rate = fm.blended_rate(
+        long_rate.value,
+        total - short,
+        short_rate.value if short_rate is not None else long_rate.value,
+        short,
+    )
+    return {
+        "period_end": day.isoformat(),
+        "stated_rate": rate,
+        "long_term_rate": long_rate.value,
+        # None: no short-term debt at this year end, or no short-term rate stated (then the
+        # long-term rate stands for all the debt; `short_rate_covers` None says which)
+        "short_term_rate": short_rate.value if short_rate is not None else None,
+        # the share of this year end's debt the short-term rate covers (0 when it covers none)
+        "short_term_share": short / total if short_rate is not None else 0.0,
+        "long_term_rate_filing": _filing_of(singles, long_rate.accession_no),
+        "short_term_rate_filing": (
+            _filing_of(singles, short_rate.accession_no) if short_rate is not None else None
+        ),
+    }
+
+
+def _stated_rate_note(
+    singles: Singles, year: int, kd: float | None, opening: list, closing: list
+) -> list[Coded]:
+    """`far_from_stated_rate` (backlog #543): a year's book cost of debt more than
+    `STATED_RATE_GAP` from the rate the company states on its own debt, averaged over the
+    year's two year ends (the closing one alone when the opening has no stated rate or no debt),
+    each blended by the debt Warren counted there (`_stated_year_end`). Interest over average
+    debt is a flow over the year and a stated rate is a year end's, so the average of both ends
+    is the fairer comparison (analyst, #543). Nothing filed after `as_of`; no number changes."""
+    from domains.analysis.stated_debt_rates import stated_rates_for
+
+    rates = stated_rates_for(singles.run["ticker"])
+    if rates is None or kd is None:
+        return []
+    ends = []
+    for debt in (opening, closing):
+        found = _stated_year_end(singles, rates, sum(f.value for f in debt), debt)
+        if found is not None:
+            ends.append(found)
+    closing_day = max((f.period_end for f in closing), default=None)
+    if not ends or ends[-1]["period_end"] != (closing_day.isoformat() if closing_day else None):
+        return []  # the closing year end is the one the check needs
+    stated = fm.mean([e["stated_rate"] for e in ends])
+    gap = kd - stated
+    if abs(gap) <= STATED_RATE_GAP:
+        return []
+    side = "below" if gap < 0 else "above"
+    return [
+        Coded(
+            STATED_NOTE,
+            {
+                "fiscal_year": year,
+                "cost_of_debt": kd,
+                "stated_rate": stated,
+                "gap": gap,  # cost_of_debt − stated_rate: below zero when the book rate is lower
+                "threshold": STATED_RATE_GAP,
+                "short_rate_covers": rates.short_rate_covers,
+                "year_ends": ends,  # oldest first; one when only the closing year end has a rate
+            },
+            f"the book cost of debt ({kd:.2%}, interest over average book debt) is "
+            f"{abs(gap) * 100:.2f} percentage points {side} the {stated:.2%} the company states "
+            f"on its own debt (weighted average rates, the mean of {len(ends)} year end"
+            f"{'s' if len(ends) > 1 else ''}, blended by the debt Warren counted there): "
+            "something besides interest on the debt is likely inside the interest line, such as "
+            "hedge gains or charges for repaying debt early",
+        )
+    ]
 
 
 def _interest_source(sources: list) -> dict | None:
