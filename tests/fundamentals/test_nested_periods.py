@@ -69,7 +69,7 @@ def test_a_quarter_larger_than_its_nine_months_is_found(ingested):
         "M9",
         250e6,
     )
-    assert c.share == 1.2
+    assert c.multiple == 1.2
 
 
 def test_a_year_smaller_than_a_quarter_in_a_10k_is_found(ingested):

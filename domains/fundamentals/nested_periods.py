@@ -14,6 +14,11 @@ sub-period by their nature. Items that can be a loss or a benefit (operating or 
 tax, net income, discontinued operations, a gain on paying off debt, other interest) are left
 out, and so is `diluted_shares`, a weighted average, where a quarter's average can rightly
 exceed the year's. A negative figure on either side is the sign-flip check's (backlog #280).
+Two tags read here are net (`DepreciationAmortizationAndAccretionNet`, `InterestPaidNet`): a
+quarter of either could in principle go negative, so a clash on one is read with that in mind.
+
+DQC_0108 allows a tolerance from the facts' `decimals`; companyfacts has none, so this has none
+(every excess is listed, a small one in full dollars).
 
 This only lists. It changes no figure, and no run reads it.
 """
@@ -78,7 +83,7 @@ class NestedClash:
     longer: Period
 
     @property
-    def share(self) -> float | None:
+    def multiple(self) -> float | None:
         """The shorter period's figure as a multiple of the longer's (None when that is zero)."""
         return self.shorter.value / self.longer.value if self.longer.value else None
 

@@ -616,12 +616,12 @@ def _nested_clash_line(c: NestedClash, cik: str) -> str:
             return f"{value:,g} {c.unit}"
         return f"{value:,.0f} USD" if close else f"{value / 1e6:,.0f}M"
 
-    share = f"{c.share:.2f} times it" if c.share is not None else "against zero"
+    multiple = f"{c.multiple:.2f} times it" if c.multiple is not None else "against zero"
     return (
         f"- **{c.canonical_name}** ({c.xbrl_concept.split(':', 1)[1]}) in the {c.form} filed "
         f"{c.filed_at} ([{c.accession_no}]({link})): {amount(c.shorter.value)} for "
         f"{c.shorter.label()}, larger than {amount(c.longer.value)} for {c.longer.label()} "
-        f"({share})"
+        f"({multiple})"
     )
 
 
