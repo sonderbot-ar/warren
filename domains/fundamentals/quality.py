@@ -25,6 +25,12 @@ from domains.fundamentals.facts import (
     tag_meaning_changes,
 )
 from domains.fundamentals.misdating import MisdatingCandidate, misdating_candidates
+from domains.fundamentals.quarterly_annuals import (
+    FAR_RATIO,
+    AnnualInQuarterly,
+    AnnualInQuarterlyScan,
+    annual_figures_in_quarterly_filings,
+)
 from domains.fundamentals.schemas import MINUEND_WORDS, Fact
 from domains.fundamentals.universe import FISCAL_YEARS
 from shared_kernel.calendar import last_ended_day
@@ -115,6 +121,8 @@ class QualityReport:
     kept_on_own_tag: list[Fact] = field(default_factory=list)
     # figures that may sit under the wrong fiscal year, every mapped flow (backlog #613 item 1)
     misdating: list[MisdatingCandidate] = field(default_factory=list)
+    # 10-Q annual figures far from the 10-Ks' figure for the year (backlog #646)
+    annual_in_quarterly: AnnualInQuarterlyScan = field(default_factory=AnnualInQuarterlyScan)
 
     @property
     def unexplained(self) -> list[Gap]:
@@ -164,6 +172,9 @@ class QualityReport:
             f"- Tags that changed meaning in a later filing: {len(self.meaning_changes)} "
             "(informational; see below)",
             f"- Possible misdated figures: {len(self.misdating)} (informational; see below)",
+            f"- Annual figures in quarterly filings: {len(self.annual_in_quarterly.figures)}, "
+            f"far from the 10-Ks: {len(self.annual_in_quarterly.findings)} "
+            "(informational; see below)",
             "",
             "## Coverage",
             "",
@@ -318,6 +329,21 @@ class QualityReport:
             "",
         ]
         lines += [_misdating_line(c, self.cik) for c in self.misdating] or ["None."]
+
+        scan = self.annual_in_quarterly
+        lines += [
+            "",
+            "## Annual figures in quarterly filings",
+            "",
+            "Every figure a 10-Q gives dated over a whole fiscal year, beside the figures the "
+            "10-Ks give the same tag and year (backlog #646). A 10-Q reports quarters and the "
+            "year to date, so such a figure is rare. **Far** marks one below half or above "
+            f"{FAR_RATIO:g} times every 10-K figure (same sign): most likely a quarter's figure "
+            "under a full-year date. Every mapped flow is scanned, optional items too. Nothing "
+            "is changed: check the 10-Q's text for the period it gives the figure.",
+            "",
+        ]
+        lines += [_annual_in_quarterly_line(f, self.cik) for f in scan.figures] or ["None."]
         return "\n".join(lines) + "\n"
 
     def _disagreement_lines(self) -> list[str]:
@@ -469,6 +495,7 @@ def build_report(
     report.sign_flips = skipped_sign_flips(conn, company["cik"], names, as_of)
     report.parts_as_whole = skipped_parts_as_whole(conn, company["cik"], names, as_of)
     report.misdating = misdating_candidates(conn, company["cik"], as_of)
+    report.annual_in_quarterly = annual_figures_in_quarterly_filings(conn, company["cik"], as_of)
     report.meaning_changes = _within_years(
         tag_meaning_changes(conn, company["cik"], names, as_of), report.cells
     )
@@ -531,6 +558,25 @@ def _misdating_line(c: MisdatingCandidate, cik: str) -> str:
         f"([{c.accession_no}]({link})), the same as FY"
         f"{c.stated_fiscal_year} in {c.prior_accession_no} (filed {c.prior_filed_at}): does its "
         f"text put the figure in {c.stated_fiscal_year}?"
+    )
+
+
+def _annual_in_quarterly_line(f: AnnualInQuarterly, cik: str) -> str:
+    link = f"{EDGAR_ARCHIVES}/{int(cik)}/{f.accession_no.replace('-', '')}/"
+
+    def amount(value: float) -> str:
+        return f"{value / 1e6:,.0f}M" if f.unit == "USD" else f"{value:,g} {f.unit}"
+
+    annual = "; ".join(
+        f"{amount(a.value)} ({a.accession_no}, filed {a.filed_at}; the 10-Q's is "
+        + (f"{f.value / a.value:.2f} of it)" if a.value else "against zero)")
+        for a in f.annual_figures
+    )
+    return (
+        f"- {'**Far** ' if f.far else ''}**{f.canonical_name}** FY{f.fiscal_year}: "
+        f"{amount(f.value)} ({f.xbrl_concept.split(':', 1)[1]}, {f.period_start} to "
+        f"{f.period_end}) in the {f.form} filed {f.filed_at} ([{f.accession_no}]({link})); "
+        + (f"the 10-Ks give {annual}" if annual else "no 10-K gives the year yet")
     )
 
 
