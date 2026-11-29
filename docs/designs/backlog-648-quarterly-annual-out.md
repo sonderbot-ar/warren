@@ -2,7 +2,7 @@
 
 Issue: https://github.com/sonderbot-ar/warren/issues/648 (from the analyst's review of #646) · Branch `backlog-648-quarterly-annual-out` · Version v0.10.67 when merged.
 
-Status: In review (nov.29.2026). Steps 0 to 3 done, results below; PR open.
+Status: Done (nov.29.2026). Merged as v0.10.67, merge commit `ffb0552` (PR #656), after CI green and a gatekeeper GO. Steps 0 to 3 done, results below.
 
 ## Problem
 
@@ -35,7 +35,7 @@ Terms: the facts layer has two modes, `latest` (the newest version of a period p
   - a 10-Q's quarters are still read; a 10-Q's year-end balance is still read;
   - the left-out figure is listed only once its 10-Q is filed by the date, with its item, year, value, filing and date; the fixture alone lists nothing.
   - a period only a 10-Q gave (its own dates), then a later 10-K on the same dates: the as-filed `first_reported` read gives the 10-K's figure, and before the 10-K the period is not read (analyst, Caterpillar's one real change).
-- Checked: seven of the new tests fail without the rule (the three `latest` reads, the 10-K figure, the own-dates period, the 10-Q/A, the listing); the `first_reported` ones pass either way, as they should (the first version is the 10-K's).
+- Checked: seven of the new tests fail without the rule (the three `latest` reads, the 10-K figure, the own-dates period, the period only a 10-Q gave, the 10-Q/A; corrected after the gatekeeper ran it: the listing test passes either way, since `skipped_quarterly_annuals` filters on the rule itself); the `first_reported` ones pass either way, as they should (the first version is the 10-K's).
 - Exit: `python -m pytest -q`, `ruff check .`, `ruff format --check .` green.
 
 **Step 2. Real data.** On the restored snapshot `warren-20261128T052153Z`:
@@ -74,6 +74,8 @@ Run after Steps 0 to 2 were built on the branch and before the PR, so a finding 
 - **Analyst, GO.** A practitioner never takes a year's flow from a 10-Q; recast years come in an 8-K or the next 10-K. On the snapshot: 10-Q `FY` durations 1, 10-Q/A 0; 10-Q `FY` instants 3,424 and 10-Q/A 31, all kept; no restated year exists only in a 10-Q. Rule on and off, Caterpillar's annual and quarterly amortization are unchanged; the as-filed read is the one change, as the reading-rules row says. `get_reported_facts` has no caller outside `facts.py` and tests, and runs start at 2019, so the Product impact holds. Taken: a test of the one real change (above). Filed as backlog: three direct `financial_facts` reads outside the facts layer that would still see a 10-Q year (none computes a value), and a test for a 10-Q year whose end Warren cannot place.
 - **Professor, GO.** S-X 10-01(c) is the right paragraph (cited from memory; the rule text was not reachable from the run). Taken: the comment at `QUARTERLY_FORMS` now says the twelve months to the quarter a 10-Q may give (10-01(c)(2)) end mid-year, are skipped at ingest, and never meet this rule. Ideas: the literature on XBRL context errors in the lesson; a coded note only if a left-out figure ever becomes a line's.
 - **Front-end lead, OK.** No note now is accepted, on the condition that Step 2 or 3 finds no difference in a line, run row or chart point (it found none; Results). Taken: Q1 and Q10 named in Product impact. Brief edits listed there, made by the front-end team after the merge.
+
+**Gatekeeper, GO** (PR #656). 3,167 passed, 10 skipped, ruff clean, CI green; with the skip turned off, 7 of the 15 new tests fail (list above corrected). Ideas: the 10-Q/A test checks only the `latest` annual read (added to #655).
 
 ## Alternatives considered
 
