@@ -21,7 +21,7 @@ FY2017_10K = ("0000000123-18-000001", "2018-02-23")
 LATE = date(2026, 1, 1)
 
 
-def add(conn, year, value, filing, tag=TAG, period="FY", unit="USD"):
+def add(conn, year, value, filing, tag=TAG, period="FY", unit="USD", form="10-K"):
     accession, filed_at = filing
     start, end = (
         (f"{year}-01-01", f"{year}-12-31")
@@ -34,8 +34,8 @@ def add(conn, year, value, filing, tag=TAG, period="FY", unit="USD"):
     conn.execute(
         "INSERT INTO financial_facts (cik, xbrl_concept, period_start, period_end, fiscal_year, "
         "fiscal_period, value, unit, form, accession_no, filed_at) "
-        "VALUES (?, ?, ?, ?, ?, ?, ?, ?, '10-K', ?, ?)",
-        (TEST_CIK, tag, start, end, year, period, value, unit, accession, filed_at),
+        "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        (TEST_CIK, tag, start, end, year, period, value, unit, form, accession, filed_at),
     )
 
 
@@ -277,3 +277,83 @@ def test_the_quality_report_names_the_year_two_back(two_back, monkeypatch):
     section = markdown[markdown.index("## Possible misdated figures") :]
     assert "the same as FY2014 in " + FY2014_10K[0] in section
     assert "does its text put the figure in 2014?" in section
+
+
+# A filing's year is its own period's (backlog #623 item 4), from `filing_labels`, not the newest
+# year it gives an annual figure for. No fact can end after its filing (migration 0003), so the old
+# guess can only fall short of the own year: a filing whose annual figures are all comparatives,
+# such as a 10-Q that repeats last year's total, or a 10-K whose own-year lines the scan skips.
+Q1_2017_10Q = ("0000000123-17-000005", "2017-05-04")
+
+
+def label(conn, filing, year, form="10-K", period="FY"):
+    accession, filed_at = filing
+    end = {"FY": f"{year}-12-31", "Q1": f"{year}-03-31"}[period] if year is not None else None
+    period = period if year is not None else None
+    conn.execute(
+        "INSERT INTO filing_labels (cik, accession_no, form, filed_at, period_end, "
+        "filed_fiscal_year, filed_fiscal_period, fiscal_year, fiscal_period) "
+        "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        (TEST_CIK, accession, form, filed_at, end, year, period, year, period),
+    )
+
+
+@pytest.fixture
+def repeated_in_a_10q(ko_shape):
+    """The next year's first 10-Q repeats 2016's figure, and gives no other annual figure."""
+    add(ko_shape, 2016, -320, Q1_2017_10Q, form="10-Q")
+    return ko_shape
+
+
+def test_a_10q_on_the_next_year_corroborates(repeated_in_a_10q):
+    label(repeated_in_a_10q, FY2015_10K, 2015)
+    label(repeated_in_a_10q, FY2016_10K, 2016)
+    label(repeated_in_a_10q, Q1_2017_10Q, 2017, form="10-Q", period="Q1")
+    assert found(repeated_in_a_10q) == []  # another year's report gives 2016 the figure
+
+
+def test_without_labels_the_newest_annual_year_is_the_fallback(repeated_in_a_10q):
+    # the guess puts the 10-Q in 2016, the 10-K's year, so neither corroborates the other
+    assert [(c[1], c[3]) for c in found(repeated_in_a_10q)] == [
+        (2016, FY2016_10K[0]),
+        (2016, Q1_2017_10Q[0]),
+    ]
+
+
+def test_a_label_with_no_fiscal_year_is_the_fallback(repeated_in_a_10q):
+    label(repeated_in_a_10q, FY2016_10K, 2016)
+    label(repeated_in_a_10q, Q1_2017_10Q, None, form="10-Q")
+    assert len(found(repeated_in_a_10q)) == 2
+
+
+def test_a_10k_whose_annual_figures_are_all_comparatives(ko_shape):
+    add(ko_shape, 2016, -320, FY2017_10K)  # the FY2017 10-K's only annual figure in the scan
+    assert len(found(ko_shape)) == 2  # the guess puts the FY2017 10-K in 2016
+    label(ko_shape, FY2016_10K, 2016)
+    label(ko_shape, FY2017_10K, 2017)
+    assert found(ko_shape) == []
+
+
+def test_labels_are_read_as_of_the_date(repeated_in_a_10q):
+    label(repeated_in_a_10q, FY2016_10K, 2016)
+    label(repeated_in_a_10q, Q1_2017_10Q, 2017, form="10-Q", period="Q1")
+    # before the 10-Q was public, nothing corroborates the FY2016 10-K's 2016 figure
+    assert [(c[1], c[3]) for c in found(repeated_in_a_10q, as_of=date(2017, 3, 1))] == [
+        (2016, FY2016_10K[0])
+    ]
+
+
+def test_an_amendment_with_its_10k_period_is_still_a_copy(ko_shape):
+    amendment = ("0000000123-17-000002", "2017-02-25")
+    add(ko_shape, 2016, -320, amendment, form="10-K/A")
+    label(ko_shape, FY2016_10K, 2016)
+    label(ko_shape, amendment, 2016, form="10-K/A")
+    assert [c[3] for c in found(ko_shape)] == [FY2016_10K[0], amendment[0]]
+
+
+def test_labels_agreeing_with_the_guess_change_nothing(ko_shape):
+    before = misdating_candidates(ko_shape, TEST_CIK, LATE)
+    label(ko_shape, FY2015_10K, 2015)
+    label(ko_shape, FY2016_10K, 2016)
+    assert misdating_candidates(ko_shape, TEST_CIK, LATE) == before
+    assert len(before) == 1

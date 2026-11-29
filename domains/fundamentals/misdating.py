@@ -6,10 +6,15 @@ information", data quality reminder of 2022-01-14): a filing's annual figure for
 the figure filed earlier for year Y-1 under the same tag, the filing itself gives Y-1 no equal
 figure, and no filing on another year gives Y that figure. A 10-K shows three years of income
 statement (Regulation S-X 3-02), so a true figure is usually given again by the next 10-Ks; one
-only its own filing gives is the suspect. A filing's year is the newest fiscal year it gives any
-annual figure for: an amendment of the same year's report (a 10-K/A that re-files the 10-K, as
-P&G's 0000080424-20-000059 and Exxon's 0001193125-11-050134 do) is a copy, not a second source,
-so it does not corroborate.
+only its own filing gives is the suspect. A filing's year is the fiscal year of its own period
+(`filing_labels`, backlog #310: the latest duration of the form's length that ends by its filing
+date, placed in the same filing calendar as every fact's `fiscal_year`; backlog #623 item 4), so a
+filing whose annual figures are all comparatives (a 10-Q repeating last year's total) is still
+the later year's report; only a filing with no placed label falls back to the newest fiscal year
+it gives any annual figure for. An amendment of the same year's report
+(a 10-K/A that re-files the 10-K, as P&G's 0000080424-20-000059 and Exxon's
+0001193125-11-050134 do) has its 10-K's own period: a copy, not a second source, so it does not
+corroborate.
 
 The same column can also land two years off (backlog #623 item 1): Y's figure is exactly the one
 filed earlier for Y-2, and the filing gives neither Y-2 nor Y-1 an equal figure (one equal for
@@ -50,6 +55,12 @@ WHERE f.cik = ? AND f.filed_at <= ? AND f.fiscal_period = 'FY' AND f.unit = 'USD
   AND f.fiscal_year IS NOT NULL AND c.period_type = 'duration'
 """
 
+# each filing's own fiscal year, as placed when it was ingested (backlog #310, #623 item 4)
+LABELS = """
+SELECT accession_no, fiscal_year FROM filing_labels
+WHERE cik = ? AND filed_at <= ? AND fiscal_year IS NOT NULL
+"""
+
 
 @dataclass(frozen=True)
 class MisdatingCandidate:
@@ -81,13 +92,14 @@ def misdating_candidates(
     company = conn.execute("SELECT ticker FROM companies WHERE cik = ?", (cik,)).fetchone()
     ticker = company[0] if company else cik
     rows: dict[tuple, list[sqlite3.Row]] = defaultdict(list)
-    report_year: dict[str, int] = {}  # a filing's newest fiscal year: the year it reports on
+    newest: dict[str, int] = {}  # a filing's newest annual fiscal year: the fallback
     for row in conn.execute(QUERY, (cik, as_of)):
         rows[(row["canonical_name"], row["xbrl_concept"], row["fiscal_year"])].append(row)
         accession = row["accession_no"]
-        report_year[accession] = max(
-            report_year.get(accession, row["fiscal_year"]), row["fiscal_year"]
-        )
+        newest[accession] = max(newest.get(accession, row["fiscal_year"]), row["fiscal_year"])
+    own = dict(conn.execute(LABELS, (cik, as_of)).fetchall())
+    # the year a filing reports on: its own period's, else the guess (module docstring)
+    report_year = {accession: own.get(accession, year) for accession, year in newest.items()}
     found: dict[tuple, MisdatingCandidate] = {}
     for (name, tag, year), same_year in rows.items():
         for row in same_year:
