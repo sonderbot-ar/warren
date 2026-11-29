@@ -2,7 +2,7 @@
 
 Issue: https://github.com/sonderbot-ar/warren/issues/655 (from the design review of #648 and the PR #656 gatekeeper) · Branch `backlog-655-quarterly-annual-reads` · Version v0.10.68 when merged.
 
-Status: In progress (nov.29.2026). Steps 0 to 3 done and checked on the snapshot; PR open, waiting for CI and the gatekeeper.
+Status: In progress (nov.29.2026). Steps 0 to 3 done and checked on the snapshot (2,764 of 2,764 runs reproduce to the cent, full suite 3,179 passed); PR open, waiting for CI and the gatekeeper.
 
 ## Problem
 
@@ -71,7 +71,7 @@ On the snapshot of nov.29.2026 (`warren-20261129T153808Z`), read with the code b
 
 ## Product impact
 
-None for the brief's questions: no run, number or code changes. The freshness line of a past-events answer (brief questions 10 to 15, the eventos) and the quality report's gap links can only change on a row that does not exist today.
+None for the brief's questions: no run or number changes, and no output is added, renamed or removed. The freshness line of a past-events answer (brief questions 10 to 15, the eventos) and the quality report's gap links can only change on a row that does not exist today.
 
 ## Files to change
 
