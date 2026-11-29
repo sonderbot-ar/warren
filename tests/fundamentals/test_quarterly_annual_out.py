@@ -124,10 +124,37 @@ def test_a_period_only_a_10q_gave_first_reads_the_later_10k(ingested):
     assert [r for r in reported(conn, "revenue", LATE) if r[0] == "2024-01-02"] == []
 
 
-def test_a_10q_amendment_is_left_out_too(ingested):
+@pytest.mark.parametrize("mode", ["latest", "first_reported"])
+@pytest.mark.parametrize("view", ["annual", "quarterly", "reported"])
+def test_a_10q_amendment_is_left_out_too(ingested, before, mode, view):
     conn, _ = ingested
     add(conn, "revenue", 15, filing=("0000000123-25-000011", "2025-05-20", "10-Q/A"))
-    assert annual(conn, "revenue")[2024] == 460
+    read = {"annual": annual, "quarterly": quarters, "reported": reported}[view]
+    assert read(conn, "revenue", mode=mode) == before[(mode, view)]
+
+
+def test_an_unplaced_10q_year_is_kept_until_a_reingest_labels_it(ingested, before):
+    """Backlog #655: the rule follows the label. A 10-Q twelve-month fact whose end Warren
+    cannot place (`fiscal_year` and `fiscal_period` NULL) is kept: the annual and quarterly reads,
+    which read by label, never see it, and the as-filed read lists it as a period of its own.
+    When a re-ingest labels it FY (as `ingest.py` rewrites labels), it is left out of every read
+    with no code change."""
+    conn, _ = ingested
+    add(conn, "revenue", 15, start="2024-01-02", end="2024-12-30", period=None)
+    conn.execute("UPDATE financial_facts SET fiscal_year = NULL WHERE accession_no = ?",
+                 (Q1_2025_10Q[0],))  # fmt: skip
+    assert skipped_quarterly_annuals(conn, TEST_CIK, ["revenue"], LATE) == []
+    assert annual(conn, "revenue") == before[("latest", "annual")]
+    assert quarters(conn, "revenue") == before[("latest", "quarterly")]
+    unplaced = ("2024-01-02", "2024-12-30", 15, Q1_2025_10Q[0])
+    assert reported(conn, "revenue") == sorted([*before[("latest", "reported")], unplaced])
+
+    conn.execute("UPDATE financial_facts SET fiscal_year = 2024, fiscal_period = 'FY' "
+                 "WHERE accession_no = ?", (Q1_2025_10Q[0],))  # fmt: skip
+    [fact] = skipped_quarterly_annuals(conn, TEST_CIK, ["revenue"], LATE)
+    assert (fact.value, fact.accession_no) == (15, Q1_2025_10Q[0])
+    for mode in ("latest", "first_reported"):
+        assert reported(conn, "revenue", mode=mode) == before[(mode, "reported")]
 
 
 def test_a_10k_amendment_is_still_read(ingested):

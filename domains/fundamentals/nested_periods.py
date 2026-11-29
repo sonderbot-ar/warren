@@ -43,6 +43,8 @@ NON_NEGATIVE_ITEMS = (
     "finance_lease_interest",
 )
 
+# Reads a 10-Q's FY figures too, though the facts layer leaves them out (backlog #648): this check
+# audits the pairs one filing gives as stored, whatever is read later (#649, #655).
 QUERY = f"""
 SELECT f.xbrl_concept, f.fiscal_year, f.fiscal_period, f.period_start, f.period_end, f.value,
        f.unit, f.accession_no, f.form, f.filed_at, c.canonical_name

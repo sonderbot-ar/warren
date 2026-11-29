@@ -20,6 +20,7 @@ from domains.fundamentals.facts import (
     MeaningChange,
     get_facts,
     newest_filing_disagreements,
+    not_quarterly_annual_sql,
     skipped_parts_as_whole,
     skipped_sign_flips,
     tag_meaning_changes,
@@ -547,7 +548,7 @@ def _filing_link(conn: sqlite3.Connection, cik: str, fiscal_year: int, period: s
     row = conn.execute(
         "SELECT accession_no FROM financial_facts WHERE cik = ? AND fiscal_year = ? "
         f"AND fiscal_period IN ({', '.join('?' * len(periods))}) AND form IN ('10-K', '10-Q') "
-        "ORDER BY filed_at, accession_no LIMIT 1",
+        f"AND {not_quarterly_annual_sql()} ORDER BY filed_at, accession_no LIMIT 1",
         (cik, fiscal_year, *periods),
     ).fetchone()
     if row is None:
