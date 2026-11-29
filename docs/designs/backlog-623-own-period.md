@@ -2,7 +2,7 @@
 
 Issue: https://github.com/sonderbot-ar/warren/issues/623 (item 4, from the gatekeeper's review of PR #622) · Branch `backlog-623-own-period` · Version v0.10.64 when merged.
 
-Status: In progress (nov.29.2026). Steps 0 and 1 built; Step 2 (real data, no code of its own) done, results below.
+Status: Done (nov.29.2026). Merged as v0.10.64, merge commit `1981d59` (PR #645). Steps 0 to 2 done, results below.
 
 ## Problem
 
