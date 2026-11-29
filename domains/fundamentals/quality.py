@@ -25,6 +25,11 @@ from domains.fundamentals.facts import (
     tag_meaning_changes,
 )
 from domains.fundamentals.misdating import MisdatingCandidate, misdating_candidates
+from domains.fundamentals.nested_periods import (
+    NON_NEGATIVE_ITEMS,
+    NestedClash,
+    nested_period_clashes,
+)
 from domains.fundamentals.quarterly_annuals import (
     FAR_RATIO,
     AnnualInQuarterly,
@@ -123,6 +128,8 @@ class QualityReport:
     misdating: list[MisdatingCandidate] = field(default_factory=list)
     # 10-Q annual figures far from the 10-Ks' figure for the year (backlog #646)
     annual_in_quarterly: AnnualInQuarterlyScan = field(default_factory=AnnualInQuarterlyScan)
+    # a shorter period larger than the longer one it sits in, inside one filing (backlog #649)
+    nested_clashes: list[NestedClash] = field(default_factory=list)
 
     @property
     def unexplained(self) -> list[Gap]:
@@ -175,6 +182,8 @@ class QualityReport:
             f"- Annual figures in quarterly filings: {len(self.annual_in_quarterly.figures)}, "
             f"far from the 10-Ks: {len(self.annual_in_quarterly.findings)} "
             "(informational; see below)",
+            f"- Shorter periods larger than the longer period they sit in, inside one filing: "
+            f"{len(self.nested_clashes)} (informational; see below)",
             "",
             "## Coverage",
             "",
@@ -344,6 +353,21 @@ class QualityReport:
             "",
         ]
         lines += [_annual_in_quarterly_line(f, self.cik) for f in scan.figures] or ["None."]
+
+        lines += [
+            "",
+            "## Shorter periods larger than the longer period they sit in, inside one filing",
+            "",
+            "A quarter or year to date that one filing gives larger than a longer period it lies "
+            "inside, on the same tag and unit (backlog #649; the shape of XBRL US rule DQC_0108). "
+            "These items cannot be negative in any part of a period, so a longer period's figure "
+            "is never smaller: one of the two carries the wrong period or the wrong value. Items: "
+            + ", ".join(NON_NEGATIVE_ITEMS)
+            + ". Every tag is scanned, optional items too, in every filing. Nothing is changed: "
+            "check the filing's text for the two periods.",
+            "",
+        ]
+        lines += [_nested_clash_line(c, self.cik) for c in self.nested_clashes] or ["None."]
         return "\n".join(lines) + "\n"
 
     def _disagreement_lines(self) -> list[str]:
@@ -496,6 +520,7 @@ def build_report(
     report.parts_as_whole = skipped_parts_as_whole(conn, company["cik"], names, as_of)
     report.misdating = misdating_candidates(conn, company["cik"], as_of)
     report.annual_in_quarterly = annual_figures_in_quarterly_filings(conn, company["cik"], as_of)
+    report.nested_clashes = nested_period_clashes(conn, company["cik"], as_of)
     report.meaning_changes = _within_years(
         tag_meaning_changes(conn, company["cik"], names, as_of), report.cells
     )
@@ -577,6 +602,26 @@ def _annual_in_quarterly_line(f: AnnualInQuarterly, cik: str) -> str:
         f"{amount(f.value)} ({f.xbrl_concept.split(':', 1)[1]}, {f.period_start} to "
         f"{f.period_end}) in the {f.form} filed {f.filed_at} ([{f.accession_no}]({link})); "
         + (f"the 10-Ks give {annual}" if annual else "no 10-K gives the year yet")
+    )
+
+
+def _nested_clash_line(c: NestedClash, cik: str) -> str:
+    link = f"{EDGAR_ARCHIVES}/{int(cik)}/{c.accession_no.replace('-', '')}/"
+
+    # in millions, unless both round to the same millions: then in full, so the excess shows
+    close = f"{c.shorter.value / 1e6:,.0f}" == f"{c.longer.value / 1e6:,.0f}"
+
+    def amount(value: float) -> str:
+        if c.unit != "USD":
+            return f"{value:,g} {c.unit}"
+        return f"{value:,.0f} USD" if close else f"{value / 1e6:,.0f}M"
+
+    share = f"{c.share:.2f} times it" if c.share is not None else "against zero"
+    return (
+        f"- **{c.canonical_name}** ({c.xbrl_concept.split(':', 1)[1]}) in the {c.form} filed "
+        f"{c.filed_at} ([{c.accession_no}]({link})): {amount(c.shorter.value)} for "
+        f"{c.shorter.label()}, larger than {amount(c.longer.value)} for {c.longer.label()} "
+        f"({share})"
     )
 
 
