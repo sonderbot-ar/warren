@@ -23,9 +23,10 @@ A figure of the other sign is the sign-flip check's (backlog #280). Prior art mi
 XBRL US DQC_0006 checks a period's length against the filing's period focus (both are a year),
 and DQC_0108 a shorter period larger than a longer one inside one filing (15 is smaller).
 
-This only lists. It changes no figure: the annual read keeps Caterpillar's 76M (by a tie-break
-between two periods with one end date, `facts._one_per_period`; leaving 10-Q annual facts out of
-the read is a separate change to the selection rule).
+This only lists, from the stored rows. Since backlog #648 every figure it lists is also left out
+of every read (`facts.is_quarterly_annual`), so the annual read takes the year from the 10-Ks
+by rule, not by the tie-break between two periods with one end date that kept Caterpillar's 76M
+before (`facts._one_per_period`).
 """
 
 import sqlite3
