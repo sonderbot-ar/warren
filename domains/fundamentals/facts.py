@@ -133,6 +133,12 @@ def _rows_by_period(
 # Warren's label for the fact's own dates (`ingest.label_fact`), not the filing's `fp`: `FY` is a
 # year ending at a fiscal year end. The twelve months to the quarter a 10-Q may also give (S-X
 # 10-01(c)(2)) end mid-year, are skipped at ingest as `non_ytd_duration`, and never meet this rule.
+# The rule follows the label, and every re-ingest rewrites the label (`ingest.py`, `DO UPDATE SET
+# fiscal_year, fiscal_period`), so a calendar change can move a row in or out with no code change
+# and no new reading-rules version (backlog #655). A 10-Q twelve-month fact whose end Warren cannot
+# place (`fiscal_period` NULL) is kept: nothing says it is a year; the annual and quarterly reads,
+# which read by label, never see it, and the as-filed read lists it as a period of its own.
+# Reads that go to the table directly use `not_quarterly_annual_sql`, the same rule in SQL.
 QUARTERLY_FORMS = ("10-Q", "10-Q/A")
 
 
@@ -142,6 +148,17 @@ def is_quarterly_annual(row: sqlite3.Row) -> bool:
         row["form"] in QUARTERLY_FORMS
         and row["fiscal_period"] == "FY"
         and row["period_start"] is not None
+    )
+
+
+def not_quarterly_annual_sql(alias: str = "") -> str:
+    """The SQL condition true for every row `is_quarterly_annual` keeps, for reads that go to
+    `financial_facts` directly (backlog #655). `IS 'FY'`, not `= 'FY'`: a row with no label is
+    kept, as the Python rule keeps it, not dropped by a NULL. `form` is NOT NULL by schema."""
+    p = f"{alias}." if alias else ""
+    forms = ", ".join(f"'{form}'" for form in QUARTERLY_FORMS)
+    return (
+        f"NOT ({p}form IN ({forms}) AND {p}fiscal_period IS 'FY' AND {p}period_start IS NOT NULL)"
     )
 
 
