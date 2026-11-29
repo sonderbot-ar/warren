@@ -2,7 +2,7 @@
 
 Issue: https://github.com/sonderbot-ar/warren/issues/648 (from the analyst's review of #646) · Branch `backlog-648-quarterly-annual-out` · Version v0.10.67 when merged.
 
-Status: In progress (nov.29.2026). Steps 0 to 2 built; design review and Step 3 below.
+Status: In review (nov.29.2026). Steps 0 to 3 done, results below; PR open.
 
 ## Problem
 
@@ -45,11 +45,26 @@ Terms: the facts layer has two modes, `latest` (the newest version of a period p
 - The reported view (`python -m domains.analysis reported --json`) of Caterpillar FY2010, FY2010Q4 and FY2011Q1 on 2011-06-01, 2012-03-01 and 2026-11-28, with the rule on and off.
 - `reproduce --all --rebuild` before (main) and after (this branch): every stored run rebuilds the same.
 
-**Step 3. Fresh runs.** Version 17 makes every company-date's newest baseline "read under older rules" (`fresh_runs.py`). `python -m domains.analysis fresh-runs` builds one new baseline for each under v17, so the app's default run is today's reading; each new run's rows must equal its predecessor's (no figure changes), checked by value per share and every row. Then `reproduce --all` and a new snapshot.
+**Step 3. Fresh runs.** Version 17 makes every company-date's newest baseline "read under older rules" (`fresh_runs.py`). `python -m domains.analysis fresh-runs` builds one new baseline for each under v17, so the app's default run (the newest baseline of a date) is today's reading; each new run's assumptions, outputs and notes must equal those of the v16 run it follows (its predecessor). Any difference stops the merge: it means a path the rule reaches that Step 2 missed, to be explained here and, if a line or note the app shows moves, a coded note first (front-end lead). Then `reproduce --all` and a new snapshot.
 
-## Results
+## Results (nov.29.2026)
 
-(Step 2 and Step 3, filled in below as they run.)
+On the restored snapshot `warren-20261128T052153Z`:
+
+**Step 2.**
+
+- 10-Q and 10-Q/A facts with `fiscal_period = 'FY'` and a start date, mapped or not: 1, Caterpillar's `AmortizationOfIntangibleAssets` of 15M over 2010-01-01 to 2010-12-31 (0001104659-11-027403). By form, `FY` durations are 6,339 in 10-Ks, 102 in 10-K/As, that one in a 10-Q, none in a 10-Q/A. 10-Q `FY` instants (3,424, and 31 in 10-Q/As) are kept.
+- Every read of every Caterpillar item, three frequencies by two modes, on 188 dates (the first of every month from 2011-05 to 2026-11, and 2026-11-28), rule on and off: the annual and quarterly reads are the same on every date. The as-filed read of `amortization_intangibles` differs on every date from 2011-06-01, and nothing else: in both modes the 15M period is gone until the FY2011 10-K (2012-02-21); from then, in `latest` mode the period reads the 10-K's 76M either way, and in `first_reported` mode its first version is now the 10-K's 76M (0001104659-12-011331) instead of the 10-Q's 15M.
+- The reported view (`reported --json`) of Caterpillar FY2010, FY2010Q4 and FY2011Q1 on 2011-06-01, 2012-03-01 and 2026-11-28: byte for byte the same with the rule on and off.
+- `reproduce --all --rebuild`: on main, 1850 of 1850 reproduce to the cent and 1637 rebuild to identical rows; on this branch the same 1850 and the same 1637, line for line, the only difference being the rules version each line names (v16 or v17). The 213 that do not rebuild identically are runs made under older rules, as before.
+
+**Step 3.**
+
+- `fresh-runs`: 914 of 914 company-dates got a v17 baseline (4 minutes). Against the v16 run each one follows: every assumption's value and source, every method text, every output and every run note the same, on 914 of 914.
+- `reproduce --all`: 2764 of 2764 runs reproduce to the cent.
+- New snapshot saved to the project's shared folder.
+
+So no line, run row, chart point or note changes; the front-end lead's condition for no coded note holds.
 
 ## Design review (nov.29.2026)
 
