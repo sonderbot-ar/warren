@@ -2,7 +2,7 @@
 
 Issue: https://github.com/sonderbot-ar/warren/issues/646 (from the analyst's review of PR #645) · Branch `backlog-646-annual-in-10q` · Version v0.10.65 when merged.
 
-Status: In progress (nov.29.2026).
+Status: PR open (nov.29.2026). Steps 0 to 2 done, results below.
 
 ## Problem
 
@@ -38,6 +38,16 @@ Does it reach a number? Checked on the snapshot: no. The annual read (`get_facts
 - Exit: `python -m pytest -q`, `ruff check .`, `ruff format --check .` green.
 
 **Step 2. Real data.** On the restored snapshot: the check for all eight companies as of the latest ended day and on the first of every month from 2009-01 to 2026-12; expected Caterpillar FY2010 amortization, far, from 2011-05-09 on, and nothing else (any other figure is named here with its filing). Count every 10-Q `FY` duration fact in the snapshot (expected: one, analyst) and the `without_10k` count (expected 0). Show the annual read's FY2010 figure on 2011-06-01 is still 76M (unchanged; nothing here changes a read). `reproduce --all` to the cent.
+
+## Results (Step 2, nov.29.2026)
+
+On the restored snapshot `warren-20261128T052153Z`:
+
+- 10-Q and 10-Q/A facts with `fiscal_period = 'FY'` on mapped duration items, any unit: 1, Caterpillar's amortization of 15M (0001104659-11-027403).
+- As of 2026-11-28: Caterpillar 1 figure, 1 far, `without_10k` 0; the other seven companies none. The quality report (`python -m domains.fundamentals report --ticker CAT`) lists it with the three 10-K figures of 76M, each "the 10-Q's is 0.20 of it"; exit 0.
+- On the first of every month from 2009-01 to 2026-12, every company: only that figure, far from 2011-06-01 on (one 10-K to compare until 2012-02-01, two to 2013-02-01, three since), nothing else.
+- The annual read's FY2010 amortization on 2011-06-01 is still 76M (0001104659-11-008938): nothing here changes a read.
+- `reproduce --all`: 1850 of 1850 runs reproduce to the cent. No data was added, so no new snapshot.
 
 ## Design review (nov.29.2026)
 
