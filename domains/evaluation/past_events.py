@@ -27,6 +27,7 @@ from domains.evaluation.cases import CASES_PATH, EVENT_TYPES, Case, cases_sha256
 from domains.evaluation.harness import EvaluationError, label, parse_label, score
 from domains.evaluation.hindsight import Hindsight, against_actuals
 from domains.evaluation.track_record import ITEMS, MIN_QUARTERS, _group_rows
+from domains.fundamentals.facts import not_quarterly_annual_sql
 from domains.fundamentals.universe import coverage_gap, get_universe_company
 from shared_kernel.calendar import CASE_TZ, known_by, last_ended_day
 
@@ -508,8 +509,9 @@ def fundamentals_freshness(conn: sqlite3.Connection, cik: str | None, on: date) 
         "JOIN concepts c ON c.xbrl_concept = f.xbrl_concept "
         "WHERE f.cik = ? AND c.canonical_name = 'revenue' AND f.filed_at <= ? "
         "AND f.form IN ('10-Q', '10-K') AND f.fiscal_year IS NOT NULL "
-        "AND f.period_start IS NOT NULL", (cik, on.isoformat()),
-    ).fetchall()  # fmt: skip
+        f"AND f.period_start IS NOT NULL AND {not_quarterly_annual_sql('f')}",
+        (cik, on.isoformat()),
+    ).fetchall()  # fmt: skip  (a 10-Q's year never marks a quarter reported, backlog #655)
     quarters = [(y, _QUARTER[p]) for y, p in rows if p in _QUARTER]
     at = run[0] if run else None
     when = datetime.fromisoformat(at.replace("Z", "+00:00")) if at else None

@@ -30,7 +30,7 @@ from domains.analysis.runs import code_version, load_assumptions, load_outputs, 
 from domains.analysis.shocks import Shock, shocks_sha256
 from domains.evaluation.cases import CONTROL_OFFSET_DAYS, Case, store_cases
 from domains.evaluation.guidance import GuidanceError, Guide, guard_source_dates, to_shocks
-from domains.fundamentals.facts import get_facts
+from domains.fundamentals.facts import get_facts, not_quarterly_annual_sql
 from domains.fundamentals.schemas import Fact
 from domains.fundamentals.universe import get_universe_company
 from domains.market.store import MarketDataError
@@ -115,7 +115,8 @@ def guard_control_date(conn: sqlite3.Connection, cik: str, case: Case) -> None:
     quarter_end = case.event_date - timedelta(days=CONTROL_OFFSET_DAYS)
     found = conn.execute(
         "SELECT 1 FROM financial_facts WHERE cik = ? AND period_end = ? AND period_start IS NOT "
-        "NULL AND fiscal_period IN ('Q1', 'Q2', 'Q3', 'FY') LIMIT 1",
+        f"NULL AND fiscal_period IN ('Q1', 'Q2', 'Q3', 'FY') AND {not_quarterly_annual_sql()} "
+        "LIMIT 1",  # a 10-Q's year is not a fiscal year end (backlog #655)
         (cik, quarter_end.isoformat()),
     ).fetchone()
     if found is None:

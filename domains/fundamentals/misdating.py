@@ -48,6 +48,8 @@ from datetime import date
 
 SHIFTS = (1, 2)  # years back; a 10-K's three-year statements put a comparative at most two off
 
+# Reads every FY figure, a 10-Q's too, though the facts layer leaves those out (backlog #648):
+# this scan audits stored rows, and a 10-Q repeating last year's total is a candidate (#623, #655).
 QUERY = """
 SELECT f.xbrl_concept, f.fiscal_year, f.value, f.accession_no, f.form, f.filed_at,
        c.canonical_name
