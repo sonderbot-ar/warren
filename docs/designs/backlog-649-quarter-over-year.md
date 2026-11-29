@@ -38,6 +38,15 @@ Warren's fundamentals quality report checks quarters against their year across f
 
 **Step 2. Real data.** On the restored snapshot: the check for all eight companies as of the latest ended day and on the first of every month from 2009-01 to 2026-12. Count the pairs compared and the clashes; read each clash's filing and say what it is (a mis-tag, a scale error, a rounding of a few dollars). If there are many, give the count per item and company and the five largest. `reproduce --all` to the cent.
 
+## Results (Step 2, nov.29.2026)
+
+On the restored snapshot `warren-20261128T052153Z`:
+
+- Facts on the twelve items with a start date: 10,980 (10-Q 7,064, 10-K 3,761, 10-Q/A 102, 10-K/A 53). Nested pairs inside one filing, same tag and unit: 3,134 in 349 filings (Q2 in H1 1,164; Q3 in M9 1,148; Q1, Q2, Q3 and Q4 in FY 201 to 207 each, from the 10-Ks that tag their quarters).
+- Clashes as of 2026-11-28, every company: none. A clash can only appear when its filing is filed and never goes away, so none on any earlier date either; the monthly sweep the plan names adds nothing.
+- The closest pair is a tie, not a clash: Apple's Q3 FY2013 interest expense, 53M, equals its nine months (0001193125-13-300670, and the next year's 10-Q 0001193125-14-277160), since Apple's first bonds were issued in May 2013 and the two earlier quarters had none. Next, Johnson & Johnson and Exxon second-quarter interest at 0.76 to 0.79 of their half years. So the check reads as intended on real data and has nothing to flag today; it guards the next ingest.
+- `reproduce --all`: 1850 of 1850 runs reproduce to the cent. No data was added, so no new snapshot.
+
 ## Alternatives considered
 
 - **Run XBRL US's own DQC rules (Arelle plugin).** The rules are open (Apache 2.0) but run on the filing's XBRL instance, which Warren does not download; Warren keeps the SEC's companyfacts JSON, which has no dimensions. A sibling check on the stored facts reaches the same shape for the items Warren reads, without a new source. The SEC's companyfacts carries only facts without dimensions, so "same concept and dimensions" holds by construction.
