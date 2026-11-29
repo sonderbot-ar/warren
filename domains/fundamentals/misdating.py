@@ -11,8 +11,9 @@ only its own filing gives is the suspect. A filing's year is the fiscal year of 
 date, placed in the same filing calendar as every fact's `fiscal_year`; backlog #623 item 4), so a
 filing whose annual figures are all comparatives (a 10-Q repeating last year's total) is still
 the later year's report; only a filing with no placed label falls back to the newest fiscal year
-it gives any annual figure for. An amendment of the same year's report
-(a 10-K/A that re-files the 10-K, as P&G's 0000080424-20-000059 and Exxon's
+it gives any annual figure for, the old rule kept on purpose for a database ingested before
+labels existed (it can still take a filing of comparatives for a copy). An amendment of the
+same year's report (a 10-K/A that re-files the 10-K, as P&G's 0000080424-20-000059 and Exxon's
 0001193125-11-050134 do) has its 10-K's own period: a copy, not a second source, so it does not
 corroborate.
 

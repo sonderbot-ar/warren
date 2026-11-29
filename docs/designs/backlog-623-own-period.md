@@ -2,7 +2,7 @@
 
 Issue: https://github.com/sonderbot-ar/warren/issues/623 (item 4, from the gatekeeper's review of PR #622) · Branch `backlog-623-own-period` · Version v0.10.64 when merged.
 
-Status: In progress (nov.29.2026). Steps 0 and 1 built; Step 2 below.
+Status: In progress (nov.29.2026). Steps 0 and 1 built; Step 2 (real data, no code of its own) done, results below.
 
 ## Problem
 
@@ -38,6 +38,23 @@ The gatekeeper found nothing of this kind in today's data (the 216 month-starts 
 - Exit: `python -m pytest -q`, `ruff check .`, `ruff format --check .` green.
 
 **Step 2. Real data.** On the restored snapshot: for every company and every filing with annual facts, compare the label's year with the old guess and write the count here (expected: equal for every 10-K and 10-K/A with a label; any difference named with its filing). Count the 10-Qs that give an `FY` figure, and the 10-K/As whose label came from the majority-end fallback. A difference that changes a candidate is written here and read before merging; a difference that changes none is only written here. `misdated-scan` as of the latest day lists exactly Coca-Cola FY2016 and FY2019, "listed", exit 0; `misdating_candidates` on the first of every month from 2009-01 to 2026-12 finds those two and nothing else, or a difference is written here with its filings. `reproduce --all` to the cent (the scan only reads).
+
+## Results (Step 2, nov.29.2026)
+
+On the restored snapshot `warren-20261128T052153Z`:
+
+- Label year against the old guess, for every filing with annual US-dollar flow facts: 137 of 137 10-Ks and 3 of 3 10-K/As equal (Apple 0001193125-10-012091, P&G 0000080424-20-000059 and Exxon 0001193125-11-050134 each share their 10-K's own period end, so none came from the majority-end fallback in a way that moves its year). One 10-Q differs: Caterpillar's Q1 2011 10-Q (0001104659-11-027403), label 2011, guess 2010. Its only annual fact is amortization of intangibles of 15M dated over all of 2010, against 76M in all three 10-Ks that give FY2010; it is most likely the Q1 2010 comparative under a full-year date (a wrong period, not a real annual figure). It equals no other figure, so it changes no candidate. Filed as a backlog issue for the period-length checks.
+- No label of a filing the scan reads lacks a fiscal year; the one label with none (Coca-Cola's 10-Q/A 0000021344-24-000019) has no annual facts.
+- `misdated-scan` (as of 2026-11-27) lists Coca-Cola FY2016 (−320M, 0000021344-17-000009) and FY2019 (+27M, 0000021344-21-000008), both "listed", "none" for the other seven; exit 0.
+- `misdating_candidates` on the first of every month from 2009-01 to 2026-12, every company, with the new code and with the old: the same two rows (FY2016 from 2017-03-01, 118 months; FY2019 from 2021-03-01, 70 months), nothing else.
+- `reproduce --all`: 1850 of 1850 runs reproduce to the cent. No data was added, so no new snapshot.
+
+## Design review (nov.29.2026)
+
+- **Explainer.** Two blockers, both taken. (1) The doc never said what happens to a 10-Q of the same fiscal year as a 10-K: now said in Step 1 (it is on another year than the 10-K whose year it repeats, since no fact ends after its filing). (2) Labels are rebuilt on every ingest from the whole calendar: now said in Step 1's point-in-time bullet (the facts' `fiscal_year` comes from the same rebuild, so no new exposure). Notes taken: the worked example now names its figures; the majority-end fallback is counted in Step 2; the docstring's new text is quoted; what a Step 2 difference means for the merge is said. Not taken: "#623" naming two items is the issue's own numbering, and each doc says which item.
+- **Professor, GO.** The label stands in for the EDGAR required context (`dei:DocumentPeriodEndDate`, EFM 6.5.19–6.5.20, DQC_0036): taken, named in the Problem. A 10-K/A whose period came from the majority-end fallback: counted in Step 2 (none differs from its 10-K). The P&G and Exxon amendment examples stay in the docstring. Not taken: reading `reportDate` for a sample of filings (a new download for a check that agrees with every 10-K's own facts; left as the Alternatives say).
+- **Analyst, GO.** Dating a filing by its own period of report is what a practitioner does; on the eight companies it changes no candidate (its own sweep with the label query stubbed out agrees). Taken: the Caterpillar finding in the results, and a docstring line saying a filing with no placed label keeps the old guess on purpose. The Caterpillar figure's wrong period is a separate issue, not this PR.
+- **Building the tests** showed the gatekeeper's original case cannot occur: the test fixture's insert of a 2017 figure into a 10-K filed in February 2017 was refused by migration 0003's trigger. The Problem section was rewritten around the direction the guess can really go wrong.
 
 ## Alternatives considered
 
