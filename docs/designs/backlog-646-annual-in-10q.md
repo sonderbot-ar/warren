@@ -2,7 +2,7 @@
 
 Issue: https://github.com/sonderbot-ar/warren/issues/646 (from the analyst's review of PR #645) · Branch `backlog-646-annual-in-10q` · Version v0.10.65 when merged.
 
-Status: PR open (nov.29.2026). Steps 0 to 2 done, results below.
+Status: Done (nov.29.2026). Merged as v0.10.65, merge commit `0b67342` (PR #650), after CI green and a gatekeeper GO. Steps 0 to 2 done, results below.
 
 ## Problem
 
