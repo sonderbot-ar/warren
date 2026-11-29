@@ -2,7 +2,7 @@
 
 Issue: https://github.com/sonderbot-ar/warren/issues/649 (from the professor's review of `docs/designs/backlog-646-annual-in-10q.md`) · Branch `backlog-649-quarter-over-year` · Version v0.10.66 when merged.
 
-Status: In progress (nov.29.2026). Steps 0 to 2 done on the branch and the design review taken (below); next, the PR and the gatekeeper.
+Status: Done (nov.29.2026). Merged as v0.10.66 (PR #652, merge `48f94c1`); gatekeeper GO, CI green.
 
 ## Problem
 
