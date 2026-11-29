@@ -348,8 +348,10 @@ class QualityReport:
             "10-Ks give the same tag and year (backlog #646). A 10-Q reports quarters and the "
             "year to date, so such a figure is rare. **Far** marks one below half or above "
             f"{FAR_RATIO:g} times every 10-K figure (same sign): most likely a quarter's figure "
-            "under a full-year date. Every mapped flow is scanned, optional items too. Nothing "
-            "is changed: check the 10-Q's text for the period it gives the figure.",
+            "under a full-year date. Every mapped flow is scanned, optional items too. Every "
+            "figure listed here is left out of every read, annual, quarterly and as filed, "
+            "since backlog #648 (the year is read from the 10-Ks): check the 10-Q's text for "
+            "the period it gives the figure.",
             "",
         ]
         lines += [_annual_in_quarterly_line(f, self.cik) for f in scan.figures] or ["None."]
