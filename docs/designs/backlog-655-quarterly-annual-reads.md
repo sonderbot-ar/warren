@@ -2,7 +2,7 @@
 
 Issue: https://github.com/sonderbot-ar/warren/issues/655 (from the design review of #648 and the PR #656 gatekeeper) · Branch `backlog-655-quarterly-annual-reads` · Version v0.10.68 when merged.
 
-Status: In progress (nov.29.2026). Steps 0 to 3 done and checked on the snapshot (2,764 of 2,764 runs reproduce to the cent, full suite 3,179 passed); PR open, waiting for CI and the gatekeeper.
+Status: Done (nov.29.2026). Merged as v0.10.68, merge commit `8c89256` (PR #658), after CI green and a gatekeeper GO. Steps 0 to 3 done, results below. Gatekeeper suggestion (a wider form list in the parity test) filed as backlog #659.
 
 ## Problem
 
