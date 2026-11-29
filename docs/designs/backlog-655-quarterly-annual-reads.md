@@ -59,7 +59,7 @@ On the snapshot of nov.29.2026 (`warren-20261129T153808Z`), read with the code b
 
 ## Design review (nov.29.2026)
 
-- **Explainer:** restated the plan correctly; 13 gaps. Fixed: the control offset is `CONTROL_OFFSET_DAYS` (50), not 45; `last_filed` is unchanged and why; `_filing_link`'s `[inferred]` and `Q4` details; the mapping of reads and modes to `get_facts`; the fingerprint row is required because `facts.py` and `quality.py` are rules modules and their code changes (the version stays 17, as no run reads a different figure). Left: "brief Q12" is the past-events question in `docs/product/brief.md`; the build plan has no backlog line to update.
+- **Explainer:** restated the plan correctly; 13 gaps. Fixed: the control offset is `CONTROL_OFFSET_DAYS` (50), not 45; `last_filed` is unchanged and why; `_filing_link`'s `[inferred]` and `Q4` details; the mapping of reads and modes to `get_facts`; the fingerprint row is required because `facts.py` and `quality.py` are rules modules and their code changes (the version stays 17, as no run reads a different figure). Fixed too: "brief Q12" now reads questions 10 to 15, the eventos answered from past cases (`docs/product/brief.md`); left: the build plan has no backlog line to update.
 - **Analyst: GO.** The SQL is the exact negation of the Python rule; `IS 'FY'` is needed; no real quarter end is lost for a 52/53-week filer, because every fiscal year end also has its 10-K duration; the 7-day labelling tolerance is why the guard change matters (a 10-Q year dated Dec 31 for Johnson & Johnson would be labelled FY); no other direct read sees values. Taken: the alias `f` in the freshness query, the Step 4 listing, a comment on why year-end balances stay in the link test.
 - **Professor: GO.** Taken: Rule 10-01(c)'s optional trailing twelve months, stated in the Problem. Lesson: Debreceny et al. (2010, *JAPP* 29(3), 296–306) and Du, Vasarhelyi and Zheng (2013, *JIS* 27(1), 61–78) support "XBRL errors were common in the first years" (calculation errors, about a quarter of early filings; over 4,000 errors by more than 1,000 filers), not a claim about period errors in particular; checked from search snippets only, the publishers' pages could not be reached from the run.
 
@@ -71,7 +71,7 @@ On the snapshot of nov.29.2026 (`warren-20261129T153808Z`), read with the code b
 
 ## Product impact
 
-None for the brief's questions: no run, number or code changes. The freshness line of a past-events answer (brief Q12) and the quality report's gap links can only change on a row that does not exist today.
+None for the brief's questions: no run, number or code changes. The freshness line of a past-events answer (brief questions 10 to 15, the eventos) and the quality report's gap links can only change on a row that does not exist today.
 
 ## Files to change
 
