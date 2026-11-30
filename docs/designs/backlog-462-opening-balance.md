@@ -2,7 +2,7 @@
 
 Issue: https://github.com/sonderbot-ar/warren/issues/462 (from the #451 analyst) · Branch `backlog-462-opening-balance` · Version v0.10.73 when merged.
 
-Status: In progress (nov.30.2026).
+Status: Done (nov.30.2026), merged in `a610fe0` (PR #672).
 
 ## Problem
 
