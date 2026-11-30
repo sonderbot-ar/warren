@@ -379,9 +379,13 @@ def is_opening_balance(calendar: list[CalendarEntry], end: date) -> bool:
     That is an opening balance, not a period end: the day a new standard took effect (ASC 842
     leases on 2019-01-01, ASC 606 revenue on 2018-01-01, ASC 326 credit losses on 2020-01-01),
     which a 10-Q shows beside the year end it follows. Placed by the tolerance below it would sit
-    under the year that ended the day before, a balance that year's balance sheet never had. A
-    52/53-week filer's own ends are not month ends, so its dates are never read this way; and an
-    end that is itself in the calendar is a period end, whatever its day.
+    under the year that ended the day before, a balance that year's balance sheet never had.
+
+    Both dates must match the calendar exactly, not within the tolerance. A date that is itself
+    in the calendar is a period end, whatever its day (J&J's FY2011 ended 2012-01-01, Apple's Q2
+    FY2017 on 2017-04-01). A 52/53-week filer that adopts a standard the day after an end that
+    is not a month's last day (J&J on 2018-12-31, Apple on 2019-09-29) is not caught; no mapped
+    tag has such a balance today (backlog #462, design doc).
     """
     if end.day != 1 or any(entry.end == end for entry in calendar):
         return False
