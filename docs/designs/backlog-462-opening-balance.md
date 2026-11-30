@@ -29,7 +29,7 @@ The same shape can come from any standard adopted on the first day of a year: AS
 - `python -m domains.fundamentals ingest --all` from the cache: 0 new facts for every company; XOM "4 without a fiscal period (3 opening balances)", every other company 0 opening balances. A row-by-row compare of `financial_facts` (35,072 rows) before and after: only the three Exxon rows differ, label FY2018 to none, value unchanged; `filing_labels` identical.
 - `get_facts` for Exxon's `operating_lease_liabilities` as of 2020-01-01: annual `[(2018, FY, 2019-01-01, 3.3B)]` before, nothing after; quarterly Q4 2018 likewise.
 - No run reads `operating_lease_liabilities` (no code in `domains/` or `webapp/` names it), and `reported_period("XOM", "FY2018")` gives the same output before and after. `ingest.py` is not in the reading rules' import closure (`reading_rules.rules_modules()`), so the fingerprint and version (17) do not move; the label is data, rewritten by each re-ingest, as for #648.
-- `python -m domains.analysis reproduce --all`: see below.
+- `python -m domains.analysis reproduce --all` after the re-ingest: 2764 of 2764 runs reproduce to the cent.
 
 ## Alternatives considered
 
