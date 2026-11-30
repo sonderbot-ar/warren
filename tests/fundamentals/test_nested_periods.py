@@ -146,6 +146,17 @@ def test_a_negative_figure_on_one_side_only_is_not_compared(ingested):
     assert found(conn) == []
 
 
+def test_a_zero_quarter_inside_a_negative_period_is_not_compared(ingested):
+    """A zero is not below zero, so zero inside a negative figure is a mixed pair: a sign
+    question for #280, not a period one (backlog #653 item 4). A negative zero reads as zero."""
+    conn, _ = ingested
+    add(conn, 0.0, Q3_10Q, Q3)
+    add(conn, -250e6, Q3_10Q, NINE_MONTHS)
+    add(conn, -0.0, FY_10K, Q3)
+    add(conn, -250e6, FY_10K, YEAR)
+    assert found(conn) == []
+
+
 def test_two_negative_figures_that_nest_by_size_are_not_found(ingested):
     """Caterpillar's flipped 10-Q/A shape: Q2 -10,036M inside H1 -18,645M (backlog #653)."""
     conn, _ = ingested
@@ -233,3 +244,17 @@ def test_the_quality_report_says_none(ingested):
     assert "inside one filing: 0 (informational" in text
     section = text.split("## Shorter periods larger than the longer period they sit in", 1)[1]
     assert section.rstrip().endswith("None.")
+
+
+def test_the_quality_report_shows_a_small_negative_excess_in_full(ingested):
+    """Two negative figures that round to the same millions print in full dollars, signs as
+    filed (backlog #653 item 5)."""
+    conn, _ = ingested
+    add(conn, -250_000_004.0, Q3_10Q, Q3)
+    add(conn, -250_000_000.0, Q3_10Q, NINE_MONTHS)
+    text = build_report(conn, "TST", as_of=LATE, known_gaps=[]).to_markdown()
+    assert (
+        "-250,000,004 USD for 2011-07-01 to 2011-09-30 (FY2011 Q3), larger in size than "
+        "-250,000,000 USD for 2011-01-01 to 2011-09-30 (FY2011 M9) (1.00 times it, both "
+        "negative as filed)"
+    ) in text
