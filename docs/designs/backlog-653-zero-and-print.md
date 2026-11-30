@@ -19,7 +19,7 @@ Items 2 and 3 of #653 still need ecfr.gov and xbrl.us, which the cloud runs cann
 
 **Step 1. The two tests** (`tests/fundamentals/test_nested_periods.py`), tests only, no code change:
 
-- `test_a_zero_quarter_inside_a_negative_period_is_not_compared`: Q3 0.0 and nine months −250M in one 10-Q; also −0.0 against −250M (a negative zero is not below zero in Python, so it is treated as zero). Expect no clash.
+- `test_a_zero_quarter_inside_a_negative_period_is_not_compared`: Q3 0.0 and nine months −250M in one 10-Q; also −0.0 against −250M (a negative zero is not below zero in Python, so it is treated as zero). Expect no clash. (Gatekeeper: a zero is never larger in size, so this pins the result, not the skip; `test_a_negative_figure_on_one_side_only_is_not_compared` guards the skip. Docstring says so.)
 - `test_the_quality_report_shows_a_small_negative_excess_in_full`: Q3 −250,000,004 and nine months −250,000,000; the report line prints "-250,000,004 USD for 2011-07-01", "larger in size than -250,000,000 USD for" and "both negative as filed".
 - Exit: `python -m pytest -q`, `ruff check .`, `ruff format --check .` green.
 

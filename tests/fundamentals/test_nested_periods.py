@@ -147,8 +147,9 @@ def test_a_negative_figure_on_one_side_only_is_not_compared(ingested):
 
 
 def test_a_zero_quarter_inside_a_negative_period_is_not_compared(ingested):
-    """A zero is not below zero, so zero inside a negative figure is a mixed pair: a sign
-    question for #280, not a period one (backlog #653 item 4). A negative zero reads as zero."""
+    """Zero inside a negative figure gives no clash (backlog #653 item 4). It is a mixed pair, left
+    to #280; a zero could never be larger in size anyway, so this pins the result, and the
+    negative-inside-zero test above is what guards the skip. A negative zero reads as zero."""
     conn, _ = ingested
     add(conn, 0.0, Q3_10Q, Q3)
     add(conn, -250e6, Q3_10Q, NINE_MONTHS)
