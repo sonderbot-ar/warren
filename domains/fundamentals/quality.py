@@ -366,7 +366,10 @@ class QualityReport:
             "These items cannot be negative in any part of a period, so a longer period's figure "
             "is never smaller: one of the two carries the wrong period or the wrong value. Items: "
             + ", ".join(NON_NEGATIVE_ITEMS)
-            + ". Every tag is scanned, optional items too, in every filing. Nothing is changed: "
+            + ". Every tag is scanned, optional items too, in every filing. Two negative figures "
+            "(most likely a filing that entered the item with its sign flipped; on a net tag, not "
+            "always) are compared by size; a pair with one negative side is a sign question and "
+            "is skipped. Nothing is changed: "
             "check the filing's text for the two periods.",
             "",
         ]
@@ -620,11 +623,13 @@ def _nested_clash_line(c: NestedClash, cik: str) -> str:
         return f"{value:,.0f} USD" if close else f"{value / 1e6:,.0f}M"
 
     multiple = f"{c.multiple:.2f} times it" if c.multiple is not None else "against zero"
+    larger = "larger in size than" if c.both_negative else "larger than"
+    signs = ", both negative as filed" if c.both_negative else ""
     return (
         f"- **{c.canonical_name}** ({c.xbrl_concept.split(':', 1)[1]}) in the {c.form} filed "
         f"{c.filed_at} ([{c.accession_no}]({link})): {amount(c.shorter.value)} for "
-        f"{c.shorter.label()}, larger than {amount(c.longer.value)} for {c.longer.label()} "
-        f"({multiple})"
+        f"{c.shorter.label()}, {larger} {amount(c.longer.value)} for {c.longer.label()} "
+        f"({multiple}{signs})"
     )
 
 
