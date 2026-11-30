@@ -123,14 +123,15 @@ def test_the_parity_forms_cover_every_form_warren_can_store():
     above must compare the two rules on it: add it to `FORMS` first (backlog #659). The pin on
     today's schema list keeps a parser that finds nothing from passing; update it with the
     migration."""
-    edits = (
-        "a migration, the ingest or QUARTERLY_FORMS admits a form this test does not know: "
-        "add it to FORMS (so the parity test compares both rules on it) and update "
-        "TODAYS_SCHEMA_FORMS with the migration (backlog #659, #662)"
-    )
     stored = schema_forms()
-    assert stored == TODAYS_SCHEMA_FORMS, edits  # the parser still finds exactly today's lists
-    assert stored | set(ingest.FORMS) | set(QUARTERLY_FORMS) <= set(FORMS), edits
+    assert stored == TODAYS_SCHEMA_FORMS, (
+        "the migrations' form lists changed: update TODAYS_SCHEMA_FORMS with the migration, and "
+        "add any new form to FORMS so the parity test compares both rules on it (#659, #662)"
+    )  # the parser still finds exactly today's lists
+    assert stored | set(ingest.FORMS) | set(QUARTERLY_FORMS) <= set(FORMS), (
+        "the ingest or QUARTERLY_FORMS admits a form this test does not know: add it to FORMS "
+        "so the parity test compares both rules on it (#659, #662)"
+    )
 
 
 def test_every_quarterly_form_warren_can_store_is_in_the_rule():
