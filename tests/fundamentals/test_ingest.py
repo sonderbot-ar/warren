@@ -10,6 +10,7 @@ from domains.fundamentals.ingest import (
     build_filing_calendar,
     content_sha256,
     ingest_company,
+    is_opening_balance,
     label_collisions,
     label_fact,
     renumbered_entries,
@@ -187,6 +188,72 @@ def test_mid_quarter_balance_is_stored_without_a_label(conn):
     assert result.unlabelled == 1
     row = conn.execute("SELECT fiscal_year FROM financial_facts WHERE period_end = '2025-05-15'")
     assert row.fetchone()[0] is None
+
+
+# -- opening balances on the day a standard took effect (backlog #462) -------------------------
+
+
+def test_a_balance_dated_the_day_after_a_month_end_period_end_is_an_opening_balance():
+    calendar = [
+        CalendarEntry(end=date(2018, 12, 31), fiscal_year=2018, quarter=4),
+        CalendarEntry(end=date(2019, 3, 31), fiscal_year=2019, quarter=1),
+    ]
+    assert is_opening_balance(calendar, date(2019, 1, 1))  # ASC 842's adoption day
+    assert is_opening_balance(calendar, date(2019, 4, 1))
+    assert label_fact(calendar, None, "2019-01-01") == (None, None, None)
+    # the period end itself, and a date two days after it, keep their labels
+    assert not is_opening_balance(calendar, date(2018, 12, 31))
+    assert label_fact(calendar, None, "2018-12-31") == (2018, "FY", None)
+    assert label_fact(calendar, None, "2019-01-02") == (2018, "FY", None)
+    # a duration ending on the first of a month is not a balance
+    assert label_fact(calendar, "2018-01-02", "2019-01-01") == (2018, "FY", None)
+
+
+def test_a_52_53_week_end_the_day_after_another_end_is_not_an_opening_balance():
+    # a 52/53-week year ends on a weekday, not a month's last day: its next-day dates are not
+    # read as opening balances (Apple's FY2025 ended 2025-09-27)
+    calendar = [CalendarEntry(end=date(2025, 9, 27), fiscal_year=2025, quarter=4)]
+    assert not is_opening_balance(calendar, date(2025, 9, 28))
+    assert label_fact(calendar, None, "2025-09-28") == (2025, "FY", None)
+    # the day before must be an end exactly: a first of the month within the tolerance of an end
+    # (2025-10-01, four days after) is not an opening balance (gatekeeper, PR #672)
+    assert not is_opening_balance(calendar, date(2025, 10, 1))
+    # a first of the month that is a period end itself keeps its label: J&J's FY2011 ended
+    # 2012-01-01, and its FY2010 on 2011-01-02
+    calendar = [
+        CalendarEntry(end=date(2011, 1, 2), fiscal_year=2010, quarter=4),
+        CalendarEntry(end=date(2011, 10, 2), fiscal_year=2011, quarter=3),
+        CalendarEntry(end=date(2012, 1, 1), fiscal_year=2011, quarter=4),
+    ]
+    assert not is_opening_balance(calendar, date(2012, 1, 1))
+    assert label_fact(calendar, None, "2012-01-01") == (2011, "FY", None)
+    # and a calendar whose own end is the last of a month, with the first of the next month in
+    # it too, keeps both labels (the calendar decides, not the day)
+    calendar = [
+        CalendarEntry(end=date(2025, 10, 31), fiscal_year=2025, quarter=3),
+        CalendarEntry(end=date(2025, 11, 1), fiscal_year=2025, quarter=4),
+    ]
+    assert not is_opening_balance(calendar, date(2025, 11, 1))
+
+
+def test_an_opening_balance_is_stored_without_a_label_and_a_reingest_clears_an_old_one(conn):
+    edgar = FakeEdgar()
+    cash = edgar.facts["facts"]["us-gaap"]["CashAndCashEquivalentsAtCarryingValue"]["units"]["USD"]
+    # a 10-Q filed after 2025-01-01 shows the balance on the first day of the year (the FY2024
+    # year end is 2024-12-31 in the fake calendar)
+    cash.append(dict(cash[-1], end="2025-01-01", val=7))
+    result = ingest_company(conn, "TST", client=edgar)
+    assert result.opening_balances == 1
+    assert result.unlabelled == 1
+    query = "SELECT fiscal_year, fiscal_period FROM financial_facts WHERE period_end = '2025-01-01'"
+    assert tuple(conn.execute(query).fetchone()) == (None, None)
+    # a row stored with the old label (FY2024) loses it on the next ingest
+    conn.execute(
+        "UPDATE financial_facts SET fiscal_year = 2024, fiscal_period = 'FY' "
+        "WHERE period_end = '2025-01-01'"
+    )
+    ingest_company(conn, "TST", client=edgar)
+    assert tuple(conn.execute(query).fetchone()) == (None, None)
 
 
 # -- a company that changed how it numbers its fiscal years (backlog #306) ---------------------

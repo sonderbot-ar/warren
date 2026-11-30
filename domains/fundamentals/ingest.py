@@ -110,6 +110,7 @@ class IngestResult:
     facts_new: int = 0
     calendar_entries: int = 0
     unlabelled: int = 0  # stored, but no fiscal period could be assigned
+    opening_balances: int = 0  # of those, balances dated the day after a period end (#462)
     renumbered: list[Renumbered] = field(default_factory=list)  # backlog #306, by name in #310
     filing_labels: list[FilingLabel] = field(default_factory=list)  # backlog #310
     label_collisions: list[LabelCollision] = field(default_factory=list)  # backlog #310
@@ -371,12 +372,38 @@ def place_period_end(calendar: list[CalendarEntry], end: date) -> tuple[int, int
     return best[1] if best else None
 
 
+def is_opening_balance(calendar: list[CalendarEntry], end: date) -> bool:
+    """A balance dated the first of a month whose day before is one of the company's own period
+    ends that falls on a month's last day (backlog #462).
+
+    That is an opening balance, not a period end: the day a new standard took effect (ASC 842
+    leases on 2019-01-01, ASC 606 revenue on 2018-01-01, ASC 326 credit losses on 2020-01-01),
+    which a 10-Q shows beside the year end it follows. Placed by the tolerance below it would sit
+    under the year that ended the day before, a balance that year's balance sheet never had.
+
+    Both dates must match the calendar exactly, not within the tolerance. A date that is itself
+    in the calendar is a period end, whatever its day (J&J's FY2011 ended 2012-01-01, Apple's Q2
+    FY2017 on 2017-04-01). A 52/53-week filer that adopts a standard the day after an end that
+    is not a month's last day (J&J on 2018-12-31, Apple on 2019-09-29) is not caught; no mapped
+    tag has such a balance today (backlog #462, design doc).
+    """
+    if end.day != 1 or any(entry.end == end for entry in calendar):
+        return False
+    day_before = end - timedelta(days=1)
+    return any(entry.end == day_before for entry in calendar)
+
+
 def label_fact(
     calendar: list[CalendarEntry], start: str | None, end: str
 ) -> tuple[int | None, str | None, str | None]:
-    """(fiscal_year, fiscal_period, skip_reason). skip_reason is set when the fact isn't stored."""
+    """(fiscal_year, fiscal_period, skip_reason). skip_reason is set when the fact isn't stored.
+
+    An opening balance (`is_opening_balance`) is stored without a label, so no read takes it for
+    the period that ended the day before."""
     placed = place_period_end(calendar, date.fromisoformat(end))
     if start is None:
+        if is_opening_balance(calendar, date.fromisoformat(end)):
+            return None, None, None
         if placed is None:
             return None, None, None
         fy, quarter = placed
@@ -482,6 +509,8 @@ def extract_facts(
             fy, fp, reason = label_cover_fact(own_period.get(fact["accn"]))
         else:
             fy, fp, reason = label_fact(calendar, start, fact["end"])
+            if start is None and is_opening_balance(calendar, date.fromisoformat(fact["end"])):
+                result.opening_balances += 1
         if reason:
             result.skipped[reason] += 1
             continue

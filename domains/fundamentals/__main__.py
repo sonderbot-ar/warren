@@ -48,7 +48,7 @@ def cmd_ingest(args: argparse.Namespace) -> int:
                 f"({result.facts_new} new) of {result.facts_seen} mapped; "
                 f"{result.calendar_entries} filing periods ({len(result.renumbered)} renumbered); "
                 f"{result.unlabelled} without a fiscal "
-                f"period; skipped: {skipped}"
+                f"period ({result.opening_balances} opening balances); skipped: {skipped}"
             )
             # a fiscal label must name one period, and years one apart must be numbered so
             # (backlog #310): said by name, and the command fails, but the rows are kept
