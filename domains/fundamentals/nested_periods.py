@@ -13,7 +13,10 @@ Only the items in NON_NEGATIVE_ITEMS are compared: mapped flows that cannot be n
 sub-period by their nature. Items that can be a loss or a benefit (operating or pretax income,
 tax, net income, discontinued operations, a gain on paying off debt, other interest) are left
 out, and so is `diluted_shares`, a weighted average, where a quarter's average can rightly
-exceed the year's. A negative figure on either side is the sign-flip check's (backlog #280).
+exceed the year's. When both figures are negative, the filing has flipped the item's sign (a
+cost entered as a negative, Caterpillar's 10-Q/A 0000018230-09-000331), and the pair is compared
+by size: the shorter's figure must not be further below zero than the longer's (backlog #653).
+When only one side is negative, the pair is the sign-flip check's (backlog #280) and is skipped.
 Two tags read here are net (`DepreciationAmortizationAndAccretionNet`, `InterestPaidNet`): a
 quarter of either could in principle go negative, so a clash on one is read with that in mind.
 
@@ -81,8 +84,13 @@ class NestedClash:
     accession_no: str
     form: str
     filed_at: str
-    shorter: Period  # lies inside `longer`, and is larger
+    shorter: Period  # lies inside `longer`, and is larger (in size, when both are negative)
     longer: Period
+
+    @property
+    def both_negative(self) -> bool:
+        """Both figures are below zero as filed, so they were compared by size (backlog #653)."""
+        return self.shorter.value < 0 and self.longer.value < 0
 
     @property
     def multiple(self) -> float | None:
@@ -94,9 +102,9 @@ def nested_period_clashes(
     conn: sqlite3.Connection, cik: str, as_of: date | str
 ) -> list[NestedClash]:
     """Every pair of facts one filing filed on or before `as_of` gives one tag and unit of a
-    NON_NEGATIVE_ITEMS item, where the shorter period lies inside the longer, both figures are
-    zero or above, and the shorter's is larger (module docstring). Sorted by item, filing date,
-    accession and periods."""
+    NON_NEGATIVE_ITEMS item, where the shorter period lies inside the longer, both figures are on
+    the same side of zero (zero or above, or both below), and the shorter's is larger in size
+    (module docstring). Sorted by item, filing date, accession and periods."""
     as_of = as_of.isoformat() if isinstance(as_of, date) else as_of
     company = conn.execute("SELECT ticker FROM companies WHERE cik = ?", (cik,)).fetchone()
     ticker = company[0] if company else cik
@@ -108,9 +116,9 @@ def nested_period_clashes(
     for (accession_no, name, concept, unit), rows in groups.items():
         for short in rows:
             for long in rows:
-                if not _inside(short, long) or short["value"] < 0 or long["value"] < 0:
+                if not _inside(short, long) or not _same_side(short["value"], long["value"]):
                     continue
-                if short["value"] > long["value"]:
+                if abs(short["value"]) > abs(long["value"]):
                     found.append(
                         NestedClash(
                             ticker=ticker,
@@ -138,6 +146,12 @@ def nested_period_clashes(
         )
     )
     return found
+
+
+def _same_side(a: float, b: float) -> bool:
+    """Both zero or above, or both below zero; a pair with one side below zero is the sign-flip
+    check's (backlog #280)."""
+    return (a < 0) == (b < 0)
 
 
 def _inside(short: sqlite3.Row, long: sqlite3.Row) -> bool:
