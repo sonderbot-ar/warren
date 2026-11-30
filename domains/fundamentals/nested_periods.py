@@ -13,12 +13,14 @@ Only the items in NON_NEGATIVE_ITEMS are compared: mapped flows that cannot be n
 sub-period by their nature. Items that can be a loss or a benefit (operating or pretax income,
 tax, net income, discontinued operations, a gain on paying off debt, other interest) are left
 out, and so is `diluted_shares`, a weighted average, where a quarter's average can rightly
-exceed the year's. When both figures are negative, the filing has flipped the item's sign (a
-cost entered as a negative, Caterpillar's 10-Q/A 0000018230-09-000331), and the pair is compared
-by size: the shorter's figure must not be further below zero than the longer's (backlog #653).
-When only one side is negative, the pair is the sign-flip check's (backlog #280) and is skipped.
+exceed the year's. When both figures are negative, the filing most likely entered the item with
+its sign flipped (a cost as a negative, Caterpillar's 10-Q/A 0000018230-09-000331), and the pair
+is compared by absolute value: the shorter's must not be larger than the longer's (backlog #653).
+When only one side is negative, the pair is a sign question, not a period one, and is skipped;
+the sign-flip check (backlog #280) catches it only when another filing gives the same period.
 Two tags read here are net (`DepreciationAmortizationAndAccretionNet`, `InterestPaidNet`): a
-quarter of either could in principle go negative, so a clash on one is read with that in mind.
+quarter of either could in principle go negative, so a clash on one is read with that in mind:
+there two negative figures need not be a flip (Q1 +5 and Q2 -20 give a half year of -15).
 
 DQC_0108 allows a tolerance from the facts' `decimals`; companyfacts has none, so this has none
 (every excess is listed, a small one in full dollars).

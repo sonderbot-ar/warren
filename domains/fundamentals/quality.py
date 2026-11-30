@@ -367,8 +367,9 @@ class QualityReport:
             "is never smaller: one of the two carries the wrong period or the wrong value. Items: "
             + ", ".join(NON_NEGATIVE_ITEMS)
             + ". Every tag is scanned, optional items too, in every filing. Two negative figures "
-            "(a filing that entered the item with its sign flipped) are compared by size; a pair "
-            "with one negative side is left to the sign check. Nothing is changed: "
+            "(most likely a filing that entered the item with its sign flipped; on a net tag, not "
+            "always) are compared by size; a pair with one negative side is a sign question and "
+            "is skipped. Nothing is changed: "
             "check the filing's text for the two periods.",
             "",
         ]
