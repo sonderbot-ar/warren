@@ -135,13 +135,43 @@ def test_items_that_can_be_negative_or_averages_are_not_compared(ingested):
     assert "diluted_shares" not in NON_NEGATIVE_ITEMS
 
 
-def test_a_negative_figure_on_either_side_is_not_compared(ingested):
+def test_a_negative_figure_on_one_side_only_is_not_compared(ingested):
     conn, _ = ingested
     add(conn, 300e6, Q3_10Q, Q3)
     add(conn, -250e6, Q3_10Q, NINE_MONTHS)
     add(conn, -300e6, FY_10K, Q3)
-    add(conn, -400e6, FY_10K, YEAR)
+    add(conn, 250e6, FY_10K, YEAR)
+    add(conn, -300e6, OTHER_10Q, Q3)
+    add(conn, 0.0, OTHER_10Q, NINE_MONTHS)
     assert found(conn) == []
+
+
+def test_two_negative_figures_that_nest_by_size_are_not_found(ingested):
+    """Caterpillar's flipped 10-Q/A shape: Q2 -10,036M inside H1 -18,645M (backlog #653)."""
+    conn, _ = ingested
+    add(conn, -10_036e6, Q3_10Q, Q3)
+    add(conn, -18_645e6, Q3_10Q, NINE_MONTHS)
+    add(conn, -300e6, FY_10K, Q3)
+    add(conn, -300e6, FY_10K, YEAR)  # equal in size: not larger
+    assert found(conn) == []
+
+
+def test_two_negative_figures_compared_by_size(ingested):
+    conn, _ = ingested
+    add(conn, -300e6, Q3_10Q, Q3)
+    add(conn, -250e6, Q3_10Q, NINE_MONTHS)
+    [c] = nested_period_clashes(conn, TEST_CIK, LATE)
+    assert (c.shorter.value, c.longer.value) == (-300e6, -250e6)
+    assert c.both_negative
+    assert c.multiple == 1.2
+
+
+def test_a_clash_with_positive_figures_is_not_both_negative(ingested):
+    conn, _ = ingested
+    add(conn, 300e6, Q3_10Q, Q3)
+    add(conn, 250e6, Q3_10Q, NINE_MONTHS)
+    [c] = nested_period_clashes(conn, TEST_CIK, LATE)
+    assert not c.both_negative
 
 
 def test_a_filing_after_the_date_is_not_read(ingested):
@@ -175,6 +205,17 @@ def test_the_quality_report_lists_it(ingested):
         "(https://www.sec.gov/Archives/edgar/data/123/000000012311000003/)): 300M for "
         "2011-07-01 to 2011-09-30 (FY2011 Q3), larger than 250M for 2011-01-01 to 2011-09-30 "
         "(FY2011 M9) (1.20 times it)"
+    ) in text
+
+
+def test_the_quality_report_names_two_negative_figures(ingested):
+    conn, _ = ingested
+    add(conn, -300e6, Q3_10Q, Q3)
+    add(conn, -250e6, Q3_10Q, NINE_MONTHS)
+    text = build_report(conn, "TST", as_of=LATE, known_gaps=[]).to_markdown()
+    assert (
+        "-300M for 2011-07-01 to 2011-09-30 (FY2011 Q3), larger in size than -250M for "
+        "2011-01-01 to 2011-09-30 (FY2011 M9) (1.20 times it, both negative as filed)"
     ) in text
 
 
