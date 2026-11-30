@@ -5,19 +5,30 @@
 """
 
 import itertools
+import re
 import sqlite3
 from datetime import date, timedelta
+from pathlib import Path
 
 import pytest
 
 from domains.evaluation.cases import CONTROL_OFFSET_DAYS, Case
 from domains.evaluation.harness import EvaluationError, guard_control_date, label
 from domains.evaluation.past_events import fundamentals_freshness
-from domains.fundamentals.facts import is_quarterly_annual, not_quarterly_annual_sql
+from domains.fundamentals import ingest
+from domains.fundamentals.facts import (
+    QUARTERLY_FORMS,
+    is_quarterly_annual,
+    not_quarterly_annual_sql,
+)
 from domains.fundamentals.quality import _filing_link
 from tests.fundamentals.conftest import TEST_CIK
 
-FORMS = ("10-K", "10-Q", "10-K/A", "10-Q/A")
+# The four forms the schema stores, and the transition reports it does not admit yet (backlog
+# #659): a 10-KT or 10-QT covers a change of fiscal year (#316). The test table has no CHECK, so
+# the two rules are compared on forms Warren cannot store today too.
+FORMS = ("10-K", "10-Q", "10-K/A", "10-Q/A", "10-KT", "10-QT", "10-KT/A", "10-QT/A")
+MIGRATIONS = Path(__file__).resolve().parents[2] / "shared_kernel" / "migrations"
 LABELS = ("FY", "Q1", "Q4", "H1", "M9", None)
 STARTS = ("2024-01-01", None)  # a duration, an instant
 
@@ -54,6 +65,36 @@ def test_sql_keeps_what_python_keeps(table, alias):
     }
     assert kept == expected
     assert len(rows) - len(kept) == 2  # a 10-Q's and a 10-Q/A's FY duration, nothing else
+
+
+def schema_forms() -> set[str]:
+    """Every form any migration's `CHECK (form IN (...))` admits, in any table."""
+    forms: set[str] = set()
+    for path in sorted(MIGRATIONS.glob("*.sql")):
+        for listed in re.findall(r"CHECK\s*\(\s*form\s+IN\s*\(([^)]*)\)", path.read_text()):
+            forms |= set(re.findall(r"'([^']+)'", listed))
+    return forms
+
+
+def test_the_parity_forms_cover_every_form_warren_can_store():
+    """If a migration or the ingest admits a new form (a 10-KT or 10-QT, #316), the parity test
+    above must compare the two rules on it: add it to `FORMS` first (backlog #659). The pin on
+    today's schema list keeps a parser that finds nothing from passing; update it with the
+    migration."""
+    stored = schema_forms()
+    assert stored == {"10-K", "10-Q", "10-K/A", "10-Q/A"}  # the parser still finds the lists
+    assert stored | set(ingest.FORMS) | set(QUARTERLY_FORMS) <= set(FORMS)
+
+
+def test_every_quarterly_form_warren_can_store_is_in_the_rule():
+    """Every form whose name starts with 10-Q that Warren can store must be in
+    `QUARTERLY_FORMS`; a form left out on purpose needs this test changed, with its reason.
+    Today the two quarterly forms stored are exactly the rule's. A 10-QT (a transition period
+    shorter than six months, Exchange Act Rule 13a-10) is not stored yet; admitting it fails
+    this test and forces the choice, made with #316, of whether its full-period figure is a
+    year Warren reads."""
+    stored = schema_forms() | set(ingest.FORMS)
+    assert {form for form in stored if form.startswith("10-Q")} == set(QUARTERLY_FORMS)
 
 
 def test_a_row_with_no_label_is_kept(table):
