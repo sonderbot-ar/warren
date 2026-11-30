@@ -2,7 +2,7 @@
 
 Issue: https://github.com/sonderbot-ar/warren/issues/653 (from the analyst's review of `docs/designs/backlog-649-quarter-over-year.md`) · Branch `backlog-653-both-negative` · Version v0.10.71 when merged.
 
-Status: In progress (nov.30.2026). Steps 0–2 done; PR review next.
+Status: Done (nov.30.2026). Merged as v0.10.71 (PR #667, merge `c4e6a83`); gatekeeper GO, CI green. Items 2 and 3 of #653 stay open (they need ecfr.gov and xbrl.us).
 
 ## Problem
 
