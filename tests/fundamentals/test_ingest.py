@@ -215,6 +215,9 @@ def test_a_52_53_week_end_the_day_after_another_end_is_not_an_opening_balance():
     calendar = [CalendarEntry(end=date(2025, 9, 27), fiscal_year=2025, quarter=4)]
     assert not is_opening_balance(calendar, date(2025, 9, 28))
     assert label_fact(calendar, None, "2025-09-28") == (2025, "FY", None)
+    # the day before must be an end exactly: a first of the month within the tolerance of an end
+    # (2025-10-01, four days after) is not an opening balance (gatekeeper, PR #672)
+    assert not is_opening_balance(calendar, date(2025, 10, 1))
     # a first of the month that is a period end itself keeps its label: J&J's FY2011 ended
     # 2012-01-01, and its FY2010 on 2011-01-02
     calendar = [
