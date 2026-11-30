@@ -2,7 +2,7 @@
 
 Issue: https://github.com/sonderbot-ar/warren/issues/659 (from the PR #658 gatekeeper) · Branch `backlog-659-parity-forms` · Version v0.10.69 when merged.
 
-Status: In progress (nov.30.2026).
+Status: Done (nov.30.2026). Merged as v0.10.69, merge commit `1ac71d2` (PR #661), after CI green and a gatekeeper GO (mutation checks on `ingest.FORMS`, the schema CHECK and `QUARTERLY_FORMS` each failed the expected test). Its non-blocking notes (a case-insensitive schema parser, a clearer failure message) are filed as backlog #662.
 
 ## Problem
 
