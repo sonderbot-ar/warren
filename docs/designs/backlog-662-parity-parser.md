@@ -2,7 +2,7 @@
 
 Issue: https://github.com/sonderbot-ar/warren/issues/662 (from the PR #661 gatekeeper) · Branch `backlog-662-parity-parser` · Version v0.10.70 when merged.
 
-Status: In progress (nov.30.2026).
+Status: Done (nov.30.2026). Merged as v0.10.70, merge commit `9c763f5` (PR #665), after CI green and a gatekeeper GO (a lower-case `'10-KT'` in a migration fails with this PR and passed with the old test).
 
 ## Problem
 
