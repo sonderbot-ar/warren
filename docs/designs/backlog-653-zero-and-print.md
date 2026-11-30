@@ -2,7 +2,7 @@
 
 Issue: https://github.com/sonderbot-ar/warren/issues/653 (items 4 and 5, from the PR #667 gatekeeper) · Branch `backlog-653-zero-and-print` · Version v0.10.72 when merged.
 
-Status: In progress (nov.30.2026).
+Status: Done (nov.30.2026). Merged as v0.10.72 (PR #669, merge `85a7d29`); gatekeeper GO, CI green. Items 2 and 3 of #653 stay open (they need ecfr.gov and xbrl.us).
 
 ## Problem
 
