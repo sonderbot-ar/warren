@@ -20,6 +20,7 @@ from domains.fundamentals.facts import (
     MeaningChange,
     get_facts,
     newest_filing_disagreements,
+    not_quarterly_annual_sql,
     skipped_parts_as_whole,
     skipped_sign_flips,
     tag_meaning_changes,
@@ -348,8 +349,10 @@ class QualityReport:
             "10-Ks give the same tag and year (backlog #646). A 10-Q reports quarters and the "
             "year to date, so such a figure is rare. **Far** marks one below half or above "
             f"{FAR_RATIO:g} times every 10-K figure (same sign): most likely a quarter's figure "
-            "under a full-year date. Every mapped flow is scanned, optional items too. Nothing "
-            "is changed: check the 10-Q's text for the period it gives the figure.",
+            "under a full-year date. Every mapped flow is scanned, optional items too. Every "
+            "figure listed here is left out of every read, annual, quarterly and as filed, "
+            "since backlog #648 (the year is read from the 10-Ks): check the 10-Q's text for "
+            "the period it gives the figure.",
             "",
         ]
         lines += [_annual_in_quarterly_line(f, self.cik) for f in scan.figures] or ["None."]
@@ -545,7 +548,7 @@ def _filing_link(conn: sqlite3.Connection, cik: str, fiscal_year: int, period: s
     row = conn.execute(
         "SELECT accession_no FROM financial_facts WHERE cik = ? AND fiscal_year = ? "
         f"AND fiscal_period IN ({', '.join('?' * len(periods))}) AND form IN ('10-K', '10-Q') "
-        "ORDER BY filed_at, accession_no LIMIT 1",
+        f"AND {not_quarterly_annual_sql()} ORDER BY filed_at, accession_no LIMIT 1",
         (cik, fiscal_year, *periods),
     ).fetchone()
     if row is None:

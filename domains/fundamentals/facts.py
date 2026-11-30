@@ -93,11 +93,14 @@ def _rows_by_period(
     canonical_names: list[str],
     as_of: date | str,
     keep_parts: bool = False,
+    keep_quarterly_annuals: bool = False,
 ) -> dict[tuple, dict[str, list[sqlite3.Row]]]:
     """(name, start, end) -> accession -> rows (one per tag that filing used), public on as_of.
 
-    A part a filing tagged as the whole is left out (`_parts_as_whole`, backlog #322), so every
-    selection, derivation and check reads the same rows; `keep_parts` keeps it."""
+    A part a filing tagged as the whole is left out (`_parts_as_whole`, backlog #322), and so is a
+    full-year flow figure a quarterly filing gives (`is_quarterly_annual`, backlog #648), so every
+    selection, derivation and check reads the same rows; `keep_parts` and
+    `keep_quarterly_annuals` keep them."""
     known = {r[0] for r in conn.execute("SELECT DISTINCT canonical_name FROM concepts")}
     unknown = sorted(set(canonical_names) - known)
     if unknown:
@@ -110,6 +113,8 @@ def _rows_by_period(
     sql = QUERY.format(placeholders=", ".join("?" * len(canonical_names)))
     params = [cik, _as_date(as_of).isoformat(), *canonical_names]
     for row in conn.execute(sql, params):
+        if not keep_quarterly_annuals and is_quarterly_annual(row):
+            continue
         key = (row["canonical_name"], row["period_start"] or "", row["period_end"])
         periods[key][row["accession_no"]].append(row)
     if not keep_parts:
@@ -117,6 +122,59 @@ def _rows_by_period(
             for accession, rows in filings.items():
                 filings[accession] = _parts_as_whole(rows)[0]
     return periods
+
+
+# Interim statements give the quarter, the year to date and their comparatives (Regulation S-X
+# Rule 10-01(c)); a year's flow figure is filed in the 10-K. A 10-Q fact dated over a whole fiscal
+# year is a period error far more often than a figure to read: Caterpillar's Q1 2011 10-Q tags
+# 15M of amortization (most likely Q1 2010's) over 2010-01-01 to 2010-12-31, against 76M in all
+# three 10-Ks (backlog #646). It is left out of every read (backlog #648). Balance-sheet facts
+# are kept: a 10-Q's balance sheet gives the last year end as its comparative. `fiscal_period` is
+# Warren's label for the fact's own dates (`ingest.label_fact`), not the filing's `fp`: `FY` is a
+# year ending at a fiscal year end. The twelve months to the quarter a 10-Q may also give (S-X
+# 10-01(c)(2)) end mid-year, are skipped at ingest as `non_ytd_duration`, and never meet this rule.
+# The rule follows the label, and every re-ingest rewrites the label (`ingest.py`, `DO UPDATE SET
+# fiscal_year, fiscal_period`), so a calendar change can move a row in or out with no code change
+# and no new reading-rules version (backlog #655). A 10-Q twelve-month fact whose end Warren cannot
+# place (`fiscal_period` NULL) is kept: nothing says it is a year; the annual and quarterly reads,
+# which read by label, never see it, and the as-filed read lists it as a period of its own.
+# Reads that go to the table directly use `not_quarterly_annual_sql`, the same rule in SQL.
+QUARTERLY_FORMS = ("10-Q", "10-Q/A")
+
+
+def is_quarterly_annual(row: sqlite3.Row) -> bool:
+    """A fiscal-year flow figure (an `FY` duration) a 10-Q or 10-Q/A gives."""
+    return (
+        row["form"] in QUARTERLY_FORMS
+        and row["fiscal_period"] == "FY"
+        and row["period_start"] is not None
+    )
+
+
+def not_quarterly_annual_sql(alias: str = "") -> str:
+    """The SQL condition true for every row `is_quarterly_annual` keeps, for reads that go to
+    `financial_facts` directly (backlog #655). `IS 'FY'`, not `= 'FY'`: a row with no label is
+    kept, as the Python rule keeps it, not dropped by a NULL. `form` is NOT NULL by schema."""
+    p = f"{alias}." if alias else ""
+    forms = ", ".join(f"'{form}'" for form in QUARTERLY_FORMS)
+    return (
+        f"NOT ({p}form IN ({forms}) AND {p}fiscal_period IS 'FY' AND {p}period_start IS NOT NULL)"
+    )
+
+
+def skipped_quarterly_annuals(
+    conn: sqlite3.Connection, cik: str, canonical_names: list[str], as_of: date | str
+) -> list[Fact]:
+    """The figures `_rows_by_period` leaves out as a quarterly filing's full-year flow figure
+    (backlog #648), one per fact row, as known on `as_of`, by item, period and filing."""
+    raw = _rows_by_period(conn, cik, canonical_names, as_of, keep_quarterly_annuals=True)
+    return [
+        _to_fact(row, restated=False)
+        for key in sorted(raw)
+        for accession in _filing_order(raw[key])
+        for row in raw[key][accession]
+        if is_quarterly_annual(row)
+    ]
 
 
 # A filing's best-ranked tag for a period is a part tagged as the whole when the same filing gives
