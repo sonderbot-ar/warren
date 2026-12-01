@@ -1,0 +1,657 @@
+"""Revenue by product, segment and region, point in time (backlog #472).
+
+The rows come from the SEC's Financial Statement and Notes data sets (`fsn_client`), stored as
+filed in `revenue_part_facts`. Reading them (design: docs/designs/backlog-472-segment-revenue.md):
+
+1. Three axes are shown, each with a kind: segment, product, region. A two-axis row counts on
+   the other axis only when one of its axes is ConsolidationItems=OperatingSegments (how most
+   filers tag segment revenue since ASU 2023-07); every other axis or pair is left out, and
+   listed.
+2. For each axis and period, the newest filing as of `as_of` that reports any member on it wins,
+   and all its members and its total come from that one filing (a recast replaces the split).
+3. In that filing, the split's tag is the revenue tag with the most members on the axis (ties:
+   the concept map's priority); the axis total is that tag's plain figure in the same filing,
+   shown beside the revenue Warren reads for the period.
+4. A period's label is Warren's own: the revenue fact of the same length whose period end is
+   within 7 days of the FSN date (the SEC rounds it to a month end).
+5. Q4, when no filing gives it, is FY − Q1 − Q2 − Q3 per member, only when no later filing as
+   of `as_of` changed any of the four on that axis, and the member is in all four.
+6. The split: the largest set of members that adds up to the total within rounding.
+
+The arithmetic here is adding and subtracting filed figures, as the facts layer derives its own
+Q4 (`facts._derive`); no model or valuation number is computed.
+"""
+
+import sqlite3
+from collections import defaultdict
+from collections.abc import Callable, Iterable
+from dataclasses import dataclass, field
+from datetime import date, datetime, timedelta
+from itertools import combinations
+
+from domains.fundamentals.facts import get_facts
+from domains.fundamentals.fsn_client import Filtered
+from domains.fundamentals.universe import PHASE1_UNIVERSE, get_universe_company
+from shared_kernel.calendar import last_ended_day
+
+EDGAR_ARCHIVE = "https://www.sec.gov/Archives/edgar/data/{cik}/{accession}/"
+
+# FSN short axis name -> (kind, qualified name). FSN trims prefixes and "Statement", "Axis".
+AXES = {
+    "BusinessSegments": ("segment", "us-gaap:StatementBusinessSegmentsAxis"),
+    "ProductOrService": ("product", "srt:ProductOrServiceAxis"),
+    "Geographical": ("region", "srt:StatementGeographicalAxis"),
+}
+OPERATING_SEGMENTS = ("ConsolidationItems", "OperatingSegments")
+LABEL_DAYS = 7  # FSN dates are rounded to the nearest month end
+MAX_MEMBERS = 20  # the split search tries every subset: 2^20 sums at most
+TAG_PRIORITY = {  # concept_map.csv, canonical_name revenue
+    "us-gaap:Revenues": 1,
+    "us-gaap:RevenueFromContractWithCustomerExcludingAssessedTax": 2,
+    "us-gaap:SalesRevenueNet": 3,
+    "us-gaap:SalesRevenueGoodsNet": 4,
+}
+PLAIN_HASH = "0x00000000"
+
+
+class RevenuePartsError(ValueError):
+    """A request Warren cannot answer, with a code and params for the app."""
+
+    def __init__(self, code: str, text: str, **params) -> None:
+        super().__init__(text)
+        self.code = code
+        self.params = params
+
+
+# -- loading ------------------------------------------------------------------------------------
+
+
+def _iso(yyyymmdd: str) -> str:
+    return f"{yyyymmdd[:4]}-{yyyymmdd[4:6]}-{yyyymmdd[6:8]}"
+
+
+def _decimals(dcml: str) -> int | None:
+    return None if dcml in ("", "INF", "32767") else int(dcml)
+
+
+def load_file(conn: sqlite3.Connection, filtered: Filtered) -> int:
+    """Store one filtered FSN file's rows; returns the rows added. A row repeated with another
+    `iprx` keeps the lowest; an accession already stored from another file (a month folded into
+    its quarter's zip later) is skipped whole. Loading a file twice adds nothing."""
+    subs = {s["adsh"]: s for s in filtered.subs}
+    segments = {d["dimhash"]: d["segments"] for d in filtered.dims}
+    known = {
+        row[0]: row[1]
+        for row in conn.execute(
+            "SELECT DISTINCT accession_no, source_file FROM revenue_part_facts WHERE accession_no "
+            f"IN ({','.join('?' * len(subs))})",
+            list(subs),
+        )
+    }
+    best: dict[tuple, dict] = {}
+    for n in filtered.nums:
+        sub = subs[n["adsh"]]
+        if known.get(n["adsh"], filtered.name) != filtered.name:
+            continue
+        seg = "" if int(n["dimn"]) == 0 else segments.get(n["dimh"])
+        if seg is None:
+            continue  # a hash with no DIM row: its axes are unknown
+        key = (n["adsh"], n["tag"], n["ddate"], int(n["qtrs"]), seg)
+        if key not in best or int(n["iprx"] or 0) < int(best[key]["iprx"] or 0):
+            best[key] = {**n, "segments": seg, "sub": sub}
+    rows = [
+        (
+            str(int(r["sub"]["cik"])).zfill(10),
+            r["adsh"],
+            r["sub"]["form"],
+            _iso(r["sub"]["filed"]),
+            f"us-gaap:{r['tag']}",
+            _iso(r["ddate"]),
+            int(r["qtrs"]),
+            r["segments"],
+            int(r["dimn"]),
+            float(r["value"]),
+            _decimals(r["dcml"]),
+            filtered.name,
+        )
+        for r in best.values()
+    ]
+    conn.execute(
+        "INSERT OR REPLACE INTO revenue_part_files (name, url, sha256, size, fetched_at, rows) "
+        "VALUES (?, ?, ?, ?, ?, COALESCE((SELECT rows FROM revenue_part_files WHERE name = ?), 0))",
+        (
+            filtered.name,
+            filtered.url,
+            filtered.sha256,
+            filtered.size,
+            filtered.fetched_at,
+            filtered.name,
+        ),
+    )
+    before = conn.total_changes
+    conn.executemany(
+        "INSERT OR IGNORE INTO revenue_part_facts (cik, accession_no, form, filed_at, "
+        "xbrl_concept, period_end, quarters, segments, dimensions, value, decimals, source_file) "
+        "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        rows,
+    )
+    added = conn.total_changes - before
+    conn.execute(
+        "UPDATE revenue_part_files SET rows = rows + ? WHERE name = ?", (added, filtered.name)
+    )
+    conn.commit()
+    return added
+
+
+# -- the axes of a row --------------------------------------------------------------------------
+
+
+def parse_segments(text: str) -> list[tuple[str, str]]:
+    """'BusinessSegments=Europe;ProductOrService=IPhone;' -> [(axis, member), ...]."""
+    return [tuple(p.split("=", 1)) for p in text.split(";") if "=" in p]
+
+
+def shown_axis(text: str) -> tuple[str, str] | None:
+    """The (axis, member) a row counts for, or None when it is left out (rule 1)."""
+    pairs = parse_segments(text)
+    if len(pairs) == 1 and pairs[0][0] in AXES:
+        return pairs[0]
+    if len(pairs) == 2 and OPERATING_SEGMENTS in pairs:
+        other = pairs[1] if pairs[0] == OPERATING_SEGMENTS else pairs[0]
+        if other[0] in AXES:
+            return other
+    return None
+
+
+# -- the split ----------------------------------------------------------------------------------
+
+
+def _unit(decimals: int | None) -> float:
+    """Half the rounding unit a filing states: dcml −6 -> 500,000; exact (None) -> 0.5."""
+    return 0.5 * 10.0 ** (-decimals) if decimals is not None else 0.5
+
+
+def find_split(members: dict[str, float], total: float, decimals: int | None) -> list[str] | None:
+    """The largest set of members whose sum is `total` within half a rounding unit per member
+    (and for the total); ties go to the set first in name order. None when no set adds up."""
+    names = sorted(members)
+    half = _unit(decimals)
+    for size in range(len(names), 0, -1):
+        for subset in combinations(names, size):
+            if abs(sum(members[m] for m in subset) - total) <= half * (size + 1):
+                return list(subset)
+    return None
+
+
+def subtotal_of(value: float, parts: dict[str, float], decimals: int | None) -> list[str]:
+    """The largest set of `parts` that adds up to `value` (Apple's Product line = iPhone + Mac +
+    iPad + Wearables), at least two members; [] when none does."""
+    found = find_split(parts, value, decimals)
+    return found if found and len(found) >= 2 else []
+
+
+# -- reading ------------------------------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class Row:
+    cik: str
+    accession_no: str
+    form: str
+    filed_at: date
+    xbrl_concept: str
+    period_end: date
+    quarters: int
+    segments: str
+    value: float
+    decimals: int | None
+
+
+@dataclass(frozen=True)
+class Period:
+    """A fiscal period Warren reads revenue for, with the figure it reads."""
+
+    fiscal_year: int
+    fiscal_period: str
+    period_end: date
+    revenue: float
+
+    @property
+    def quarters(self) -> int:
+        return 4 if self.fiscal_period == "FY" else 1
+
+    @property
+    def label(self) -> str:
+        if self.fiscal_period == "FY":
+            return f"FY{self.fiscal_year}"
+        return f"FY{self.fiscal_year}{self.fiscal_period}"
+
+
+@dataclass
+class AxisView:
+    axis: str
+    tag: str | None
+    total: float | None
+    decimals: int | None
+    members: dict[str, float]
+    filing: Row | None
+    derived: bool = False
+    notes: list[dict] = field(default_factory=list)
+
+
+def _company_ciks(conn: sqlite3.Connection, ticker: str) -> tuple[str, list[str]]:
+    row = conn.execute("SELECT cik FROM companies WHERE ticker = ?", (ticker.upper(),)).fetchone()
+    if row is None:
+        raise RevenuePartsError(
+            "unknown_company", f"{ticker}: not ingested (run fundamentals ingest)", ticker=ticker
+        )
+    cik = row[0]
+    company = get_universe_company(ticker)
+    ciks = [cik]
+    if company.successor_linked and company.successor_cik:
+        ciks.append(company.successor_cik)
+    return cik, ciks
+
+
+def warren_periods(conn: sqlite3.Connection, cik: str, as_of: date) -> list[Period]:
+    """Every fiscal quarter and year Warren reads revenue for, as of `as_of` (its own labels)."""
+    out = []
+    for frequency in ("quarterly", "annual"):
+        for f in get_facts(conn, cik, ["revenue"], as_of, frequency=frequency):
+            if f.fiscal_year is None or f.fiscal_period not in ("Q1", "Q2", "Q3", "Q4", "FY"):
+                continue
+            out.append(Period(f.fiscal_year, f.fiscal_period, f.period_end, f.value))
+    return sorted(out, key=lambda p: (p.period_end, p.quarters))
+
+
+def _rows(conn: sqlite3.Connection, ciks: list[str], as_of: date) -> list[Row]:
+    marks = ",".join("?" * len(ciks))
+    return [
+        Row(
+            r[0],
+            r[1],
+            r[2],
+            date.fromisoformat(r[3]),
+            r[4],
+            date.fromisoformat(r[5]),
+            r[6],
+            r[7],
+            r[8],
+            r[9],
+        )
+        for r in conn.execute(
+            "SELECT cik, accession_no, form, filed_at, xbrl_concept, period_end, quarters, "
+            "segments, value, decimals FROM revenue_part_facts "
+            f"WHERE cik IN ({marks}) AND filed_at <= ?",
+            [*ciks, as_of.isoformat()],
+        )
+    ]
+
+
+def _in_period(rows: Iterable[Row], period: Period) -> list[Row]:
+    window = timedelta(days=LABEL_DAYS)
+    return [
+        r
+        for r in rows
+        if r.quarters == period.quarters and abs(r.period_end - period.period_end) <= window
+    ]
+
+
+def _filing_view(rows: list[Row], axis: str, accession: str) -> AxisView:
+    """One filing's split on one axis: the tag with the most members, its members and total."""
+    by_tag: dict[str, dict[str, Row]] = defaultdict(dict)
+    totals: dict[str, Row] = {}
+    notes = []
+    for r in rows:
+        if r.accession_no != accession:
+            continue
+        if r.segments == "":
+            totals[r.xbrl_concept] = r
+            continue
+        shown = shown_axis(r.segments)
+        if shown is None or shown[0] != axis:
+            continue
+        member = shown[1]
+        current = by_tag[r.xbrl_concept].get(member)
+        one_axis = len(parse_segments(r.segments)) == 1
+        if current is None or one_axis:
+            if current is not None and abs(current.value - r.value) > _unit(r.decimals):
+                notes.append(
+                    {
+                        "code": "member_forms_disagree",
+                        "params": {
+                            "member": member,
+                            "one_axis": r.value,
+                            "two_axes": current.value,
+                        },
+                    }
+                )
+            by_tag[r.xbrl_concept][member] = r
+    tag = min(by_tag, key=lambda t: (-len(by_tag[t]), TAG_PRIORITY.get(t, 99), t))
+    members = by_tag[tag]
+    total = totals.get(tag)
+    decimals = [m.decimals for m in members.values()] + ([total.decimals] if total else [])
+    known = [d for d in decimals if d is not None]
+    filing = next(iter(members.values()))
+    return AxisView(
+        axis=axis,
+        tag=tag,
+        total=total.value if total else None,
+        decimals=min(known) if known else None,
+        members={m: r.value for m, r in members.items()},
+        filing=filing,
+        notes=notes,
+    )
+
+
+def _filings_on_axis(rows: list[Row], axis: str) -> list[Row]:
+    """One row per filing that reports a member on `axis`, oldest first."""
+    seen: dict[str, Row] = {}
+    for r in rows:
+        shown = shown_axis(r.segments) if r.segments else None
+        if shown is not None and shown[0] == axis and r.accession_no not in seen:
+            seen[r.accession_no] = r
+    return sorted(seen.values(), key=lambda r: (r.filed_at, r.accession_no))
+
+
+def axis_view(rows: list[Row], axis: str) -> AxisView | None:
+    """The newest filing's split on `axis` among a period's rows (rule 2), or None."""
+    filings = _filings_on_axis(rows, axis)
+    if not filings:
+        return None
+    return _filing_view(rows, axis, filings[-1].accession_no)
+
+
+def _unchanged(rows: list[Row], axis: str) -> bool:
+    """No later filing changed the first filing's split on this axis (within rounding)."""
+    filings = _filings_on_axis(rows, axis)
+    first = _filing_view(rows, axis, filings[0].accession_no)
+    for later in filings[1:]:
+        view = _filing_view(rows, axis, later.accession_no)
+        half = max(_unit(first.decimals), _unit(view.decimals))
+        if set(view.members) != set(first.members) or any(
+            abs(view.members[m] - first.members[m]) > half for m in first.members
+        ):
+            return False
+    return True
+
+
+def derive_q4(
+    year: list[Row], quarters: list[list[Row]], axis: str, revenues: list[float] | None = None
+) -> tuple[AxisView | None, str | None]:
+    """Q4 = FY − Q1 − Q2 − Q3 on one axis (rule 5), or (None, code) when it cannot be derived.
+    The four splits may sit on different revenue tags (Apple moved to the ASC 606 tag in FY2019)
+    only when each split's own total is the revenue Warren reads for its period (`revenues`:
+    FY, Q1, Q2, Q3), so the parts subtracted measure the same thing."""
+    parts = [year, *quarters]
+    if any(not _filings_on_axis(p, axis) for p in parts):
+        return None, "q4_missing_quarter"
+    if not all(_unchanged(p, axis) for p in parts):
+        return None, "q4_recast"
+    views = [axis_view(p, axis) for p in parts]
+    if len({v.tag for v in views}) != 1 and not (
+        revenues is not None
+        and all(
+            v.total is not None and abs(v.total - rev) <= _unit(v.decimals)
+            for v, rev in zip(views, revenues, strict=True)
+        )
+    ):
+        return None, "q4_tags_differ"
+    if any(set(v.members) != set(views[0].members) for v in views):
+        return None, "q4_members_differ"
+    fy, *qs = views
+    members = {m: fy.members[m] - sum(q.members[m] for q in qs) for m in fy.members}
+    total = None
+    if fy.total is not None and all(q.total is not None for q in qs):
+        total = fy.total - sum(q.total for q in qs)
+    known = [v.decimals for v in views if v.decimals is not None]
+    return (
+        AxisView(
+            axis=axis,
+            tag=fy.tag if len({v.tag for v in views}) == 1 else " − ".join(v.tag for v in views),
+            total=total,
+            decimals=min(known) if known else None,
+            members=members,
+            filing=fy.filing,
+            derived=True,
+        ),
+        None,
+    )
+
+
+def _filing_dict(row: Row, company_cik: str) -> dict:
+    filer = None
+    if row.cik != company_cik:
+        for company in PHASE1_UNIVERSE:
+            if company.successor_cik == row.cik:
+                filer = {
+                    "cik": company.successor_cik,
+                    "name": company.successor_name,
+                    "successor": True,
+                    "since": company.history_ends.isoformat() if company.history_ends else None,
+                }
+    return {
+        "form": row.form,
+        "accession_no": row.accession_no,
+        "filed_at": row.filed_at.isoformat(),
+        "url": EDGAR_ARCHIVE.format(cik=int(row.cik), accession=row.accession_no.replace("-", "")),
+        "filer": filer,
+    }
+
+
+def _axis_dict(view: AxisView, revenue: float, company_cik: str) -> dict:
+    kind, qualified = AXES[view.axis]
+    notes = list(view.notes)
+    split = None
+    if len(view.members) > MAX_MEMBERS:
+        notes.append({"code": "too_many_members", "params": {"members": len(view.members)}})
+    elif view.total is None:
+        notes.append({"code": "no_total_in_filing", "params": {"tag": view.tag}})
+    else:
+        split = find_split(view.members, view.total, view.decimals)
+    inside = set(split or [])
+    members = []
+    for name in sorted(view.members, key=lambda m: (-view.members[m], m)):
+        value = view.members[name]
+        subtotal = []
+        if split and name not in inside:
+            subtotal = subtotal_of(value, {m: view.members[m] for m in inside}, view.decimals)
+        members.append(
+            {
+                "member": name,
+                "value": value,
+                "derived": view.derived,
+                "in_split": name in inside,
+                "subtotal_of": subtotal,
+            }
+        )
+    gap = None
+    if view.total is not None:
+        gap = 0.0 if split else view.total - sum(view.members.values())
+    if view.total is not None and abs(view.total - revenue) > _unit(view.decimals):
+        notes.append(
+            {
+                "code": "total_not_warren_revenue",
+                "params": {"tag": view.tag, "total": view.total, "revenue": revenue},
+            }
+        )
+    return {
+        "axis": view.axis,
+        "qualified_axis": qualified,
+        "kind": kind,
+        "tag": view.tag,
+        "total": view.total,
+        "adds_up": split is not None,
+        "gap": gap,
+        "decimals": view.decimals,
+        "derived": view.derived,
+        "filing": _filing_dict(view.filing, company_cik) if view.filing else None,
+        "members": members,
+        "notes": notes,
+    }
+
+
+def _left_out(rows: list[Row]) -> list[str]:
+    """The axes and pairs not shown, in the newest filing that reports the period."""
+    if not rows:
+        return []
+    newest = max(rows, key=lambda r: (r.filed_at, r.accession_no)).accession_no
+    return sorted(
+        {
+            r.segments
+            for r in rows
+            if r.accession_no == newest and r.segments and shown_axis(r.segments) is None
+        }
+    )
+
+
+def _period_dict(
+    period: Period, periods: list[Period], rows: list[Row], cik: str, ticker: str, as_of: date
+) -> dict:
+    mine = _in_period(rows, period)
+    axes, notes = [], []
+    for axis in AXES:
+        view = axis_view(mine, axis)
+        if view is None and period.fiscal_period == "Q4":
+            fy = _find(periods, period.fiscal_year, "FY")
+            qs = [_find(periods, period.fiscal_year, q) for q in ("Q1", "Q2", "Q3")]
+            if fy is None or not _filings_on_axis(_in_period(rows, fy), axis):
+                continue  # the year has no split on this axis: nothing to derive, nothing to say
+            if None in qs:
+                code = "q4_missing_quarter"
+            else:
+                view, code = derive_q4(
+                    _in_period(rows, fy),
+                    [_in_period(rows, q) for q in qs],
+                    axis,
+                    [fy.revenue, *(q.revenue for q in qs)],
+                )
+            if view is None:
+                notes.append({"code": code, "params": {"axis": axis}})
+                continue
+        if view is not None:
+            axes.append(_axis_dict(view, period.revenue, cik))
+    return {
+        "ticker": ticker.upper(),
+        "cik": cik,
+        "fiscal_year": period.fiscal_year,
+        "fiscal_period": period.fiscal_period,
+        "period": period.label,
+        "period_end": period.period_end.isoformat(),
+        "as_of": as_of.isoformat(),
+        "currency": "USD",
+        "revenue": period.revenue,
+        "axes": axes,
+        "left_out": _left_out(mine),
+        "notes": notes,
+    }
+
+
+def _find(periods: list[Period], fiscal_year: int, fiscal_period: str) -> Period | None:
+    return next(
+        (p for p in periods if p.fiscal_year == fiscal_year and p.fiscal_period == fiscal_period),
+        None,
+    )
+
+
+def _as_of(as_of: date | str | None, now: Callable[[], datetime]) -> date:
+    if as_of is None:
+        return last_ended_day(now())
+    return as_of if isinstance(as_of, date) else date.fromisoformat(as_of)
+
+
+def revenue_parts(
+    conn: sqlite3.Connection,
+    ticker: str,
+    fiscal_year: int,
+    fiscal_period: str,
+    as_of: date | str | None = None,
+    now: Callable[[], datetime] = datetime.now,
+) -> dict:
+    """Revenue by segment, product and region for one fiscal quarter or year, as known on
+    `as_of` (default: the last day ended in New York)."""
+    day = _as_of(as_of, now)
+    cik, ciks = _company_ciks(conn, ticker)
+    periods = warren_periods(conn, cik, day)
+    period = _find(periods, fiscal_year, fiscal_period)
+    if period is None:
+        raise RevenuePartsError(
+            "no_revenue_period",
+            f"{ticker} has no revenue for FY{fiscal_year} {fiscal_period} as of {day}",
+            fiscal_year=fiscal_year,
+            fiscal_period=fiscal_period,
+            as_of=day.isoformat(),
+        )
+    return _period_dict(period, periods, _rows(conn, ciks, day), cik, ticker, day)
+
+
+def _member_order(results: list[dict]) -> dict[str, list[str]]:
+    """Per axis, every member in one order across the series: newest period first, then by
+    size within a period, so a member keeps its place (and colour) in every chart."""
+    order: dict[str, list[str]] = {}
+    for result in reversed(results):
+        for axis in result["axes"]:
+            seen = order.setdefault(axis["axis"], [])
+            seen.extend(m["member"] for m in axis["members"] if m["member"] not in seen)
+    return order
+
+
+def _members_change(results: list[dict]) -> list[dict]:
+    """Each axis's first period (quarters and years apart) whose member set differs from the
+    period before it on that axis."""
+    notes = []
+    for years in (False, True):
+        chain = [r for r in results if (r["fiscal_period"] == "FY") == years]
+        last: dict[str, tuple[str, set]] = {}
+        for result in chain:
+            for axis in result["axes"]:
+                members = {m["member"] for m in axis["members"]}
+                before = last.get(axis["axis"])
+                if before is not None and before[1] != members:
+                    notes.append(
+                        {
+                            "code": "members_change",
+                            "params": {
+                                "axis": axis["axis"],
+                                "period": result["period"],
+                                "previous_period": before[0],
+                                "added": sorted(members - before[1]),
+                                "removed": sorted(before[1] - members),
+                            },
+                        }
+                    )
+                last[axis["axis"]] = (result["period"], members)
+    return notes
+
+
+def revenue_parts_series(
+    conn: sqlite3.Connection,
+    ticker: str,
+    as_of: date | str | None = None,
+    years: int = 5,
+    now: Callable[[], datetime] = datetime.now,
+) -> dict:
+    """Every fiscal quarter and year in the last `years` fiscal years Warren reads revenue for,
+    each split as `revenue_parts` gives it, with one member order per axis and the periods where
+    the members change."""
+    day = _as_of(as_of, now)
+    cik, ciks = _company_ciks(conn, ticker)
+    periods = warren_periods(conn, cik, day)
+    if not periods:
+        raise RevenuePartsError(
+            "no_revenue_period", f"{ticker} has no revenue as of {day}", as_of=day.isoformat()
+        )
+    last_year = max(p.fiscal_year for p in periods)
+    chosen = [p for p in periods if p.fiscal_year > last_year - years]
+    rows = _rows(conn, ciks, day)
+    results = [_period_dict(p, periods, rows, cik, ticker, day) for p in chosen]
+    return {
+        "ticker": ticker.upper(),
+        "cik": cik,
+        "as_of": day.isoformat(),
+        "years": years,
+        "currency": "USD",
+        "member_order": _member_order(results),
+        "notes": _members_change(results),
+        "periods": results,
+    }
