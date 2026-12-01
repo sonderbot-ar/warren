@@ -2,7 +2,7 @@
 
 Issue: https://github.com/sonderbot-ar/warren/issues/472 (front-end ask, from `docs/designs/f2-input-charts.md`; route scouted in #536) · Branch `backlog-472-segment-revenue` · Version v0.10.76 when merged.
 
-Status: In progress (dec.01.2026). Steps 0–4 done (PR #679); waiting on the gatekeeper's second pass.
+Status: Done (dec.01.2026). Merged as v0.10.76 (PR #679, merge `f1b3ac3`); gatekeeper GO on the second pass, CI green. Follow-ups in #680.
 
 ## Problem
 
@@ -101,4 +101,5 @@ Design review dec.01.2026. Analyst NO-GO, professor CHANGES REQUESTED, explainer
 - **Professor.** (1) `ddate` is month-rounded: labels within 7 days. (2) `coreg` filtered. (3) `iprx` dedupe. (4) monthly files folded into quarters: one load per accession. (5) Q4 after a recast: as analyst 4. Suggestions taken: count what is left out; newest filing per axis; qualified axis names; `segt` kept; Decision 8 note wording. Ideas for the lesson: the split rule in one sentence, ASC 280 reconciling items, ASC 606 disaggregation against ASC 280 segments with Apple's Product line.
 - **Explainer.** B1 cache key (CIKs and tags in the sidecar), B2 exact filter, B3/B4 one filing per axis (an amendment is a filing like any other: newest wins), B5 total and tolerance defined, B6 `''` not NULL, B7 Apple's geography. Ideas taken: CLI defaults; the 2010 suffix files are all distinct quarters; Q4 of the total comes from Warren's own facts.
 - **Product-lead.** (1) question citations fixed; (2) `revenue` beside the split's total with a note; (3) `members_change`; (4) one Q4 rule; (5) the filing shape with `filer`, and codes for no Q4 and no split. Ideas kept: `kind` and a fixed member order (taken); `decimals` (taken); growth by member (later, card C).
+- **Gatekeeper, PR #679 second pass: GO** (3,222 tests; PG and KO rows of the Results table re-checked). Its ideas are in #680.
 - **Gatekeeper, PR #679 first pass: NO-GO** (docs only; code checked sound: 3,219 tests, the point-in-time filter, the spot-check against Step 0). Fixed: the tolerance wording (one half-unit per member and one for the total), the Q4 tag rule and all four Q4 codes in the doc, the status and Step 4 results, the Decision 8 note committed. Ideas taken: a subtotal is marked and left out of the gap even without a split; a test for the 20-member refusal. Ideas left as follow-ups: count unlabelled periods and unknown hashes; an app note that Apple's quarterly filings give no geography. Found while running Step 4: the default date failed without a time zone (fixed, with a test).
