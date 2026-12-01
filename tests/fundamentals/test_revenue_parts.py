@@ -366,3 +366,26 @@ def test_read_derives_q4_and_the_series_marks_a_member_change(conn, periods):
     assert series["periods"][3]["notes"] == [
         {"code": "q4_recast", "params": {"axis": "BusinessSegments"}}
     ]
+
+
+def test_without_a_split_a_subtotal_is_not_counted_twice_and_too_many_members(conn, periods):
+    year = [
+        row("k", "", 170),
+        row("k", "ProductOrService=A;", 100),
+        row("k", "ProductOrService=B;", 60),
+        row("k", "ProductOrService=Goods;", 160),  # A + B
+    ]
+    _store(conn, year)
+    axis = revenue_parts(conn, "AAPL", 2019, "FY", "2019-12-31")["axes"][0]
+    assert not axis["adds_up"] and axis["gap"] == 10 * M  # 170 − (100 + 60), Goods left out
+    goods = next(m for m in axis["members"] if m["member"] == "Goods")
+    assert goods["subtotal_of"] == ["A", "B"] and not goods["in_split"]
+
+
+def test_more_than_twenty_members_are_not_searched(conn, periods):
+    many = [row("k", "", 210)] + [row("k", f"BusinessSegments=M{i:02d};", 10) for i in range(21)]
+    _store(conn, many)
+    axis = revenue_parts(conn, "AAPL", 2019, "FY", "2019-12-31")["axes"][0]
+    assert not axis["adds_up"] and len(axis["members"]) == 21
+    assert {"code": "too_many_members", "params": {"members": 21}} in axis["notes"]
+    assert all(m["subtotal_of"] == [] for m in axis["members"])

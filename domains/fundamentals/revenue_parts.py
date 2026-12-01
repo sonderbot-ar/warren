@@ -450,12 +450,20 @@ def _axis_dict(view: AxisView, revenue: float, company_cik: str) -> dict:
     else:
         split = find_split(view.members, view.total, view.decimals)
     inside = set(split or [])
+    # Without a split, a member that is the sum of others (Apple's Product line) is still a
+    # subtotal, and the gap leaves it out so it is not counted twice.
+    subtotals = {}
+    for name, value in view.members.items():
+        if name in inside or len(view.members) > MAX_MEMBERS:
+            continue
+        pool = inside if split else set(view.members) - {name}
+        found = subtotal_of(value, {m: view.members[m] for m in pool}, view.decimals)
+        if found:
+            subtotals[name] = found
     members = []
     for name in sorted(view.members, key=lambda m: (-view.members[m], m)):
         value = view.members[name]
-        subtotal = []
-        if split and name not in inside:
-            subtotal = subtotal_of(value, {m: view.members[m] for m in inside}, view.decimals)
+        subtotal = subtotals.get(name, [])
         members.append(
             {
                 "member": name,
@@ -467,7 +475,11 @@ def _axis_dict(view: AxisView, revenue: float, company_cik: str) -> dict:
         )
     gap = None
     if view.total is not None:
-        gap = 0.0 if split else view.total - sum(view.members.values())
+        gap = (
+            0.0
+            if split
+            else view.total - sum(v for m, v in view.members.items() if m not in subtotals)
+        )
     if view.total is not None and abs(view.total - revenue) > _unit(view.decimals):
         notes.append(
             {
