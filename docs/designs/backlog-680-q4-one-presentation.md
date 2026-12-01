@@ -2,7 +2,7 @@
 
 Issue: https://github.com/sonderbot-ar/warren/issues/680 (item 1, the front-end's first ask among the #679 follow-ups) · Branch `backlog-680-q4-one-presentation` · Version v0.10.78 when merged.
 
-Status: In progress (dec.01.2026). Steps 0–2 done; PR open.
+Status: Done (dec.01.2026). Merged as v0.10.78 (PR #687, merge `d4aaaed`); gatekeeper NO-GO on the two-recast limit, fixed, then GO; CI green.
 
 ## Problem
 
