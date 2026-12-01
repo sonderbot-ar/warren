@@ -13,7 +13,7 @@ import sys
 from datetime import date
 
 from domains.fundamentals.edgar_client import EdgarClient
-from domains.fundamentals.ingest import ingest_company
+from domains.fundamentals.ingest import crowded_openings, ingest_company
 from domains.fundamentals.quality import build_report
 from domains.fundamentals.universe import PHASE1_UNIVERSE, get_universe_company
 from shared_kernel.config import REPORTS_DIR
@@ -58,6 +58,9 @@ def cmd_ingest(args: argparse.Namespace) -> int:
                 print(f"      label names two periods: {problem}")
             for problem in result.year_breaks:
                 print(f"      fiscal years not consecutive: {problem}")
+            # a warning only, the command does not fail on it (backlog #671)
+            for crowded in crowded_openings(result):
+                print(f"      warning, many opening balances on one date: {crowded}")
             label_problems += len(result.label_collisions) + len(result.year_breaks)
     return 1 if label_problems else 0
 
