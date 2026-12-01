@@ -2,7 +2,7 @@
 
 Issue: https://github.com/sonderbot-ar/warren/issues/682 (front-end request, from `docs/designs/f2-revenue-parts.md`) · Branch `backlog-682-derived-q4-parts` · Version v0.10.77 when merged.
 
-Status: In progress (dec.01.2026).
+Status: Done (dec.01.2026). Merged as v0.10.77 (PR #684, merge `1657693`); gatekeeper GO, CI green. Follow-ups in #685.
 
 ## Problem
 
