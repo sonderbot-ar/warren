@@ -4,7 +4,7 @@ EDGAR's company facts drop every fact that sits on an XBRL axis, so revenue by p
 or region never reaches Warren through them (backlog #472). The SEC publishes the same filings,
 dimensions included, as FSN zips: one a quarter from 2009 to 2025 Q3, one a month since then.
 Each zip is 15 MB to 350 MB; this adapter downloads one, keeps only the universe's 10-K and 10-Q
-revenue rows with at most one axis, writes them to a small gzipped file under
+revenue rows with at most two axes, writes them to a small gzipped file under
 data/raw/edgar/fsn/ with a sidecar (url, fetch time, the zip's SHA-256 and size, row counts), and
 deletes the zip. The SEC's `filed` date on each filing is what makes the rows point in time.
 
@@ -39,7 +39,9 @@ FSN_DIR = RAW_EDGAR_DIR / "fsn"
 # 10-K and 10-Q filings and their amendments, as the companyfacts ingest keeps (ingest.FORMS).
 FORMS = frozenset({"10-K", "10-Q", "10-K/A", "10-Q/A"})
 QUARTERS = frozenset({1, 4})  # a quarter or a fiscal year; half years and nine months are left
-MAX_DIMENSIONS = 1  # a plain total, or one axis; a segment-by-product cell is left out
+# A plain total, one axis, or two: since ASU 2023-07 most filers tag segment revenue on the
+# segment axis and ConsolidationItems=OperatingSegments together (the read layer decides).
+MAX_DIMENSIONS = 2
 
 # The columns kept in the filtered file, one table per prefix.
 SUB_COLUMNS = ("adsh", "cik", "form", "period", "fy", "fp", "filed")
@@ -143,7 +145,7 @@ def filter_zip(
     path: Path, ciks: Iterable[str | int], tags: Iterable[str]
 ) -> tuple[list[dict], list[dict], list[dict]]:
     """The universe's 10-K and 10-Q filings in one FSN zip, their revenue rows (us-gaap `tags`
-    without prefix, USD, a quarter or a year, at most one axis) and those rows' axes."""
+    without prefix, USD, a quarter or a year, at most two axes) and those rows' axes."""
     wanted_ciks = {int(c) for c in ciks}
     wanted_tags = set(tags)
     with zipfile.ZipFile(path) as archive:

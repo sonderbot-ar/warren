@@ -31,6 +31,7 @@ PLAIN = "0x00000000"
 IPHONE = "0xaaaa"
 EUROPE = "0xbbbb"
 TWO_AXES = "0xcccc"
+THREE_AXES = "0xeeee"
 
 
 def _tsv(columns, rows):
@@ -68,7 +69,8 @@ def make_zip(path):
         _num(AAPL_10K),  # kept: the plain total
         _num(AAPL_10K, dimh=IPHONE, dimn="1", value="142381000000"),  # kept: one axis
         _num(AAPL_10K, dimh=EUROPE, dimn="1", value="60288000000"),  # kept
-        _num(AAPL_10K, dimh=TWO_AXES, dimn="2", value="1"),  # two axes: left out
+        _num(AAPL_10K, dimh=TWO_AXES, dimn="2", value="1"),  # two axes: kept
+        _num(AAPL_10K, dimh=THREE_AXES, dimn="3", value="2"),  # three: left out
         _num(AAPL_10K, version=AAPL_10K),  # the filing's own tag: left out
         _num(AAPL_10K, uom="EUR"),  # not USD
         _num(AAPL_10K, qtrs="2"),  # a half year
@@ -85,6 +87,7 @@ def make_zip(path):
             "dimhash": TWO_AXES,
             "segments": "BusinessSegments=EuropeSegment;ProductOrService=IPhone;",
         },
+        {"dimhash": THREE_AXES, "segments": "A=B;C=D;E=F;"},
         {"dimhash": "0xdddd", "segments": "Unused=Member;"},
     ]
     with zipfile.ZipFile(path, "w") as z:
@@ -105,9 +108,10 @@ def test_filter_keeps_only_universe_revenue_rows_with_at_most_one_axis(tmp_path)
         (PLAIN, "260174000000.0000"),
         (IPHONE, "142381000000"),
         (EUROPE, "60288000000"),
+        (TWO_AXES, "1"),
     ]
     assert nums[0]["dcml"] == "-6"
-    assert sorted(d["dimhash"] for d in dims) == sorted([PLAIN, IPHONE, EUROPE])
+    assert sorted(d["dimhash"] for d in dims) == sorted([PLAIN, IPHONE, EUROPE, TWO_AXES])
 
 
 def test_file_names_come_from_the_page_oldest_first():
@@ -143,7 +147,7 @@ def test_fetch_caches_the_filtered_rows_and_deletes_the_zip(tmp_path):
     assert got.sha256 == hashlib.sha256(source.read_bytes()).hexdigest()
     assert got.size == source.stat().st_size
     assert got.fetched_at == "2026-12-01T12:00:00Z"
-    assert got.meta()["rows"] == {"sub": 1, "num": 3, "dim": 3}
+    assert got.meta()["rows"] == {"sub": 1, "num": 4, "dim": 4}
     assert [p.name for p in cache.iterdir()] == ["2019q4_notes.json.gz"]  # no zip left
     assert read_cached("2019q4_notes", cache) == got
     again = fetch_file("2019q4_notes", [320193], TAGS, download, cache_dir=cache)
