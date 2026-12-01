@@ -39,7 +39,10 @@ MONTHS_BY_DAYS = [
 DURATION_LABELS = {(6, 2): "H1", (9, 3): "M9", (12, 4): "FY"}
 
 SAME_END_TOLERANCE_DAYS = 7  # 52/53-week years move period ends by a few days
-CROWDED_OPENING_CONCEPTS = 4  # more mapped balances than this on one opening date warn (#671)
+CROWDED_OPENING_CONCEPTS = 2  # more mapped balances than this on one opening date warn (#671, #675)
+CROWDED_OPENING_SHARE = (
+    0.5  # ... when the day before holds fewer than this many times as many (#675)
+)
 YEAR_DRIFT_TOLERANCE_DAYS = 10  # when placing a period a whole number of years before/after
 
 
@@ -113,6 +116,7 @@ class IngestResult:
     unlabelled: int = 0  # stored, but no fiscal period could be assigned
     opening_balances: int = 0  # of those, balances dated the day after a period end (#462)
     opening_concepts: dict[str, set[str]] = field(default_factory=dict)  # by date (#671)
+    instant_concepts: dict[str, set[str]] = field(default_factory=dict)  # every date (#675)
     renumbered: list[Renumbered] = field(default_factory=list)  # backlog #306, by name in #310
     filing_labels: list[FilingLabel] = field(default_factory=list)  # backlog #310
     label_collisions: list[LabelCollision] = field(default_factory=list)  # backlog #310
@@ -397,37 +401,46 @@ def is_opening_balance(calendar: list[CalendarEntry], end: date) -> bool:
 
 @dataclass(frozen=True)
 class CrowdedOpening:
-    """A date that holds more opening balances than a standard's adoption day would (#671)."""
+    """A date read as an opening date that looks like a whole balance sheet (#671, #675)."""
 
     end: date
     concepts: int
+    day_before: int  # mapped tags on the period end the day before
 
     def __str__(self) -> str:
         return (
-            f"{self.end} holds {self.concepts} mapped balances read as opening balances: "
-            f"check the filing calendar (is {self.end} a period end recorded a day early?) and "
-            "the filing (a transition table tagged line by line?)"
+            f"{self.end} holds {self.concepts} mapped balances read as opening balances, but the "
+            f"day before, a period end in the filing calendar, holds only {self.day_before}: "
+            f"is {self.end} a period end recorded a day early?"
         )
 
 
 def crowded_openings(
-    result: IngestResult, limit: int = CROWDED_OPENING_CONCEPTS
+    result: IngestResult,
+    limit: int = CROWDED_OPENING_CONCEPTS,
+    share: float = CROWDED_OPENING_SHARE,
 ) -> list[CrowdedOpening]:
-    """Dates whose opening balances cover more than `limit` mapped tags, oldest first (#671).
+    """Opening dates that look like a whole balance sheet, oldest first (#671, #675).
 
     `is_opening_balance` trusts the filing calendar: a balance dated the first of a month whose
     day before is an own end is left unlabelled. If a filer's first-of-month period end X were
     recorded in the calendar a day early (X-1, the filing's own end voted wrong) while X itself
-    is missing, that period's whole balance sheet would be left unlabelled this way. No two
-    own ends are a day apart otherwise. An adoption day usually holds a few mapped tags
-    (XOM's 2019-01-01: one); a filing that tags its transition table line by line can hold
-    more, so the warning names both causes. A warning, not a failure: the rows are stored
+    is missing, that period's whole balance sheet would be left unlabelled this way.
+
+    A date is named when it holds more than `limit` mapped tags and the day before holds fewer
+    than `share` times as many. On a real adoption day the day before is a year end holding the
+    whole balance sheet, and the transition table restates part of it (CAT's ASC 606 day: 13
+    us-gaap tags, 160 the day before), so it stays quiet however many lines it tags. In the
+    failure the day before is a date no filing reports on (0 mapped tags on each of the 21
+    first-of-month ends moved a day early). A warning, not a failure: the rows are stored
     either way."""
-    return [
-        CrowdedOpening(date.fromisoformat(end), len(tags))
-        for end, tags in sorted(result.opening_concepts.items())
-        if len(tags) > limit
-    ]
+    crowded = []
+    for end, tags in sorted(result.opening_concepts.items()):
+        before = (date.fromisoformat(end) - timedelta(days=1)).isoformat()
+        day_before = len(result.instant_concepts.get(before, ()))
+        if len(tags) > limit and day_before < share * len(tags):
+            crowded.append(CrowdedOpening(date.fromisoformat(end), len(tags), day_before))
+    return crowded
 
 
 def label_fact(
@@ -546,6 +559,8 @@ def extract_facts(
             fy, fp, reason = label_cover_fact(own_period.get(fact["accn"]))
         else:
             fy, fp, reason = label_fact(calendar, start, fact["end"])
+            if start is None:
+                result.instant_concepts.setdefault(fact["end"], set()).add(concept.xbrl_concept)
             if start is None and is_opening_balance(calendar, date.fromisoformat(fact["end"])):
                 result.opening_balances += 1
                 result.opening_concepts.setdefault(fact["end"], set()).add(concept.xbrl_concept)

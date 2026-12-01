@@ -1,10 +1,11 @@
-from datetime import date
+from datetime import date, timedelta
 
 import pytest
 
 from domains.fundamentals.edgar_client import EdgarError
 from domains.fundamentals.ingest import (
     CROWDED_OPENING_CONCEPTS,
+    CROWDED_OPENING_SHARE,
     CalendarEntry,
     CrowdedOpening,
     _continuous_year_numbers,
@@ -904,13 +905,17 @@ def test_a_successor_quarter_is_invisible_before_its_filing_date(conn):
 # -- many opening balances on one date (backlog #671) -----------------------------------------
 
 
-def _with_openings(**counts):
+def _with_openings(day_before=0, **counts):
+    """An ingest result whose opening dates hold `counts` tags and whose days before hold
+    `day_before` tags each."""
     from domains.fundamentals.ingest import IngestResult
 
     result = IngestResult(ticker="TST", cik=TEST_CIK)
     for end, n in counts.items():
         day = end.removeprefix("d").replace("_", "-")
         result.opening_concepts[day] = {f"us-gaap:Tag{i}" for i in range(n)}
+        before = (date.fromisoformat(day) - timedelta(days=1)).isoformat()
+        result.instant_concepts[before] = {f"us-gaap:Year{i}" for i in range(day_before)}
     return result
 
 
@@ -918,15 +923,42 @@ def test_a_date_with_more_opening_balances_than_the_limit_is_named_oldest_first(
     limit = CROWDED_OPENING_CONCEPTS
     result = _with_openings(d2020_04_01=limit + 3, d2019_01_01=limit + 1, d2018_01_01=limit)
     crowded = crowded_openings(result)
-    # at the limit is not crowded; above it is, oldest first
+    # at the limit is not crowded; above it is, oldest first, when the day before is empty
     assert crowded == [
-        CrowdedOpening(date(2019, 1, 1), limit + 1),
-        CrowdedOpening(date(2020, 4, 1), limit + 3),
+        CrowdedOpening(date(2019, 1, 1), limit + 1, 0),
+        CrowdedOpening(date(2020, 4, 1), limit + 3, 0),
     ]
     assert str(crowded[0]).startswith(f"2019-01-01 holds {limit + 1} mapped balances")
+    assert "the day before, a period end in the filing calendar, holds only 0" in str(crowded[0])
     assert "a period end recorded a day early" in str(crowded[0])
-    assert "a transition table" in str(crowded[0])
     assert crowded_openings(_with_openings()) == []
+
+
+def test_a_transition_table_whose_day_before_holds_the_balance_sheet_is_quiet():
+    # CAT's ASC 606 day (2018-01-01): 13 us-gaap tags, 160 on 2017-12-31 (analyst, #675)
+    assert crowded_openings(_with_openings(day_before=160, d2018_01_01=13)) == []
+    # XOM's ASC 842 day if more lines were mapped: still quiet with its 11-tag year end
+    assert crowded_openings(_with_openings(day_before=11, d2019_01_01=9)) == []
+
+
+def test_the_day_before_must_hold_fewer_than_half_as_many_tags():
+    assert CROWDED_OPENING_SHARE == 0.5
+    # 10 opening tags: a day before with 5 (exactly half) is quiet, with 4 it warns
+    assert crowded_openings(_with_openings(day_before=5, d2019_01_01=10)) == []
+    assert crowded_openings(_with_openings(day_before=4, d2019_01_01=10)) == [
+        CrowdedOpening(date(2019, 1, 1), 10, 4)
+    ]
+    # an odd count: 7 opening tags, 3 the day before (below 3.5) warns, 4 does not
+    assert crowded_openings(_with_openings(day_before=3, d2019_01_01=7)) != []
+    assert crowded_openings(_with_openings(day_before=4, d2019_01_01=7)) == []
+
+
+def test_the_day_before_counts_only_its_own_date():
+    result = _with_openings(d2019_01_01=6)
+    # tags two days before, or on the opening date itself, are not the day before
+    result.instant_concepts["2018-12-30"] = {f"us-gaap:Old{i}" for i in range(20)}
+    result.instant_concepts["2019-01-01"] = {f"us-gaap:Tag{i}" for i in range(6)}
+    assert crowded_openings(result) == [CrowdedOpening(date(2019, 1, 1), 6, 0)]
 
 
 def test_ingest_counts_each_tag_once_per_opening_date(conn):
@@ -941,8 +973,14 @@ def test_ingest_counts_each_tag_once_per_opening_date(conn):
     assert result.opening_concepts == {
         "2025-01-01": {"us-gaap:CashAndCashEquivalentsAtCarryingValue"}
     }
+    # the day before, the FY2024 year end, holds the mapped instant tags of the test filings
+    year_end = result.instant_concepts["2024-12-31"]
+    assert "us-gaap:CashAndCashEquivalentsAtCarryingValue" in year_end
+    assert result.instant_concepts["2025-01-01"] == result.opening_concepts["2025-01-01"]
     assert crowded_openings(result) == []
-    assert crowded_openings(result, limit=0) == [CrowdedOpening(date(2025, 1, 1), 1)]
+    assert crowded_openings(result, limit=0) == []  # one tag against the year end's
+    forced = crowded_openings(result, limit=0, share=len(year_end) + 1)  # a share that warns
+    assert forced == [CrowdedOpening(date(2025, 1, 1), 1, len(year_end))]
 
 
 def test_the_ingest_command_warns_on_a_crowded_date_and_still_succeeds(monkeypatch, capsys):
@@ -971,4 +1009,8 @@ def test_a_first_of_month_end_recorded_a_day_early_makes_its_balances_opening_ba
     assert is_opening_balance(early, date(2017, 4, 1))
     assert label_fact(early, None, "2017-04-01") == (None, None, None)
     # every first-of-month end stored today holds 6 or more mapped tags: such a date warns
-    assert crowded_openings(_with_openings(d2017_04_01=6)) == [CrowdedOpening(date(2017, 4, 1), 6)]
+    # every first-of-month end stored today holds 6 or more mapped tags, and the day before such
+    # an end holds none: such a date warns
+    assert crowded_openings(_with_openings(d2017_04_01=6)) == [
+        CrowdedOpening(date(2017, 4, 1), 6, 0)
+    ]
