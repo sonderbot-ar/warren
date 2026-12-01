@@ -15,7 +15,10 @@ filed in `revenue_part_facts`. Reading them (design: docs/designs/backlog-472-se
 4. A period's label is Warren's own: the revenue fact of the same length whose period end is
    within 7 days of the FSN date (the SEC rounds it to a month end).
 5. Q4, when no filing gives it, is FY − Q1 − Q2 − Q3 per member, only when no later filing as
-   of `as_of` changed any of the four on that axis, and the member is in all four.
+   of `as_of` changed any of the four splits on that axis (members or values) and all four have
+   the same members; otherwise the axis is not derived and a note says why. A derived member
+   lists the four values it came from, each with the filing whose figure is subtracted (the
+   newest, rule 2) and the filing that first reported it (#682).
 6. The split: the largest set of members that adds up to the total within rounding.
 
 The arithmetic here is adding and subtracting filed figures, as the facts layer derives its own
@@ -25,7 +28,7 @@ Q4 (`facts._derive`); no model or valuation number is computed.
 import sqlite3
 from collections import defaultdict
 from collections.abc import Callable, Iterable
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import UTC, date, datetime, timedelta
 from itertools import combinations
 
@@ -193,6 +196,10 @@ def subtotal_of(value: float, parts: dict[str, float], decimals: int | None) -> 
 # -- reading ------------------------------------------------------------------------------------
 
 
+def _label(fiscal_year: int, fiscal_period: str) -> str:
+    return f"FY{fiscal_year}" if fiscal_period == "FY" else f"FY{fiscal_year}{fiscal_period}"
+
+
 @dataclass(frozen=True)
 class Row:
     cik: str
@@ -222,9 +229,7 @@ class Period:
 
     @property
     def label(self) -> str:
-        if self.fiscal_period == "FY":
-            return f"FY{self.fiscal_year}"
-        return f"FY{self.fiscal_year}{self.fiscal_period}"
+        return _label(self.fiscal_year, self.fiscal_period)
 
 
 @dataclass
@@ -237,6 +242,10 @@ class AxisView:
     filing: Row | None
     derived: bool = False
     notes: list[dict] = field(default_factory=list)
+    # A derived Q4: the views subtracted, as (fiscal period, view): FY, Q1, Q2, Q3 (#682)
+    sources: list[tuple[str, "AxisView"]] = field(default_factory=list)
+    # The oldest filing that reports this split (a source of a derived Q4 only, #682)
+    first_filing: Row | None = None
 
 
 def _company_ciks(conn: sqlite3.Connection, ticker: str) -> tuple[str, list[str]]:
@@ -388,7 +397,7 @@ def derive_q4(
         return None, "q4_missing_quarter"
     if not all(_unchanged(p, axis) for p in parts):
         return None, "q4_recast"
-    views = [axis_view(p, axis) for p in parts]
+    views = [replace(axis_view(p, axis), first_filing=_filings_on_axis(p, axis)[0]) for p in parts]
     if len({v.tag for v in views}) != 1 and not (
         revenues is not None
         and all(
@@ -414,6 +423,7 @@ def derive_q4(
             members=members,
             filing=fy.filing,
             derived=True,
+            sources=list(zip(("FY", "Q1", "Q2", "Q3"), views, strict=True)),
         ),
         None,
     )
@@ -439,7 +449,45 @@ def _filing_dict(row: Row, company_cik: str) -> dict:
     }
 
 
-def _axis_dict(view: AxisView, revenue: float, company_cik: str) -> dict:
+Q4_FORMULA = "q4_year_less_three_quarters"  # Q4 = FY − Q1 − Q2 − Q3, per member and total
+
+
+def _derived_from(view: AxisView, fiscal_year: int, company_cik: str) -> list[dict]:
+    """The four splits a derived Q4 subtracts, each with its tag, total, the filing whose figures
+    are subtracted (the newest), the filing that first reported them, and that view's notes."""
+    return [
+        {
+            "fiscal_period": fp,
+            "period": _label(fiscal_year, fp),
+            "sign": 1 if fp == "FY" else -1,
+            "tag": source.tag,
+            "total": source.total,
+            "filing": _filing_dict(source.filing, company_cik),
+            "first_filing": _filing_dict(source.first_filing, company_cik),
+            "notes": list(source.notes),
+        }
+        for fp, source in view.sources
+    ]
+
+
+def _member_parts(view: AxisView, member: str, fiscal_year: int, company_cik: str) -> list[dict]:
+    """One derived member's four values (FY, Q1, Q2, Q3), each with its tag, the filing whose
+    figure is subtracted and the filing that first reported it; value = FY − Q1 − Q2 − Q3."""
+    return [
+        {
+            "fiscal_period": fp,
+            "period": _label(fiscal_year, fp),
+            "sign": 1 if fp == "FY" else -1,
+            "value": source.members[member],
+            "tag": source.tag,
+            "filing": _filing_dict(source.filing, company_cik),
+            "first_filing": _filing_dict(source.first_filing, company_cik),
+        }
+        for fp, source in view.sources
+    ]
+
+
+def _axis_dict(view: AxisView, revenue: float, company_cik: str, fiscal_year: int) -> dict:
     kind, qualified = AXES[view.axis]
     notes = list(view.notes)
     split = None
@@ -469,6 +517,9 @@ def _axis_dict(view: AxisView, revenue: float, company_cik: str) -> dict:
                 "member": name,
                 "value": value,
                 "derived": view.derived,
+                "derived_from": (
+                    _member_parts(view, name, fiscal_year, company_cik) if view.sources else None
+                ),
                 "in_split": name in inside,
                 "subtotal_of": subtotal,
             }
@@ -497,6 +548,8 @@ def _axis_dict(view: AxisView, revenue: float, company_cik: str) -> dict:
         "gap": gap,
         "decimals": view.decimals,
         "derived": view.derived,
+        "formula_id": Q4_FORMULA if view.sources else None,
+        "derived_from": (_derived_from(view, fiscal_year, company_cik) if view.sources else None),
         "filing": _filing_dict(view.filing, company_cik) if view.filing else None,
         "members": members,
         "notes": notes,
@@ -542,7 +595,7 @@ def _period_dict(
                 notes.append({"code": code, "params": {"axis": axis}})
                 continue
         if view is not None:
-            axes.append(_axis_dict(view, period.revenue, cik))
+            axes.append(_axis_dict(view, period.revenue, cik, period.fiscal_year))
     return {
         "ticker": ticker.upper(),
         "cik": cik,

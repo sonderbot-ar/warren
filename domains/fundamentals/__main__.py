@@ -155,6 +155,13 @@ def _print_period(result: dict) -> None:
             f"{(axis['total'] or 0) / 1e6:,.0f}M, {state}; {filing['form']} "
             f"{filing['accession_no']} filed {filing['filed_at']}"
         )
+        for source in axis["derived_from"] or []:
+            f = source["filing"]
+            sign = "+" if source["sign"] > 0 else "-"
+            print(
+                f"    {sign} {source['period']}: {f['form']} {f['accession_no']} "
+                f"filed {f['filed_at']}"
+            )
         for m in axis["members"]:
             mark = "*" if m["in_split"] else " "
             sub = f" = {' + '.join(m['subtotal_of'])}" if m["subtotal_of"] else ""
