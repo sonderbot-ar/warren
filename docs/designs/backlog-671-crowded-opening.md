@@ -43,7 +43,7 @@ Measured on the snapshot of nov.30.2026 (`warren-20261130T202325Z`), from the ca
 
 - **The limit is 4** (a date warns with 5 or more tags). The one adoption day stored has 1 tag; a lease or revenue standard touches a handful of the 16 mapped balance-sheet items at most. The issue's "about 10" would let most real balance sheets through (the medians are 6 to 11).
 - **The case the warning is for.** The two 52/53-week filers have 13 quarter or year ends on the first of a month (AAPL 2017-04-01, 2017-07-01, 2023-04-01, 2023-07-01; JNJ 2012-01-01 to 2023-10-01). Each holds 6 to 12 mapped tags, so every one of them would warn if it went missing from the calendar.
-- **Below the limit on purpose:** the thinnest ordinary ends (AAPL's 3-tag early dates, CAT's 4-tag ones) would not warn; neither company has a first-of-month end, so the case does not arise for them today.
+- **Below the limit on purpose:** the thinnest ordinary ends (AAPL's 3-tag early dates, CAT's 4-tag ones) would not warn. None of them falls on the first of a month (AAPL's first-of-month ends hold 8 or 9 tags), and CAT closes on calendar month ends, so the case does not arise for them today.
 - **Exit met:** `python -m domains.fundamentals ingest --all` from the cache prints no warning (0 lines), the same counts as before, exit 0. `python -m pytest -q`: 3194 passed, 10 skipped; ruff clean.
 
 ## Alternatives considered
