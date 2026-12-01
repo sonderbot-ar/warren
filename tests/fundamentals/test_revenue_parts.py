@@ -210,8 +210,146 @@ def test_q4_unchanged_comparative_is_fine_but_a_recast_is_refused():
             for fp, v in view.sources] == [
         ("FY", "k", "k"), ("Q1", "q1next", "q1"), ("Q2", "q2", "q2"), ("Q3", "q3", "q3"),
     ]  # fmt: skip
-    recast = [*QUARTERS[0], *_quarter("q1next", "2018-12-31", 28, 12, "2020-01-29")]
+    assert view.cutoff == date(2020, 1, 29) and view.changed_later == []
+
+
+def test_q4_recast_before_the_year_is_filed_is_refused():
+    # a mid-year reorganisation restates Q1 in the Q3 10-Q, before the 10-K: no presentation
+    # has all four parts on one basis (Q2 was never restated)
+    recast = [*QUARTERS[0], *_quarter("q1r", "2018-12-31", 28, 12, "2019-07-31")]
     assert derive_q4(_year(), [recast, *QUARTERS[1:]], "BusinessSegments") == (None, "q4_recast")
+
+
+# A reorganisation in FY2020 restates FY2019's quarters in FY2020's 10-Qs and its year in the
+# FY2020 10-K (ASC 280-10-50-34).
+Q1R = _quarter("q1r", "2018-12-31", 32, 8, "2020-01-29")
+Q2R = _quarter("q2r", "2019-03-31", 22, 13, "2020-04-30")
+Q3R = _quarter("q3r", "2019-06-30", 27, 13, "2020-07-30")
+YEAR_R = _year("kr", 110, 50, filed="2020-10-30")
+
+
+def _parts(year=(), q1=(), q2=(), q3=(), as_of="2099-12-31"):
+    day = date.fromisoformat(as_of)
+    parts = [[*_year(), *year], [*QUARTERS[0], *q1], [*QUARTERS[1], *q2], [*QUARTERS[2], *q3]]
+    return [[r for r in p if r.filed_at <= day] for p in parts]
+
+
+def _accessions(view):
+    return [(fp, v.filing.accession_no, v.first_filing.accession_no) for fp, v in view.sources]
+
+
+def test_q4_a_recast_of_q1_alone_keeps_the_first_presentation_and_names_it():
+    view, code = derive_q4(*_parts(q1=Q1R)[:1], _parts(q1=Q1R)[1:], "BusinessSegments")
+    assert code is None and view.members == {"A": 25 * M, "B": 20 * M}
+    assert view.cutoff == date(2019, 10, 31)
+    assert _accessions(view) == [("FY", "k", "k"), ("Q1", "q1", "q1"), ("Q2", "q2", "q2"),
+                                 ("Q3", "q3", "q3")]  # fmt: skip
+    assert [(fp, f.accession_no) for fp, f in view.changed_later] == [("Q1", "q1r")]
+
+
+def test_q4_a_recast_that_reached_all_four_parts_gives_the_newest_presentation():
+    year, *qs = _parts(YEAR_R, Q1R, Q2R, Q3R)
+    view, code = derive_q4(year, qs, "BusinessSegments")
+    assert code is None and view.members == {"A": 29 * M, "B": 16 * M} and view.total == 45 * M
+    assert view.cutoff == date(2020, 10, 30) and view.changed_later == []
+    # each split is first given by the filing that restated it
+    assert _accessions(view) == [("FY", "kr", "kr"), ("Q1", "q1r", "q1r"), ("Q2", "q2r", "q2r"),
+                                 ("Q3", "q3r", "q3r")]  # fmt: skip
+    # point in time: before the FY2020 10-K restates the year, the first presentation
+    year, *qs = _parts(YEAR_R, Q1R, Q2R, Q3R, as_of="2020-10-29")
+    view, code = derive_q4(year, qs, "BusinessSegments")
+    assert code is None and view.members == {"A": 25 * M, "B": 20 * M}
+    assert view.cutoff == date(2019, 10, 31)
+    assert [(fp, f.filed_at.isoformat()) for fp, f in view.changed_later] == [
+        ("Q1", "2020-01-29"), ("Q2", "2020-04-30"), ("Q3", "2020-07-30"),
+    ]  # fmt: skip
+
+
+def test_q4_a_recast_that_has_not_reached_q3_does_not_mix_bases():
+    year, *qs = _parts(YEAR_R, Q1R, Q2R)  # FY2019 Q3 never restated
+    view, code = derive_q4(year, qs, "BusinessSegments")
+    assert code is None and view.cutoff == date(2019, 10, 31)
+    assert view.members == {"A": 25 * M, "B": 20 * M}
+    assert [fp for fp, _ in view.changed_later] == ["FY", "Q1", "Q2"]
+
+
+def test_q4_a_second_recast_before_the_first_reached_every_part_does_not_mix_bases():
+    # Q2 is restated again a fortnight after its first restatement: a new recast, and Q1 has
+    # not been filed since, so the newest presentation would mix bases
+    q2rr = _quarter("q2rr", "2019-03-31", 24, 11, "2020-05-15")
+    year, *qs = _parts(YEAR_R, Q1R, [*Q2R, *q2rr], Q3R)
+    view, code = derive_q4(year, qs, "BusinessSegments")
+    assert code is None and view.cutoff == date(2019, 10, 31)
+    assert view.members == {"A": 25 * M, "B": 20 * M}
+
+
+def test_q4_members_that_differ_on_the_newest_presentation_fall_back_to_the_first():
+    year_c = [*YEAR_R, row("kr", "BusinessSegments=C;", 5, filed="2020-10-30")]
+    year, *qs = _parts(year_c, Q1R, Q2R, Q3R)
+    view, code = derive_q4(year, qs, "BusinessSegments")
+    assert code is None and view.cutoff == date(2019, 10, 31) and set(view.members) == {"A", "B"}
+    # with no earlier presentation, the newest cut-off's reason is the code
+    q1c = [*QUARTERS[0], row("q1", "BusinessSegments=C;", 1, end="2018-12-31", quarters=1,
+                             filed="2019-01-30", form="10-Q")]  # fmt: skip
+    assert derive_q4(_year(), [q1c, *QUARTERS[1:]], "BusinessSegments") == (
+        None,
+        "q4_members_differ",
+    )
+
+
+def test_q4_a_member_below_zero_from_four_positive_values_is_noted():
+    year, *qs = _parts(_year("kr", 70, 90, filed="2020-10-30"), Q1R, Q2R, Q3R)
+    view, code = derive_q4(year, qs, "BusinessSegments")
+    assert code is None and view.members["A"] == -11 * M
+    assert view.notes == [
+        {"code": "q4_member_below_zero", "params": {"axis": "BusinessSegments", "members": ["A"]}}
+    ]
+    view, _ = derive_q4(*_parts(YEAR_R, Q1R, Q2R, Q3R)[:1], _parts(YEAR_R, Q1R, Q2R, Q3R)[1:],
+                        "BusinessSegments")  # fmt: skip
+    assert view.notes == []
+
+
+def _renamed_quarter(acc, end, a, b, filed, name="A2"):
+    return [
+        row(acc, "", a + b, end=end, quarters=1, filed=filed, form="10-Q"),
+        row(acc, f"BusinessSegments={name};", a, end=end, quarters=1, filed=filed, form="10-Q"),
+        row(acc, "BusinessSegments=B;", b, end=end, quarters=1, filed=filed, form="10-Q"),
+    ]
+
+
+def test_q4_a_renamed_member_with_the_same_values_is_a_relabel_not_a_recast():
+    # the year is filed with A's new name A2; Q1 and Q2 are filed again under it, values kept;
+    # Q3 never is (Caterpillar's Machinery, Power and Energy, FY2025)
+    year = [
+        row("k", "", 160),
+        row("k", "BusinessSegments=A2;", 100),
+        row("k", "BusinessSegments=B;", 60),
+    ]
+    q1 = [*QUARTERS[0], *_renamed_quarter("q1r", "2018-12-31", 30, 10, "2020-01-29")]
+    q2 = [*QUARTERS[1], *_renamed_quarter("q2r", "2019-03-31", 20, 15, "2020-04-30")]
+    view, code = derive_q4(year, [q1, q2, QUARTERS[2]], "BusinessSegments")
+    assert code is None and view.members == {"A2": 25 * M, "B": 20 * M}
+    assert view.cutoff == date(2020, 4, 30) and view.changed_later == []
+    q3 = view.sources[3][1]
+    assert q3.notes == [{"code": "member_renamed", "params": {"member": "A2", "filed_as": "A"}}]
+    assert view.sources[1][1].notes == []  # Q1 is read under the new name as filed
+    # a dropped member with the others unchanged is a relabel too; an ambiguous pair is not a
+    # rename (two dropped members of the same value)
+    twin = [row("q", "BusinessSegments=A;", 5, end="2018-12-31", quarters=1, filed="2019-01-30",
+                form="10-Q"), row("q", "BusinessSegments=C;", 5, end="2018-12-31", quarters=1,
+                filed="2019-01-30", form="10-Q"), row("q2", "BusinessSegments=D;", 5,
+                end="2018-12-31", quarters=1, filed="2019-05-01", form="10-Q")]  # fmt: skip
+    assert rp._renames([rp._history(twin, "BusinessSegments")]) == {}
+
+
+def test_q4_small_differences_each_within_rounding_add_up_to_a_change():
+    # 30.0 -> 30.4 -> 30.8 (rounding to millions: half a unit is 0.5M); against the first view
+    # the third filing is a change, so the newest presentation is not the unchanged one
+    drift = [*QUARTERS[0], *_quarter("q1a", "2018-12-31", 30.4, 10, "2020-01-29"),
+             *_quarter("q1b", "2018-12-31", 30.8, 10, "2020-03-01")]  # fmt: skip
+    view, code = derive_q4(_year(), [drift, *QUARTERS[1:]], "BusinessSegments")
+    assert code is None and view.cutoff == date(2020, 1, 29)
+    assert [(fp, f.accession_no) for fp, f in view.changed_later] == [("Q1", "q1b")]
 
 
 def test_q4_keeps_each_source_view_and_its_notes():
@@ -408,6 +546,47 @@ def test_read_derives_q4_and_the_series_marks_a_member_change(conn, periods):
     assert series["periods"][3]["notes"] == [
         {"code": "q4_recast", "params": {"axis": "BusinessSegments"}}
     ]
+
+
+def test_read_says_which_presentation_a_derived_q4_comes_from(conn, periods):
+    _store(conn, [*_year(), *(r for q in QUARTERS for r in q)])
+    axis = revenue_parts(conn, "AAPL", 2019, "Q4", "2019-12-31")["axes"][0]
+    assert axis["presentation"] == {
+        "as_of": "2019-10-31", "changed_later": [], "members_match_newest": True,
+    }  # fmt: skip
+    assert [n["code"] for n in axis["notes"]] == []
+    # next year's first 10-Q restates Q1 with a new member: Q4 stays on the first presentation
+    _store(conn, [*Q1R, row("q1r", "BusinessSegments=C;", 1, end="2018-12-31", quarters=1,
+                            filed="2020-01-29", form="10-Q")])  # fmt: skip
+    axis = revenue_parts(conn, "AAPL", 2019, "Q4", "2020-02-28")["axes"][0]
+    assert axis["presentation"]["as_of"] == "2019-10-31"
+    assert axis["presentation"]["members_match_newest"] is False  # the newest split has C
+    (later,) = axis["presentation"]["changed_later"]
+    assert later["period"] == "FY2019Q1" and later["filing"]["accession_no"] == "q1r"
+    assert later["filing"]["filed_at"] == "2020-01-29"
+    assert {
+        "code": "q4_earlier_presentation",
+        "params": {
+            "axis": "BusinessSegments",
+            "as_of": "2019-10-31",
+            "periods": [{"fiscal_period": "Q1", "period": "FY2019Q1", "filed_at": "2020-01-29"}],
+        },
+    } in axis["notes"]
+    # each part is still the first presentation's (#682's parts use the cut-off views)
+    assert [d["filing"]["accession_no"] for d in axis["derived_from"]] == ["k", "q1", "q2", "q3"]
+    fy = revenue_parts(conn, "AAPL", 2019, "FY", "2020-02-28")["axes"][0]
+    assert fy["presentation"] is None
+
+
+def test_read_a_derived_total_within_four_half_units_is_warren_revenue(conn, periods):
+    # four figures rounded to millions: a derived total 1.5M off is rounding, not a gap
+    periods[3] = Period(2019, "Q4", date(2019, 9, 28), 46.5 * M)
+    _store(conn, [*_year(), *(r for q in QUARTERS for r in q)])
+    axis = revenue_parts(conn, "AAPL", 2019, "Q4", "2019-12-31")["axes"][0]
+    assert [n["code"] for n in axis["notes"]] == []
+    periods[3] = Period(2019, "Q4", date(2019, 9, 28), 47.5 * M)
+    axis = revenue_parts(conn, "AAPL", 2019, "Q4", "2019-12-31")["axes"][0]
+    assert [n["code"] for n in axis["notes"]] == ["total_not_warren_revenue"]
 
 
 def test_without_a_split_a_subtotal_is_not_counted_twice_and_too_many_members(conn, periods):

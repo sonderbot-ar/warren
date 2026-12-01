@@ -14,11 +14,18 @@ filed in `revenue_part_facts`. Reading them (design: docs/designs/backlog-472-se
    shown beside the revenue Warren reads for the period.
 4. A period's label is Warren's own: the revenue fact of the same length whose period end is
    within 7 days of the FSN date (the SEC rounds it to a month end).
-5. Q4, when no filing gives it, is FY − Q1 − Q2 − Q3 per member, only when no later filing as
-   of `as_of` changed any of the four splits on that axis (members or values) and all four have
-   the same members; otherwise the axis is not derived and a note says why. A derived member
-   lists the four values it came from, each with the filing whose figure is subtracted (the
-   newest, rule 2) and the filing that first reported it (#682).
+5. Q4, when no filing gives it, is FY − Q1 − Q2 − Q3 per member, from one presentation (#680).
+   After a reorganisation a company restates each period the next time it shows it
+   (ASC 280-10-50-34): Q1 in next year's first 10-Q, Q2 in the second, the year in the next
+   10-K. So a part's change is a new recast unless it is that part's first filing since the
+   latest recast (the recast reaching it). A cut-off date is one presentation when every part's
+   newest filing on or before it is on or after the latest recast on or before it. The newest
+   such cut-off whose four splits share their members (and their tag, or each total is Warren's
+   revenue) wins; when it is not the newest filing date, a note names the parts filed again
+   after it with another split. A part never restated (impracticable, ASC 280-10-50-35) keeps
+   the first presentation. When no cut-off works the axis is not derived and a note says why.
+   A derived member lists the four values it came from, each with the filing whose figure is
+   subtracted (the newest as of the cut-off) and the filing that first gave that split (#682).
 6. The split: the largest set of members that adds up to the total within rounding.
 
 The arithmetic here is adding and subtracting filed figures, as the facts layer derives its own
@@ -31,6 +38,7 @@ from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field, replace
 from datetime import UTC, date, datetime, timedelta
 from itertools import combinations
+from typing import NamedTuple
 
 from domains.fundamentals.facts import get_facts
 from domains.fundamentals.fsn_client import Filtered
@@ -246,6 +254,9 @@ class AxisView:
     sources: list[tuple[str, "AxisView"]] = field(default_factory=list)
     # The oldest filing that reports this split (a source of a derived Q4 only, #682)
     first_filing: Row | None = None
+    # A derived Q4: the presentation's cut-off date, and the parts a later filing changed (#680)
+    cutoff: date | None = None
+    changed_later: list[tuple[str, Row]] = field(default_factory=list)
 
 
 def _company_ciks(conn: sqlite3.Connection, ticker: str) -> tuple[str, list[str]]:
@@ -371,33 +382,134 @@ def axis_view(rows: list[Row], axis: str) -> AxisView | None:
     return _filing_view(rows, axis, filings[-1].accession_no)
 
 
-def _unchanged(rows: list[Row], axis: str) -> bool:
-    """No later filing changed the first filing's split on this axis (within rounding)."""
-    filings = _filings_on_axis(rows, axis)
-    first = _filing_view(rows, axis, filings[0].accession_no)
-    for later in filings[1:]:
-        view = _filing_view(rows, axis, later.accession_no)
-        half = max(_unit(first.decimals), _unit(view.decimals))
-        if set(view.members) != set(first.members) or any(
-            abs(view.members[m] - first.members[m]) > half for m in first.members
-        ):
-            return False
-    return True
+def _same(a: AxisView, b: AxisView) -> bool:
+    """Two views give the same split: the same members, each value within rounding."""
+    half = max(_unit(a.decimals), _unit(b.decimals))
+    return set(a.members) == set(b.members) and all(
+        abs(a.members[m] - b.members[m]) <= half for m in a.members
+    )
 
 
-def derive_q4(
-    year: list[Row], quarters: list[list[Row]], axis: str, revenues: list[float] | None = None
-) -> tuple[AxisView | None, str | None]:
-    """Q4 = FY − Q1 − Q2 − Q3 on one axis (rule 5), or (None, code) when it cannot be derived.
-    The four splits may sit on different revenue tags (Apple moved to the ASC 606 tag in FY2019)
-    only when each split's own total is the revenue Warren reads for its period (`revenues`:
-    FY, Q1, Q2, Q3), so the parts subtracted measure the same thing."""
-    parts = [year, *quarters]
-    if any(not _filings_on_axis(p, axis) for p in parts):
-        return None, "q4_missing_quarter"
-    if not all(_unchanged(p, axis) for p in parts):
-        return None, "q4_recast"
-    views = [replace(axis_view(p, axis), first_filing=_filings_on_axis(p, axis)[0]) for p in parts]
+class Step(NamedTuple):
+    """One filing's view of a part, in a part's history (#680)."""
+
+    filing: Row
+    view: AxisView
+    changed: bool  # the split differs from the one that opened the part's current split
+    moved: bool  # ... and a member in both moved beyond rounding (a recast, not a relabel)
+    before: AxisView | None  # the view that opened the part's split before this filing
+
+
+def _history(rows: list[Row], axis: str) -> list[Step]:
+    """Each filing's view of one part on `axis`, oldest first, and whether it changed the split.
+    A filing changes it when its view differs from the view that opened the part's current
+    split (the first filing, or the last change), so differences each within rounding cannot
+    add up unnoticed. A tag switch with the same members and values is not a change. A change
+    that only renames, adds or drops members, each member in both keeping its value, is a
+    relabel, not a recast (`moved` false)."""
+    out: list[Step] = []
+    anchor: AxisView | None = None
+    for filing in _filings_on_axis(rows, axis):
+        view = _filing_view(rows, axis, filing.accession_no)
+        changed = anchor is not None and not _same(anchor, view)
+        moved = False
+        if changed:
+            both = set(anchor.members) & set(view.members)
+            half = max(_unit(anchor.decimals), _unit(view.decimals))
+            moved = not both or any(abs(anchor.members[m] - view.members[m]) > half for m in both)
+        out.append(Step(filing, view, changed, moved, anchor))
+        if anchor is None or changed:
+            anchor = view
+    return out
+
+
+def _renames(histories: list[list[Step]]) -> dict[str, str]:
+    """Members renamed in a relabel: in one part, a member dropped and one added with the same
+    value within rounding, the only such pair for both (Caterpillar's Machinery, Energy and
+    Transportation became Machinery, Power and Energy in 2026). Old name -> newest name."""
+    found: dict[str, str] = {}
+    for h in histories:
+        for step in h:
+            if not step.changed or step.moved:
+                continue
+            old, new = step.before.members, step.view.members
+            half = max(_unit(step.before.decimals), _unit(step.view.decimals))
+            removed, added = set(old) - set(new), set(new) - set(old)
+            for r in removed:
+                match = [a for a in added if abs(old[r] - new[a]) <= half]
+                if len(match) == 1 and [
+                    x for x in removed if abs(old[x] - new[match[0]]) <= half
+                ] == [r]:
+                    found[r] = match[0]
+    out = {}
+    for r in found:
+        name, seen = r, {r}
+        while name in found and found[name] not in seen:
+            name = found[name]
+            seen.add(name)
+        out[r] = name
+    return out
+
+
+def _renamed(view: AxisView, renames: dict[str, str]) -> AxisView:
+    """The view with members renamed to their newest names, each rename noted on the view."""
+    members, notes = {}, list(view.notes)
+    for m, value in view.members.items():
+        name = renames.get(m, m)
+        if name != m and name not in view.members:
+            notes.append({"code": "member_renamed", "params": {"member": name, "filed_as": m}})
+            members[name] = value
+        else:
+            members[m] = value
+    return (
+        replace(view, members=members, notes=notes)
+        if members.keys() != view.members.keys()
+        else view
+    )
+
+
+def _recasts(histories: list[list[Step]]) -> list[date]:
+    """The dates of the recasts behind the parts' changes (rule 5). A change is the latest
+    recast reaching that part when it is the part's first filing since that recast (the year's
+    restated figure only comes with the next 10-K); otherwise it is a new recast. Relabels are
+    not recasts."""
+    changes = sorted(
+        (h[k].filing.filed_at, h[k - 1].filing.filed_at)
+        for h in histories
+        for k in range(1, len(h))
+        if h[k].moved
+    )
+    out: list[date] = []
+    for day, previous in changes:
+        if out and previous < out[-1] <= day:
+            continue
+        out.append(day)
+    return out
+
+
+def _presentation(
+    parts: list[list[Row]], axis: str, cutoff: date, renames: dict[str, str]
+) -> list[AxisView] | None:
+    """The four views as of `cutoff` when they are one presentation (rule 5), else None, with
+    members under their newest names. Each view keeps, as `first_filing`, the filing that first
+    gave that split since its last change."""
+    histories = [_history([r for r in p if r.filed_at <= cutoff], axis) for p in parts]
+    if any(not h for h in histories):
+        return None
+    recasts = _recasts(histories)
+    if recasts and any(h[-1].filing.filed_at < recasts[-1] for h in histories):
+        return None
+    views = []
+    for h in histories:
+        k = len(h) - 1
+        while k > 0 and not h[k].changed:
+            k -= 1
+        views.append(_renamed(replace(h[-1].view, first_filing=h[k].filing), renames))
+    return views
+
+
+def _mismatch(views: list[AxisView], revenues: list[float] | None) -> str | None:
+    """Why four views cannot be subtracted: their tags or their members differ."""
     if len({v.tag for v in views}) != 1 and not (
         revenues is not None
         and all(
@@ -405,27 +517,80 @@ def derive_q4(
             for v, rev in zip(views, revenues, strict=True)
         )
     ):
-        return None, "q4_tags_differ"
+        return "q4_tags_differ"
     if any(set(v.members) != set(views[0].members) for v in views):
-        return None, "q4_members_differ"
+        return "q4_members_differ"
+    return None
+
+
+def derive_q4(
+    year: list[Row], quarters: list[list[Row]], axis: str, revenues: list[float] | None = None
+) -> tuple[AxisView | None, str | None]:
+    """Q4 = FY − Q1 − Q2 − Q3 on one axis from one presentation (rule 5), or (None, code) when
+    it cannot be derived. The cut-offs tried run from the newest filing date on the axis back to
+    the first date all four parts exist; the newest one presentation that passes wins, and the
+    code returned otherwise is the newest cut-off's. The four splits may sit on different revenue
+    tags (Apple moved to the ASC 606 tag in FY2019) only when each split's own total is the
+    revenue Warren reads for its period (`revenues`: FY, Q1, Q2, Q3), so the parts subtracted
+    measure the same thing."""
+    parts = [year, *quarters]
+    filings = [_filings_on_axis(p, axis) for p in parts]
+    if any(not f for f in filings):
+        return None, "q4_missing_quarter"
+    start = max(f[0].filed_at for f in filings)
+    cutoffs = sorted({r.filed_at for f in filings for r in f if r.filed_at >= start}, reverse=True)
+    renames = _renames([_history(p, axis) for p in parts])
+    first_code = None
+    for cutoff in cutoffs:
+        views = _presentation(parts, axis, cutoff, renames)
+        code = "q4_recast" if views is None else _mismatch(views, revenues)
+        if code is None:
+            return _subtract(views, parts, axis, cutoff), None
+        first_code = first_code or code
+    return None, first_code
+
+
+def _subtract(views: list[AxisView], parts: list[list[Row]], axis: str, cutoff: date) -> AxisView:
     fy, *qs = views
     members = {m: fy.members[m] - sum(q.members[m] for q in qs) for m in fy.members}
     total = None
     if fy.total is not None and all(q.total is not None for q in qs):
         total = fy.total - sum(q.total for q in qs)
     known = [v.decimals for v in views if v.decimals is not None]
-    return (
-        AxisView(
-            axis=axis,
-            tag=fy.tag if len({v.tag for v in views}) == 1 else " − ".join(v.tag for v in views),
-            total=total,
-            decimals=min(known) if known else None,
-            members=members,
-            filing=fy.filing,
-            derived=True,
-            sources=list(zip(("FY", "Q1", "Q2", "Q3"), views, strict=True)),
-        ),
-        None,
+    changed_later = []
+    for fp, rows in zip(("FY", "Q1", "Q2", "Q3"), parts, strict=True):
+        later = next(
+            (
+                st.filing
+                for st in _history(rows, axis)
+                if st.filing.filed_at > cutoff and st.changed
+            ),
+            None,
+        )
+        if later is not None:
+            changed_later.append((fp, later))
+    # A member below zero from four filed values at or above zero is the sign of bases mixed
+    # in a way the recast walk cannot see (a second reorganisation first shown in the 10-K
+    # that restates the year, the same members with moved values): said, not hidden.
+    unit = _unit(min(known)) if known else 0.0
+    below = sorted(
+        m for m, v in members.items() if v < -unit and all(x.members[m] >= 0 for x in views)
+    )
+    notes = []
+    if below:
+        notes.append({"code": "q4_member_below_zero", "params": {"axis": axis, "members": below}})
+    return AxisView(
+        axis=axis,
+        notes=notes,
+        tag=fy.tag if len({v.tag for v in views}) == 1 else " − ".join(v.tag for v in views),
+        total=total,
+        decimals=min(known) if known else None,
+        members=members,
+        filing=fy.filing,
+        derived=True,
+        sources=list(zip(("FY", "Q1", "Q2", "Q3"), views, strict=True)),
+        cutoff=cutoff,
+        changed_later=changed_later,
     )
 
 
@@ -487,9 +652,52 @@ def _member_parts(view: AxisView, member: str, fiscal_year: int, company_cik: st
     ]
 
 
-def _axis_dict(view: AxisView, revenue: float, company_cik: str, fiscal_year: int) -> dict:
+def _presentation_dict(
+    view: AxisView, fiscal_year: int, company_cik: str, newest_members: set[str] | None
+) -> dict:
+    """Which presentation a derived Q4 comes from (#680): its cut-off date, the parts a later
+    filing changed, and whether its members are the newest filed split's on the axis."""
+    return {
+        "as_of": view.cutoff.isoformat(),
+        "changed_later": [
+            {
+                "fiscal_period": fp,
+                "period": _label(fiscal_year, fp),
+                "filing": _filing_dict(filing, company_cik),
+            }
+            for fp, filing in view.changed_later
+        ],
+        "members_match_newest": newest_members is not None and set(view.members) == newest_members,
+    }
+
+
+def _axis_dict(
+    view: AxisView,
+    revenue: float,
+    company_cik: str,
+    fiscal_year: int,
+    newest_members: set[str] | None = None,
+) -> dict:
     kind, qualified = AXES[view.axis]
     notes = list(view.notes)
+    if view.changed_later:
+        notes.append(
+            {
+                "code": "q4_earlier_presentation",
+                "params": {
+                    "axis": view.axis,
+                    "as_of": view.cutoff.isoformat(),
+                    "periods": [
+                        {
+                            "fiscal_period": fp,
+                            "period": _label(fiscal_year, fp),
+                            "filed_at": filing.filed_at.isoformat(),
+                        }
+                        for fp, filing in view.changed_later
+                    ],
+                },
+            }
+        )
     split = None
     if len(view.members) > MAX_MEMBERS:
         notes.append({"code": "too_many_members", "params": {"members": len(view.members)}})
@@ -531,7 +739,9 @@ def _axis_dict(view: AxisView, revenue: float, company_cik: str, fiscal_year: in
             if split
             else view.total - sum(v for m, v in view.members.items() if m not in subtotals)
         )
-    if view.total is not None and abs(view.total - revenue) > _unit(view.decimals):
+    # a derived total adds four rounded figures, so it can be off by four half-units (#680)
+    within = _unit(view.decimals) * (4 if view.derived else 1)
+    if view.total is not None and abs(view.total - revenue) > within:
         notes.append(
             {
                 "code": "total_not_warren_revenue",
@@ -550,6 +760,11 @@ def _axis_dict(view: AxisView, revenue: float, company_cik: str, fiscal_year: in
         "derived": view.derived,
         "formula_id": Q4_FORMULA if view.sources else None,
         "derived_from": (_derived_from(view, fiscal_year, company_cik) if view.sources else None),
+        "presentation": (
+            _presentation_dict(view, fiscal_year, company_cik, newest_members)
+            if view.sources
+            else None
+        ),
         "filing": _filing_dict(view.filing, company_cik) if view.filing else None,
         "members": members,
         "notes": notes,
@@ -595,7 +810,11 @@ def _period_dict(
                 notes.append({"code": code, "params": {"axis": axis}})
                 continue
         if view is not None:
-            axes.append(_axis_dict(view, period.revenue, cik, period.fiscal_year))
+            newest = None
+            if view.derived:
+                on_axis = _filings_on_axis(rows, axis)
+                newest = set(_filing_view(rows, axis, on_axis[-1].accession_no).members)
+            axes.append(_axis_dict(view, period.revenue, cik, period.fiscal_year, newest))
     return {
         "ticker": ticker.upper(),
         "cik": cik,
