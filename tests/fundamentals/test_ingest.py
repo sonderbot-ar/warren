@@ -4,11 +4,14 @@ import pytest
 
 from domains.fundamentals.edgar_client import EdgarError
 from domains.fundamentals.ingest import (
+    CROWDED_OPENING_CONCEPTS,
     CalendarEntry,
+    CrowdedOpening,
     _continuous_year_numbers,
     _primary_periods,
     build_filing_calendar,
     content_sha256,
+    crowded_openings,
     ingest_company,
     is_opening_balance,
     label_collisions,
@@ -896,3 +899,63 @@ def test_a_successor_quarter_is_invisible_before_its_filing_date(conn):
     after = get_facts(conn, TEST_CIK, ["revenue"], "2026-05-01", frequency="quarterly")
     assert date(2026, 3, 31) not in {f.period_end for f in before}
     assert any(f.period_end == date(2026, 3, 31) and f.value == 130.0 for f in after)
+
+
+# -- many opening balances on one date (backlog #671) -----------------------------------------
+
+
+def _with_openings(**counts):
+    from domains.fundamentals.ingest import IngestResult
+
+    result = IngestResult(ticker="TST", cik=TEST_CIK)
+    for end, n in counts.items():
+        day = end.removeprefix("d").replace("_", "-")
+        result.opening_concepts[day] = {f"us-gaap:Tag{i}" for i in range(n)}
+    return result
+
+
+def test_a_date_with_more_opening_balances_than_the_limit_is_named_oldest_first():
+    limit = CROWDED_OPENING_CONCEPTS
+    result = _with_openings(d2020_04_01=limit + 3, d2019_01_01=limit + 1, d2018_01_01=limit)
+    crowded = crowded_openings(result)
+    # at the limit is not crowded; above it is, oldest first
+    assert crowded == [
+        CrowdedOpening(date(2019, 1, 1), limit + 1),
+        CrowdedOpening(date(2020, 4, 1), limit + 3),
+    ]
+    assert str(crowded[0]).startswith(f"2019-01-01 holds {limit + 1} mapped balances")
+    assert "missing from the filing calendar" in str(crowded[0])
+    assert crowded_openings(_with_openings()) == []
+
+
+def test_ingest_counts_each_tag_once_per_opening_date(conn):
+    edgar = FakeEdgar()
+    cash = edgar.facts["facts"]["us-gaap"]["CashAndCashEquivalentsAtCarryingValue"]["units"]["USD"]
+    # the same opening balance in two filings is one tag on that date
+    cash.append(dict(cash[-1], end="2025-01-01", val=7))
+    fy2024 = next(r for r in cash if r["accn"] == "0000000123-25-000001")  # the FY2024 10-K
+    cash.append(dict(fy2024, end="2025-01-01", val=7))
+    result = ingest_company(conn, "TST", client=edgar)
+    assert result.opening_balances == 2
+    assert result.opening_concepts == {
+        "2025-01-01": {"us-gaap:CashAndCashEquivalentsAtCarryingValue"}
+    }
+    assert crowded_openings(result) == []
+    assert crowded_openings(result, limit=0) == [CrowdedOpening(date(2025, 1, 1), 1)]
+
+
+def test_the_ingest_command_warns_on_a_crowded_date_and_still_succeeds(monkeypatch, capsys):
+    import argparse
+    from contextlib import nullcontext
+
+    import domains.fundamentals.__main__ as cli
+
+    result = _with_openings(d2019_01_01=CROWDED_OPENING_CONCEPTS + 1)
+    monkeypatch.setattr(cli, "EdgarClient", lambda: None)
+    monkeypatch.setattr(cli, "get_db_connection", lambda: nullcontext(None))
+    monkeypatch.setattr(cli, "apply_migrations", lambda conn: None)
+    monkeypatch.setattr(cli, "ingest_company", lambda *a, **k: result)
+    args = argparse.Namespace(all=False, ticker="AAPL", refresh=False)
+    assert cli.cmd_ingest(args) == 0
+    out = capsys.readouterr().out
+    assert "warning, many opening balances on one date: 2019-01-01 holds" in out
