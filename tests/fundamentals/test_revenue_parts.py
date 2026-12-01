@@ -342,6 +342,42 @@ def test_q4_a_renamed_member_with_the_same_values_is_a_relabel_not_a_recast():
     assert rp._renames([rp._history(twin, "BusinessSegments")]) == {}
 
 
+def test_q4_limit_a_second_recast_in_a_parts_first_filing_since_the_first_is_not_seen():
+    # The known limit (design doc, rule 5): a second reorganisation first shown in Q2's first
+    # filing since the first one looks like the first reaching Q2. Q1 stays on the first
+    # basis, the other three on the second, with no note. Pinned so a fix (#685's nine-month
+    # check) changes this test on purpose.
+    q2 = _quarter("q2s", "2019-03-31", 18, 17, "2020-04-30")
+    q3 = _quarter("q3s", "2019-06-30", 22, 18, "2020-07-30")
+    year, *qs = _parts(_year("ks", 90, 70, filed="2020-10-30"), Q1R, q2, q3)
+    view, code = derive_q4(year, qs, "BusinessSegments")
+    assert code is None and view.cutoff == date(2020, 10, 30)
+    assert view.members == {"A": 18 * M, "B": 27 * M}
+    assert view.notes == [] and view.changed_later == []
+
+
+def test_q4_a_later_relabel_alone_is_not_an_earlier_presentation():
+    # the quarters and year are filed again under a new name with the same values: the quarter
+    # is on the newest presentation, read under the new name, with no note
+    year = [*_year(), row("k2", "", 160, filed="2020-10-30"),
+            row("k2", "BusinessSegments=A2;", 100, filed="2020-10-30"),
+            row("k2", "BusinessSegments=B;", 60, filed="2020-10-30")]  # fmt: skip
+    q1 = [*QUARTERS[0], *_renamed_quarter("q1r", "2018-12-31", 30, 10, "2020-01-29")]
+    view, code = derive_q4(year, [q1, *QUARTERS[1:]], "BusinessSegments")
+    assert code is None and view.changed_later == []
+    assert view.members == {"A2": 25 * M, "B": 20 * M}
+
+
+def test_q4_a_zero_member_is_no_evidence_of_a_rename():
+    zero = [row("q", "BusinessSegments=A;", 0, end="2018-12-31", quarters=1, filed="2019-01-30",
+                form="10-Q"), row("q", "BusinessSegments=B;", 5, end="2018-12-31", quarters=1,
+                filed="2019-01-30", form="10-Q"), row("q2", "BusinessSegments=C;", 0,
+                end="2018-12-31", quarters=1, filed="2019-05-01", form="10-Q"),
+            row("q2", "BusinessSegments=B;", 5, end="2018-12-31", quarters=1, filed="2019-05-01",
+                form="10-Q")]  # fmt: skip
+    assert rp._renames([rp._history(zero, "BusinessSegments")]) == {}
+
+
 def test_q4_small_differences_each_within_rounding_add_up_to_a_change():
     # 30.0 -> 30.4 -> 30.8 (rounding to millions: half a unit is 0.5M); against the first view
     # the third filing is a change, so the newest presentation is not the unchanged one

@@ -22,7 +22,10 @@ filed in `revenue_part_facts`. Reading them (design: docs/designs/backlog-472-se
    newest filing on or before it is on or after the latest recast on or before it. The newest
    such cut-off whose four splits share their members (and their tag, or each total is Warren's
    revenue) wins; when it is not the newest filing date, a note names the parts filed again
-   after it with another split. A part never restated (impracticable, ASC 280-10-50-35) keeps
+   after it with another split. Its limit: a second reorganisation first shown in a part's
+   first filing since the first one (10-Q or 10-K) is taken as the first reaching that part,
+   so those bases can mix; a member below zero is noted, and #685's nine-month check is the
+   stronger guard. A part never restated (impracticable, ASC 280-10-50-35) keeps
    the first presentation. When no cut-off works the axis is not derived and a note says why.
    A derived member lists the four values it came from, each with the filing whose figure is
    subtracted (the newest as of the cut-off) and the filing that first gave that split (#682).
@@ -436,6 +439,8 @@ def _renames(histories: list[list[Step]]) -> dict[str, str]:
             half = max(_unit(step.before.decimals), _unit(step.view.decimals))
             removed, added = set(old) - set(new), set(new) - set(old)
             for r in removed:
+                if abs(old[r]) <= half:
+                    continue  # a zero is no evidence of a rename
                 match = [a for a in added if abs(old[r] - new[a]) <= half]
                 if len(match) == 1 and [
                     x for x in removed if abs(old[x] - new[match[0]]) <= half
@@ -560,18 +565,15 @@ def _subtract(views: list[AxisView], parts: list[list[Row]], axis: str, cutoff: 
     changed_later = []
     for fp, rows in zip(("FY", "Q1", "Q2", "Q3"), parts, strict=True):
         later = next(
-            (
-                st.filing
-                for st in _history(rows, axis)
-                if st.filing.filed_at > cutoff and st.changed
-            ),
+            (st.filing for st in _history(rows, axis) if st.filing.filed_at > cutoff and st.moved),
             None,
         )
         if later is not None:
             changed_later.append((fp, later))
-    # A member below zero from four filed values at or above zero is the sign of bases mixed
-    # in a way the recast walk cannot see (a second reorganisation first shown in the 10-K
-    # that restates the year, the same members with moved values): said, not hidden.
+    # A member below zero from four filed values at or above zero is one sign of bases mixed
+    # in a way the recast walk cannot see (a second reorganisation first shown in a part's
+    # first filing since the first one, 10-Q or 10-K, the same members with moved values):
+    # said, not hidden. It does not catch every such case (#685's nine-month check would).
     unit = _unit(min(known)) if known else 0.0
     below = sorted(
         m for m, v in members.items() if v < -unit and all(x.members[m] >= 0 for x in views)
