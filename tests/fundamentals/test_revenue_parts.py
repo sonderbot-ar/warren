@@ -204,6 +204,10 @@ def test_q4_unchanged_comparative_is_fine_but_a_recast_is_refused():
     same = [*QUARTERS[0], *_quarter("q1next", "2018-12-31", 30, 10, "2020-01-29")]
     view, code = derive_q4(_year(), [same, *QUARTERS[1:]], "BusinessSegments")
     assert code is None
+    # the value subtracted and its filing are the newest filing's: the repeat, filed later
+    assert [(fp, v.filing.accession_no) for fp, v in view.sources] == [
+        ("FY", "k"), ("Q1", "q1next"), ("Q2", "q2"), ("Q3", "q3"),
+    ]  # fmt: skip
     recast = [*QUARTERS[0], *_quarter("q1next", "2018-12-31", 28, 12, "2020-01-29")]
     assert derive_q4(_year(), [recast, *QUARTERS[1:]], "BusinessSegments") == (None, "q4_recast")
 
@@ -345,6 +349,24 @@ def test_read_derives_q4_and_the_series_marks_a_member_change(conn, periods):
         ("A", 25 * M, True),
         ("B", 20 * M, True),
     ]
+    # each derived member names the four values and filings it came from (#682)
+    assert axis["formula_id"] == "q4_year_less_three_quarters"
+    assert [(d["period"], d["sign"], d["total"], d["filing"]["accession_no"])
+            for d in axis["derived_from"]] == [
+        ("FY2019", 1, 160 * M, "k"), ("FY2019Q1", -1, 40 * M, "q1"),
+        ("FY2019Q2", -1, 35 * M, "q2"), ("FY2019Q3", -1, 40 * M, "q3"),
+    ]  # fmt: skip
+    a = axis["members"][0]["derived_from"]
+    assert [(d["period"], d["value"], d["filing"]["form"], d["filing"]["filed_at"]) for d in a] == [
+        ("FY2019", 100 * M, "10-K", "2019-10-31"), ("FY2019Q1", 30 * M, "10-Q", "2019-01-30"),
+        ("FY2019Q2", 20 * M, "10-Q", "2019-05-01"), ("FY2019Q3", 25 * M, "10-Q", "2019-07-31"),
+    ]  # fmt: skip
+    for m in axis["members"]:
+        assert m["value"] == sum(d["sign"] * d["value"] for d in m["derived_from"])
+    assert a[1]["filing"]["url"].endswith("/320193/q1/") and a[1]["filing"]["filer"] is None
+    fy = revenue_parts(conn, "AAPL", 2019, "FY", "2019-12-31")["axes"][0]
+    assert fy["formula_id"] is None and fy["derived_from"] is None
+    assert all(m["derived_from"] is None for m in fy["members"])
     _store(conn, [row("q3b", "BusinessSegments=C;", 1, end="2019-06-30", quarters=1,
                       filed="2019-08-01", form="10-Q")])  # fmt: skip
     series = revenue_parts_series(conn, "AAPL", "2019-12-31", years=1)
