@@ -2,7 +2,7 @@
 
 Issue: https://github.com/sonderbot-ar/warren/issues/671 (item 2, from the analyst's design review of #462) · Branch `backlog-671-crowded-opening` · Version v0.10.74 when merged.
 
-Status: In progress (dec.01.2026).
+Status: Done (dec.01.2026). Merged as v0.10.74 (PR #674, merge `676efcb`); gatekeeper GO, CI green. Item 1 of #671 stays open; review follow-ups in #675.
 
 ## Problem
 
