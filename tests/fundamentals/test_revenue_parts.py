@@ -204,12 +204,25 @@ def test_q4_unchanged_comparative_is_fine_but_a_recast_is_refused():
     same = [*QUARTERS[0], *_quarter("q1next", "2018-12-31", 30, 10, "2020-01-29")]
     view, code = derive_q4(_year(), [same, *QUARTERS[1:]], "BusinessSegments")
     assert code is None
-    # the value subtracted and its filing are the newest filing's: the repeat, filed later
-    assert [(fp, v.filing.accession_no) for fp, v in view.sources] == [
-        ("FY", "k"), ("Q1", "q1next"), ("Q2", "q2"), ("Q3", "q3"),
+    # the value subtracted and its filing are the newest filing's: the repeat, filed later;
+    # the filing that first reported it stays named
+    assert [(fp, v.filing.accession_no, v.first_filing.accession_no)
+            for fp, v in view.sources] == [
+        ("FY", "k", "k"), ("Q1", "q1next", "q1"), ("Q2", "q2", "q2"), ("Q3", "q3", "q3"),
     ]  # fmt: skip
     recast = [*QUARTERS[0], *_quarter("q1next", "2018-12-31", 28, 12, "2020-01-29")]
     assert derive_q4(_year(), [recast, *QUARTERS[1:]], "BusinessSegments") == (None, "q4_recast")
+
+
+def test_q4_keeps_each_source_view_and_its_notes():
+    two_axes = row("q1", "BusinessSegments=A;ConsolidationItems=OperatingSegments;", 31,
+                   end="2018-12-31", quarters=1, filed="2019-01-30", form="10-Q")  # fmt: skip
+    view, code = derive_q4(_year(), [[two_axes, *QUARTERS[0]], *QUARTERS[1:]], "BusinessSegments")
+    assert code is None and view.members == {"A": 25 * M, "B": 20 * M}  # the one-axis 30 wins
+    assert [fp for fp, _ in view.sources] == ["FY", "Q1", "Q2", "Q3"]
+    q1 = view.sources[1][1]
+    assert [n["code"] for n in q1.notes] == ["member_forms_disagree"]
+    assert view.notes == []  # the note stays with Q1, where the figure was read
 
 
 def test_q4_members_and_tags_must_match():
@@ -363,6 +376,13 @@ def test_read_derives_q4_and_the_series_marks_a_member_change(conn, periods):
     ]  # fmt: skip
     for m in axis["members"]:
         assert m["value"] == sum(d["sign"] * d["value"] for d in m["derived_from"])
+        # each part names the same tag and filings as the axis's entry for its period
+        for part, source in zip(m["derived_from"], axis["derived_from"], strict=True):
+            assert part["fiscal_period"] == source["fiscal_period"]
+            assert part["tag"] == source["tag"] == CONTRACT
+            assert part["filing"] == source["filing"]
+            assert part["first_filing"] == source["first_filing"] == source["filing"]
+    assert all(d["notes"] == [] for d in axis["derived_from"])
     assert a[1]["filing"]["url"].endswith("/320193/q1/") and a[1]["filing"]["filer"] is None
     fy = revenue_parts(conn, "AAPL", 2019, "FY", "2019-12-31")["axes"][0]
     assert fy["formula_id"] is None and fy["derived_from"] is None
