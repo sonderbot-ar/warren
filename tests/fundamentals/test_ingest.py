@@ -4,12 +4,16 @@ import pytest
 
 from domains.fundamentals.edgar_client import EdgarError
 from domains.fundamentals.ingest import (
+    CROWDED_OPENING_CONCEPTS,
     CalendarEntry,
+    CrowdedOpening,
     _continuous_year_numbers,
     _primary_periods,
     build_filing_calendar,
     content_sha256,
+    crowded_openings,
     ingest_company,
+    is_opening_balance,
     label_collisions,
     label_fact,
     renumbered_entries,
@@ -187,6 +191,72 @@ def test_mid_quarter_balance_is_stored_without_a_label(conn):
     assert result.unlabelled == 1
     row = conn.execute("SELECT fiscal_year FROM financial_facts WHERE period_end = '2025-05-15'")
     assert row.fetchone()[0] is None
+
+
+# -- opening balances on the day a standard took effect (backlog #462) -------------------------
+
+
+def test_a_balance_dated_the_day_after_a_month_end_period_end_is_an_opening_balance():
+    calendar = [
+        CalendarEntry(end=date(2018, 12, 31), fiscal_year=2018, quarter=4),
+        CalendarEntry(end=date(2019, 3, 31), fiscal_year=2019, quarter=1),
+    ]
+    assert is_opening_balance(calendar, date(2019, 1, 1))  # ASC 842's adoption day
+    assert is_opening_balance(calendar, date(2019, 4, 1))
+    assert label_fact(calendar, None, "2019-01-01") == (None, None, None)
+    # the period end itself, and a date two days after it, keep their labels
+    assert not is_opening_balance(calendar, date(2018, 12, 31))
+    assert label_fact(calendar, None, "2018-12-31") == (2018, "FY", None)
+    assert label_fact(calendar, None, "2019-01-02") == (2018, "FY", None)
+    # a duration ending on the first of a month is not a balance
+    assert label_fact(calendar, "2018-01-02", "2019-01-01") == (2018, "FY", None)
+
+
+def test_a_52_53_week_end_the_day_after_another_end_is_not_an_opening_balance():
+    # a 52/53-week year ends on a weekday, not a month's last day: its next-day dates are not
+    # read as opening balances (Apple's FY2025 ended 2025-09-27)
+    calendar = [CalendarEntry(end=date(2025, 9, 27), fiscal_year=2025, quarter=4)]
+    assert not is_opening_balance(calendar, date(2025, 9, 28))
+    assert label_fact(calendar, None, "2025-09-28") == (2025, "FY", None)
+    # the day before must be an end exactly: a first of the month within the tolerance of an end
+    # (2025-10-01, four days after) is not an opening balance (gatekeeper, PR #672)
+    assert not is_opening_balance(calendar, date(2025, 10, 1))
+    # a first of the month that is a period end itself keeps its label: J&J's FY2011 ended
+    # 2012-01-01, and its FY2010 on 2011-01-02
+    calendar = [
+        CalendarEntry(end=date(2011, 1, 2), fiscal_year=2010, quarter=4),
+        CalendarEntry(end=date(2011, 10, 2), fiscal_year=2011, quarter=3),
+        CalendarEntry(end=date(2012, 1, 1), fiscal_year=2011, quarter=4),
+    ]
+    assert not is_opening_balance(calendar, date(2012, 1, 1))
+    assert label_fact(calendar, None, "2012-01-01") == (2011, "FY", None)
+    # and a calendar whose own end is the last of a month, with the first of the next month in
+    # it too, keeps both labels (the calendar decides, not the day)
+    calendar = [
+        CalendarEntry(end=date(2025, 10, 31), fiscal_year=2025, quarter=3),
+        CalendarEntry(end=date(2025, 11, 1), fiscal_year=2025, quarter=4),
+    ]
+    assert not is_opening_balance(calendar, date(2025, 11, 1))
+
+
+def test_an_opening_balance_is_stored_without_a_label_and_a_reingest_clears_an_old_one(conn):
+    edgar = FakeEdgar()
+    cash = edgar.facts["facts"]["us-gaap"]["CashAndCashEquivalentsAtCarryingValue"]["units"]["USD"]
+    # a 10-Q filed after 2025-01-01 shows the balance on the first day of the year (the FY2024
+    # year end is 2024-12-31 in the fake calendar)
+    cash.append(dict(cash[-1], end="2025-01-01", val=7))
+    result = ingest_company(conn, "TST", client=edgar)
+    assert result.opening_balances == 1
+    assert result.unlabelled == 1
+    query = "SELECT fiscal_year, fiscal_period FROM financial_facts WHERE period_end = '2025-01-01'"
+    assert tuple(conn.execute(query).fetchone()) == (None, None)
+    # a row stored with the old label (FY2024) loses it on the next ingest
+    conn.execute(
+        "UPDATE financial_facts SET fiscal_year = 2024, fiscal_period = 'FY' "
+        "WHERE period_end = '2025-01-01'"
+    )
+    ingest_company(conn, "TST", client=edgar)
+    assert tuple(conn.execute(query).fetchone()) == (None, None)
 
 
 # -- a company that changed how it numbers its fiscal years (backlog #306) ---------------------
@@ -829,3 +899,76 @@ def test_a_successor_quarter_is_invisible_before_its_filing_date(conn):
     after = get_facts(conn, TEST_CIK, ["revenue"], "2026-05-01", frequency="quarterly")
     assert date(2026, 3, 31) not in {f.period_end for f in before}
     assert any(f.period_end == date(2026, 3, 31) and f.value == 130.0 for f in after)
+
+
+# -- many opening balances on one date (backlog #671) -----------------------------------------
+
+
+def _with_openings(**counts):
+    from domains.fundamentals.ingest import IngestResult
+
+    result = IngestResult(ticker="TST", cik=TEST_CIK)
+    for end, n in counts.items():
+        day = end.removeprefix("d").replace("_", "-")
+        result.opening_concepts[day] = {f"us-gaap:Tag{i}" for i in range(n)}
+    return result
+
+
+def test_a_date_with_more_opening_balances_than_the_limit_is_named_oldest_first():
+    limit = CROWDED_OPENING_CONCEPTS
+    result = _with_openings(d2020_04_01=limit + 3, d2019_01_01=limit + 1, d2018_01_01=limit)
+    crowded = crowded_openings(result)
+    # at the limit is not crowded; above it is, oldest first
+    assert crowded == [
+        CrowdedOpening(date(2019, 1, 1), limit + 1),
+        CrowdedOpening(date(2020, 4, 1), limit + 3),
+    ]
+    assert str(crowded[0]).startswith(f"2019-01-01 holds {limit + 1} mapped balances")
+    assert "a period end recorded a day early" in str(crowded[0])
+    assert "a transition table" in str(crowded[0])
+    assert crowded_openings(_with_openings()) == []
+
+
+def test_ingest_counts_each_tag_once_per_opening_date(conn):
+    edgar = FakeEdgar()
+    cash = edgar.facts["facts"]["us-gaap"]["CashAndCashEquivalentsAtCarryingValue"]["units"]["USD"]
+    # the same opening balance in two filings is one tag on that date
+    cash.append(dict(cash[-1], end="2025-01-01", val=7))
+    fy2024 = next(r for r in cash if r["accn"] == "0000000123-25-000001")  # the FY2024 10-K
+    cash.append(dict(fy2024, end="2025-01-01", val=7))
+    result = ingest_company(conn, "TST", client=edgar)
+    assert result.opening_balances == 2
+    assert result.opening_concepts == {
+        "2025-01-01": {"us-gaap:CashAndCashEquivalentsAtCarryingValue"}
+    }
+    assert crowded_openings(result) == []
+    assert crowded_openings(result, limit=0) == [CrowdedOpening(date(2025, 1, 1), 1)]
+
+
+def test_the_ingest_command_warns_on_a_crowded_date_and_still_succeeds(monkeypatch, capsys):
+    import argparse
+    from contextlib import nullcontext
+
+    import domains.fundamentals.__main__ as cli
+
+    result = _with_openings(d2019_01_01=CROWDED_OPENING_CONCEPTS + 1)
+    monkeypatch.setattr(cli, "EdgarClient", lambda: None)
+    monkeypatch.setattr(cli, "get_db_connection", lambda: nullcontext(None))
+    monkeypatch.setattr(cli, "apply_migrations", lambda conn: None)
+    monkeypatch.setattr(cli, "ingest_company", lambda *a, **k: result)
+    args = argparse.Namespace(all=False, ticker="AAPL", refresh=False)
+    assert cli.cmd_ingest(args) == 0
+    out = capsys.readouterr().out
+    assert "warning, many opening balances on one date: 2019-01-01 holds" in out
+
+
+def test_a_first_of_month_end_recorded_a_day_early_makes_its_balances_opening_balances():
+    # the failure the warning is for (analyst, #671): Apple's Q2 FY2017 ended 2017-04-01; with
+    # the calendar holding 2017-03-31 instead, its balances read as opening balances
+    right = [CalendarEntry(end=date(2017, 4, 1), fiscal_year=2017, quarter=2)]
+    early = [CalendarEntry(end=date(2017, 3, 31), fiscal_year=2017, quarter=2)]
+    assert label_fact(right, None, "2017-04-01") == (2017, "Q2", None)
+    assert is_opening_balance(early, date(2017, 4, 1))
+    assert label_fact(early, None, "2017-04-01") == (None, None, None)
+    # every first-of-month end stored today holds 6 or more mapped tags: such a date warns
+    assert crowded_openings(_with_openings(d2017_04_01=6)) == [CrowdedOpening(date(2017, 4, 1), 6)]
