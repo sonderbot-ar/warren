@@ -4,17 +4,30 @@
     python -m domains.fundamentals ingest --all
     python -m domains.fundamentals report --ticker AAPL [--as-of 2025-12-31]
     python -m domains.fundamentals report --all
+    python -m domains.fundamentals revenue-parts fetch [--since 2018-03] [--refresh]
+    python -m domains.fundamentals revenue-parts show --ticker AAPL [--period FY2025|FY2025Q3]
+        [--as-of D] [--years 5] [--json]
 
 `report` writes data/reports/quality/<TICKER>.md and exits 1 if any gap is unexplained.
 """
 
 import argparse
+import json
+import re
 import sys
 from datetime import date
 
+from domains.fundamentals import fsn_client
+from domains.fundamentals.concepts import load_concept_map
 from domains.fundamentals.edgar_client import EdgarClient
 from domains.fundamentals.ingest import crowded_openings, ingest_company
 from domains.fundamentals.quality import build_report
+from domains.fundamentals.revenue_parts import (
+    RevenuePartsError,
+    load_file,
+    revenue_parts,
+    revenue_parts_series,
+)
 from domains.fundamentals.universe import PHASE1_UNIVERSE, get_universe_company
 from shared_kernel.config import REPORTS_DIR
 from shared_kernel.database import apply_migrations, get_db_connection
@@ -83,6 +96,100 @@ def cmd_report(args: argparse.Namespace) -> int:
     return 1 if total_unexplained else 0
 
 
+def _fsn_ciks(conn) -> list[str]:
+    """The universe's CIKs as ingested, plus each linked successor's (XOM's holding company)."""
+    ciks = []
+    for company in PHASE1_UNIVERSE:
+        row = conn.execute(
+            "SELECT cik FROM companies WHERE ticker = ?", (company.ticker,)
+        ).fetchone()
+        if row is not None:
+            ciks.append(row[0])
+        if company.successor_linked and company.successor_cik:
+            ciks.append(company.successor_cik)
+    return ciks
+
+
+def cmd_revenue_parts_fetch(args: argparse.Namespace) -> int:
+    download = fsn_client.http_downloader()
+    tags = sorted(
+        r.xbrl_concept.removeprefix("us-gaap:")
+        for r in load_concept_map()
+        if r.canonical_name == "revenue"
+    )
+    with get_db_connection() as conn:
+        apply_migrations(conn)
+        ciks = _fsn_ciks(conn)
+        if not ciks:
+            print("no company ingested: run fundamentals ingest --all first")
+            return 1
+        names = [
+            n for n in fsn_client.list_files(download) if fsn_client.file_period(n) >= args.since
+        ]
+        for name in names:
+            filtered = fsn_client.fetch_file(name, ciks, tags, download, refresh=args.refresh)
+            added = load_file(conn, filtered)
+            rows = filtered.meta()["rows"]
+            print(f"{name}: {rows['sub']} filings, {rows['num']} revenue rows, {added} new")
+    return 0
+
+
+def _period(text: str) -> tuple[int, str]:
+    match = re.fullmatch(r"FY(\d{4})(Q[1-4])?", text.upper())
+    if match is None:
+        raise SystemExit(f"--period: expected FY2025 or FY2025Q3, got {text!r}")
+    return int(match.group(1)), match.group(2) or "FY"
+
+
+def _print_period(result: dict) -> None:
+    print(
+        f"{result['ticker']} {result['period']} (ends {result['period_end']}), as of "
+        f"{result['as_of']}: revenue {result['revenue'] / 1e6:,.0f}M"
+    )
+    for axis in result["axes"]:
+        state = "adds up" if axis["adds_up"] else f"does not add up (gap {axis['gap']})"
+        derived = ", derived" if axis["derived"] else ""
+        filing = axis["filing"]
+        print(
+            f"  {axis['kind']} ({axis['axis']}, {axis['tag']}{derived}): total "
+            f"{(axis['total'] or 0) / 1e6:,.0f}M, {state}; {filing['form']} "
+            f"{filing['accession_no']} filed {filing['filed_at']}"
+        )
+        for m in axis["members"]:
+            mark = "*" if m["in_split"] else " "
+            sub = f" = {' + '.join(m['subtotal_of'])}" if m["subtotal_of"] else ""
+            print(f"    {mark} {m['member']:40} {m['value'] / 1e6:12,.0f}M{sub}")
+        for note in axis["notes"]:
+            print(f"    note: {note['code']} {note['params']}")
+    for note in result["notes"]:
+        print(f"  note: {note['code']} {note['params']}")
+    if result["left_out"]:
+        print(f"  left out: {len(result['left_out'])} other axes or pairs")
+
+
+def cmd_revenue_parts_show(args: argparse.Namespace) -> int:
+    with get_db_connection() as conn:
+        try:
+            if args.period:
+                year, period = _period(args.period)
+                result = revenue_parts(conn, args.ticker, year, period, args.as_of)
+            else:
+                result = revenue_parts_series(conn, args.ticker, args.as_of, years=args.years)
+        except RevenuePartsError as exc:
+            print(json.dumps({"error": exc.code, "params": exc.params}) if args.json else exc)
+            return 1
+    if args.json:
+        print(json.dumps(result, indent=2))
+    elif args.period:
+        _print_period(result)
+    else:
+        for item in result["periods"]:
+            _print_period(item)
+        for note in result["notes"]:
+            print(f"note: {note['code']} {note['params']}")
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="python -m domains.fundamentals")
     commands = parser.add_subparsers(dest="command", required=True)
@@ -94,6 +201,19 @@ def main(argv: list[str] | None = None) -> int:
         sub.set_defaults(func=func)
     commands.choices["ingest"].add_argument("--refresh", action="store_true")
     commands.choices["report"].add_argument("--as-of", help="YYYY-MM-DD (default: today)")
+    parts = commands.add_parser("revenue-parts", help="revenue by product, segment, region (#472)")
+    actions = parts.add_subparsers(dest="action", required=True)
+    fetch = actions.add_parser("fetch", help="download and load the SEC's notes data sets")
+    fetch.add_argument("--since", default="2018-03", help="YYYY-MM, the last month a file covers")
+    fetch.add_argument("--refresh", action="store_true")
+    fetch.set_defaults(func=cmd_revenue_parts_fetch)
+    show = actions.add_parser("show")
+    show.add_argument("--ticker", required=True)
+    show.add_argument("--period", help="FY2025 or FY2025Q3 (default: the last --years years)")
+    show.add_argument("--as-of", help="YYYY-MM-DD (default: the last day ended in New York)")
+    show.add_argument("--years", type=int, default=5)
+    show.add_argument("--json", action="store_true")
+    show.set_defaults(func=cmd_revenue_parts_show)
     args = parser.parse_args(argv)
     return args.func(args)
 
