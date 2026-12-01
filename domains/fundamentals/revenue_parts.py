@@ -26,7 +26,7 @@ import sqlite3
 from collections import defaultdict
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
-from datetime import date, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 from itertools import combinations
 
 from domains.fundamentals.facts import get_facts
@@ -578,7 +578,7 @@ def revenue_parts(
     fiscal_year: int,
     fiscal_period: str,
     as_of: date | str | None = None,
-    now: Callable[[], datetime] = datetime.now,
+    now: Callable[[], datetime] = lambda: datetime.now(UTC),
 ) -> dict:
     """Revenue by segment, product and region for one fiscal quarter or year, as known on
     `as_of` (default: the last day ended in New York)."""
@@ -641,7 +641,7 @@ def revenue_parts_series(
     ticker: str,
     as_of: date | str | None = None,
     years: int = 5,
-    now: Callable[[], datetime] = datetime.now,
+    now: Callable[[], datetime] = lambda: datetime.now(UTC),
 ) -> dict:
     """Every fiscal quarter and year in the last `years` fiscal years Warren reads revenue for,
     each split as `revenue_parts` gives it, with one member order per axis and the periods where

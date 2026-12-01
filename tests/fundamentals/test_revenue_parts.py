@@ -389,3 +389,10 @@ def test_more_than_twenty_members_are_not_searched(conn, periods):
     assert not axis["adds_up"] and len(axis["members"]) == 21
     assert {"code": "too_many_members", "params": {"members": 21}} in axis["notes"]
     assert all(m["subtotal_of"] == [] for m in axis["members"])
+
+
+def test_the_default_date_is_the_last_day_ended_in_new_york(conn, periods):
+    _store(conn, _year())
+    r = revenue_parts(conn, "AAPL", 2019, "FY")  # the real clock, with its time zone
+    assert date.fromisoformat(r["as_of"]) > date(2026, 1, 1)
+    assert revenue_parts_series(conn, "AAPL", years=1)["as_of"] == r["as_of"]

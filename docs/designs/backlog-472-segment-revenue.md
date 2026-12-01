@@ -2,7 +2,7 @@
 
 Issue: https://github.com/sonderbot-ar/warren/issues/472 (front-end ask, from `docs/designs/f2-input-charts.md`; route scouted in #536) · Branch `backlog-472-segment-revenue` · Version v0.10.76 when merged.
 
-Status: In progress (dec.01.2026). Steps 0–3 done (PR #679); Step 4 running.
+Status: In progress (dec.01.2026). Steps 0–4 done (PR #679); waiting on the gatekeeper's second pass.
 
 ## Problem
 
@@ -52,7 +52,26 @@ Revised after the design review (Review notes below); the first draft kept one-a
 
 Tests: the axis rules (a two-axis OperatingSegments row counts, ConsolidationItems alone and other pairs are left out and counted); newest filing per axis as of `as_of`, a recast not seen before its filing date; one tag per split with its own total and the note when Warren's revenue differs; labels within 7 days (a 2019-09-28 year end shown as 2019-09-30); Q4 derived, refused on a recast and on a missing member; the split search on Apple's members (finest split, Product a subtotal), Microsoft-like lines, a set that does not add up (gap), rounding at the edge, the 20-member refusal; a Hypothesis test that any chosen split sums to the total within the stated tolerance; the series' `members_change`.
 
-**Step 4. The real data.** Fetch 2018 Q1 to the latest file for the eight companies, load, and for each company over the last five fiscal years list the axes, whether each adds up and what was left out. Apple FY2019 must match Step 0 to the dollar (stored in dollars). Save a new snapshot. Results go in this doc (pending).
+**Step 4. The real data.** Fetch 2018 Q1 to the latest file for the eight companies, load, and for each company over the last five fiscal years list the axes, whether each adds up and what was left out. Apple FY2019 must match Step 0 to the dollar (stored in dollars). Save a new snapshot. Results below.
+
+## Results (Step 4, dec.01.2026)
+
+`revenue-parts fetch` read the 44 files from `2018q1_notes` to `2026_10_notes` (about 14 GB of zips, 25–65 s each; 596 KB kept): 12,786 rows from 285 filings of the eight companies (XOM's successor had none on these tags). Apple FY2019 as of 2020-06-30 matches Step 0 to the dollar on all three axes, with Product shown as iPad + iPhone + Mac + Wearables.
+
+The last five fiscal years for each company, as of 2026-11-30 (quarters and years apart; "adds up" counts periods whose split reaches the axis total):
+
+| Company | Segments | Products | Regions | What stops the rest |
+|---|---|---|---|---|
+| AAPL | 19 of 19 quarters, 4 of 4 years | 19 of 19, 4 of 4 | 4 years (no quarters filed) | Q4 by region not derivable (`q4_missing_quarter`) |
+| MSFT | 14 quarters, 4 years, all add up | 13 quarters, 4 years | 17 quarters, 4 years | the FY2025 and FY2027 recasts: 7 `q4_recast`, 11 `members_change` |
+| WMT | 7 of 14 quarters, 0 of 4 years | none | 2 quarters, 4 years | segments sit on contract revenue (7 `total_not_warren_revenue`); the rest carries a reconciling gap |
+| KO | 9 of 15 quarters, 1 of 4 years | 18 quarters, 4 years | 16 quarters, 4 years | segments carry Corporate and eliminations (FY2025 gap −865M) |
+| PG | 4 of 13 quarters, 0 of 4 years | none | 4 years | Corporate is on ConsolidationItems (FY2025 gap 795M) |
+| JNJ | 19 quarters, 4 years | none on these axes | 17 quarters, 4 years | 2 `total_not_warren_revenue`; franchises sit on other pairs (275 left out) |
+| CAT | 0 of 14 quarters, 0 of 4 years | 15 quarters, 4 years | 14 quarters, 4 years | segments include Financial Products and eliminations; 7 `q4_recast` |
+| XOM | 1 of 5 quarters | 18 quarters, 4 years | 3 quarters | segments are on segment × region pairs (left out); 12 `member_forms_disagree` |
+
+Read: every company gets at least one axis that adds up for most periods; where a segment axis does not add up, the gap is the filing's own reconciling items (ASC 280-10-50-30), shown, not hidden. Q4 is derived far less often than hoped: most fiscal years were restated in some later filing, so Q4 waits for a filed fourth quarter or a rule that takes all four from one presentation (follow-up).
 
 ## Alternatives considered
 
@@ -82,3 +101,4 @@ Design review dec.01.2026. Analyst NO-GO, professor CHANGES REQUESTED, explainer
 - **Professor.** (1) `ddate` is month-rounded: labels within 7 days. (2) `coreg` filtered. (3) `iprx` dedupe. (4) monthly files folded into quarters: one load per accession. (5) Q4 after a recast: as analyst 4. Suggestions taken: count what is left out; newest filing per axis; qualified axis names; `segt` kept; Decision 8 note wording. Ideas for the lesson: the split rule in one sentence, ASC 280 reconciling items, ASC 606 disaggregation against ASC 280 segments with Apple's Product line.
 - **Explainer.** B1 cache key (CIKs and tags in the sidecar), B2 exact filter, B3/B4 one filing per axis (an amendment is a filing like any other: newest wins), B5 total and tolerance defined, B6 `''` not NULL, B7 Apple's geography. Ideas taken: CLI defaults; the 2010 suffix files are all distinct quarters; Q4 of the total comes from Warren's own facts.
 - **Product-lead.** (1) question citations fixed; (2) `revenue` beside the split's total with a note; (3) `members_change`; (4) one Q4 rule; (5) the filing shape with `filer`, and codes for no Q4 and no split. Ideas kept: `kind` and a fixed member order (taken); `decimals` (taken); growth by member (later, card C).
+- **Gatekeeper, PR #679 first pass: NO-GO** (docs only; code checked sound: 3,219 tests, the point-in-time filter, the spot-check against Step 0). Fixed: the tolerance wording (one half-unit per member and one for the total), the Q4 tag rule and all four Q4 codes in the doc, the status and Step 4 results, the Decision 8 note committed. Ideas taken: a subtotal is marked and left out of the gap even without a split; a test for the 20-member refusal. Ideas left as follow-ups: count unlabelled periods and unknown hashes; an app note that Apple's quarterly filings give no geography. Found while running Step 4: the default date failed without a time zone (fixed, with a test).
