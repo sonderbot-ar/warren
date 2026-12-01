@@ -2,7 +2,7 @@
 
 Issue: https://github.com/sonderbot-ar/warren/issues/675 (items 1 and 2, from the design review of #671 item 2) · Branch `backlog-675-opening-share` · Version v0.10.75 when merged.
 
-Status: In progress (dec.01.2026). Steps 0–2 built; design review done (below); PR next.
+Status: In progress (dec.01.2026). Steps 0–2 built; design review done (below); PR #677 open, gatekeeper GO (notes 1–3 fixed: a doubled test comment, the share constant's comment, this line; note 4, one set of tags per instant date, is fine at eight companies).
 
 ## Problem
 

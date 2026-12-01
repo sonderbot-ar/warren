@@ -40,9 +40,8 @@ DURATION_LABELS = {(6, 2): "H1", (9, 3): "M9", (12, 4): "FY"}
 
 SAME_END_TOLERANCE_DAYS = 7  # 52/53-week years move period ends by a few days
 CROWDED_OPENING_CONCEPTS = 2  # more mapped balances than this on one opening date warn (#671, #675)
-CROWDED_OPENING_SHARE = (
-    0.5  # ... when the day before holds fewer than this many times as many (#675)
-)
+# ... and only when the day before holds fewer than this share of the date's tags (#675)
+CROWDED_OPENING_SHARE = 0.5
 YEAR_DRIFT_TOLERANCE_DAYS = 10  # when placing a period a whole number of years before/after
 
 

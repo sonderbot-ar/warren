@@ -1008,7 +1008,6 @@ def test_a_first_of_month_end_recorded_a_day_early_makes_its_balances_opening_ba
     assert label_fact(right, None, "2017-04-01") == (2017, "Q2", None)
     assert is_opening_balance(early, date(2017, 4, 1))
     assert label_fact(early, None, "2017-04-01") == (None, None, None)
-    # every first-of-month end stored today holds 6 or more mapped tags: such a date warns
     # every first-of-month end stored today holds 6 or more mapped tags, and the day before such
     # an end holds none: such a date warns
     assert crowded_openings(_with_openings(d2017_04_01=6)) == [
