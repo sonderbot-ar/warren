@@ -924,7 +924,8 @@ def test_a_date_with_more_opening_balances_than_the_limit_is_named_oldest_first(
         CrowdedOpening(date(2020, 4, 1), limit + 3),
     ]
     assert str(crowded[0]).startswith(f"2019-01-01 holds {limit + 1} mapped balances")
-    assert "missing from the filing calendar" in str(crowded[0])
+    assert "a period end recorded a day early" in str(crowded[0])
+    assert "a transition table" in str(crowded[0])
     assert crowded_openings(_with_openings()) == []
 
 
@@ -959,3 +960,15 @@ def test_the_ingest_command_warns_on_a_crowded_date_and_still_succeeds(monkeypat
     assert cli.cmd_ingest(args) == 0
     out = capsys.readouterr().out
     assert "warning, many opening balances on one date: 2019-01-01 holds" in out
+
+
+def test_a_first_of_month_end_recorded_a_day_early_makes_its_balances_opening_balances():
+    # the failure the warning is for (analyst, #671): Apple's Q2 FY2017 ended 2017-04-01; with
+    # the calendar holding 2017-03-31 instead, its balances read as opening balances
+    right = [CalendarEntry(end=date(2017, 4, 1), fiscal_year=2017, quarter=2)]
+    early = [CalendarEntry(end=date(2017, 3, 31), fiscal_year=2017, quarter=2)]
+    assert label_fact(right, None, "2017-04-01") == (2017, "Q2", None)
+    assert is_opening_balance(early, date(2017, 4, 1))
+    assert label_fact(early, None, "2017-04-01") == (None, None, None)
+    # every first-of-month end stored today holds 6 or more mapped tags: such a date warns
+    assert crowded_openings(_with_openings(d2017_04_01=6)) == [CrowdedOpening(date(2017, 4, 1), 6)]

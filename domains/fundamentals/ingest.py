@@ -404,9 +404,9 @@ class CrowdedOpening:
 
     def __str__(self) -> str:
         return (
-            f"{self.end} holds {self.concepts} mapped balances read as opening balances; if "
-            f"{self.end} is a period end missing from the filing calendar, its balances are "
-            "unlabelled"
+            f"{self.end} holds {self.concepts} mapped balances read as opening balances: "
+            f"check the filing calendar (is {self.end} a period end recorded a day early?) and "
+            "the filing (a transition table tagged line by line?)"
         )
 
 
@@ -416,11 +416,13 @@ def crowded_openings(
     """Dates whose opening balances cover more than `limit` mapped tags, oldest first (#671).
 
     `is_opening_balance` trusts the filing calendar: a balance dated the first of a month whose
-    day before is an own end is left unlabelled. If a filer's first-of-month quarter end were
-    ever missing from the calendar while the day before was in it, a whole balance sheet would
-    be left unlabelled that way. A new standard's adoption day touches a few tags (leases,
-    current liabilities); a whole balance sheet touches most of them. A warning, not a failure:
-    the rows are stored either way, and the calendar is what to check."""
+    day before is an own end is left unlabelled. If a filer's first-of-month period end X were
+    recorded in the calendar a day early (X-1, the filing's own end voted wrong) while X itself
+    is missing, that period's whole balance sheet would be left unlabelled this way. No two
+    own ends are a day apart otherwise. An adoption day usually holds a few mapped tags
+    (XOM's 2019-01-01: one); a filing that tags its transition table line by line can hold
+    more, so the warning names both causes. A warning, not a failure: the rows are stored
+    either way."""
     return [
         CrowdedOpening(date.fromisoformat(end), len(tags))
         for end, tags in sorted(result.opening_concepts.items())
