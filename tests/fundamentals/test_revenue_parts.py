@@ -572,10 +572,25 @@ def test_read_notes_a_split_total_that_is_not_warren_revenue(conn, periods):
     assert not axis["adds_up"] and axis["gap"] == 5 * M
     assert axis["notes"] == [
         {
+            "code": "split_not_reconciled",  # #680 item 6: no reconciling item is filed
+            "params": {
+                "axis": "BusinessSegments",
+                "reason": "no_items_filed",
+                "gap": 5 * M,
+                "members_sum": 160 * M,
+                "total": 165 * M,
+                "gap_share": 5 / 165,
+                "items_filed": [],
+                "unread_members": [],
+                "items_dropped": [],
+            },
+        },
+        {
             "code": "total_not_warren_revenue",
             "params": {"tag": CONTRACT, "total": 165 * M, "revenue": 160 * M},
-        }
+        },
     ]
+    assert axis["reconciled"] is False and axis["reconciling_items"] == []
 
 
 def test_read_derives_q4_and_the_series_marks_a_member_change(conn, periods):
@@ -1346,3 +1361,323 @@ def test_rename_clashes_agree_with_newest_names():
     # is in a clash
     in_clash = {n for g in rp._rename_clashes(names, renames).values() for n in g}
     assert {n for n in names if renames.get(n, n) != kept[n]} == in_clash
+
+
+# -- segments that reconcile to revenue (#680 item 6) -------------------------------------------
+
+GROSS = "ConsolidationItems=OperatingSegments;"
+OUTSIDE = "ConsolidationItems=OperatingSegmentsExcludingIntersegmentElimination;"
+
+
+def _cat_rows(acc="k", *, end="2019-09-30", filed="2019-10-31", corporate=-5, order=1):
+    """Caterpillar-like: each segment gross, net of sales to other segments, and one-axis for
+    one segment; the reportable segments' sum; and the corporate item that reconciles."""
+    kw = {"end": end, "filed": filed, "tag": REV}
+    rows = [
+        row(acc, "", 100 + 60 + 7 + corporate, **kw),
+        row(acc, f"BusinessSegments=A;{GROSS}", 110, **kw),
+        row(acc, f"BusinessSegments=A;{OUTSIDE}", 100, **kw),
+        row(acc, "BusinessSegments=A;", 100, **kw),
+        row(acc, f"BusinessSegments=B;{GROSS}", 64, **kw),
+        row(acc, f"BusinessSegments=B;{OUTSIDE}", 60, **kw),
+        row(acc, f"BusinessSegments=Agg;{GROSS}", 174, **kw),
+        row(acc, f"BusinessSegments=Agg;{OUTSIDE}", 160, **kw),
+        row(acc, f"BusinessSegments=AllOther;{OUTSIDE}", 7, **kw),
+        row(acc, "BusinessSegments=B;ConsolidationItems=IntersegmentElimination;", -4, **kw),
+        row(acc, "ConsolidationItems=CorporateNonSegment;", corporate, **kw),
+        row(acc, "ConsolidationItems=IntersegmentElimination;", -14, **kw),
+        row(acc, "ConsolidationItems=EliminationsAndReconcilingItems;", corporate - 14, **kw),
+        row(acc, "ConsolidationItems=OperatingSegments;", 181, **kw),  # a segment sum
+    ]
+    return rows[::order]
+
+
+@pytest.mark.parametrize("order", [1, -1])
+def test_outside_sales_win_over_sales_including_other_segments_in_any_order(order):
+    rows = _cat_rows(order=order)
+    view = axis_view(rows, "BusinessSegments")
+    assert view.members == {"A": 100 * M, "B": 60 * M, "Agg": 160 * M, "AllOther": 7 * M}
+    assert view.outside_sales
+    assert view.notes == []  # the one-axis A equals its outside sales: no disagreement
+    assert view.items == {
+        "CorporateNonSegment": -5 * M,
+        "IntersegmentElimination": -14 * M,
+        "EliminationsAndReconcilingItems": -19 * M,
+    }
+
+
+def test_the_gross_pair_alone_is_still_read_and_disagreement_is_order_independent():
+    rows = [
+        row("f", "", 100),
+        row("f", f"BusinessSegments=A;{GROSS}", 70),
+        row("f", "BusinessSegments=A;", 69),
+        row("f", f"BusinessSegments=B;{GROSS}", 30),
+    ]
+    for ordered in (rows, rows[::-1]):
+        view = axis_view(ordered, "BusinessSegments")
+        assert view.members == {"A": 69 * M, "B": 30 * M} and not view.outside_sales
+        assert view.notes == [
+            {
+                "code": "member_forms_disagree",
+                "params": {"member": "A", "one_axis": 69 * M, "two_axes": 70 * M},
+            }
+        ]
+
+
+def _split_notes(axis):
+    return [n for n in axis["notes"] if n["code"].startswith("split_")]
+
+
+def test_caterpillar_like_segments_reconcile_with_the_corporate_item(conn, periods):
+    _store(conn, [*_cat_rows(), *_cat_rows("k18", end="2018-09-30", filed="2018-11-05")])
+    axis = revenue_parts(conn, "AAPL", 2019, "FY", "2019-12-31")["axes"][0]
+    agg = next(m for m in axis["members"] if m["member"] == "Agg")
+    assert agg["subtotal_of"] == ["A", "B"] and agg["subtotal_check"]["confirmed"]
+    assert not axis["adds_up"] and axis["gap"] == -5 * M and axis["outside_sales"]
+    assert axis["reconciled"] is True
+    assert _split_notes(axis) == [
+        {
+            "code": "split_reconciled",
+            "params": {
+                "axis": "BusinessSegments",
+                "gap": -5 * M,
+                "members_sum": 167 * M,
+                "items": [{"item": "CorporateNonSegment", "value": -5 * M}],
+            },
+        }
+    ]
+    items = {i["item"]: i for i in axis["reconciling_items"]}
+    assert [i["item"] for i in axis["reconciling_items"]] == [
+        "CorporateNonSegment",
+        "IntersegmentElimination",
+        "EliminationsAndReconcilingItems",
+    ]
+    assert [i["item"] for i in axis["reconciling_items"] if i["in_reconciliation"]] == [
+        "CorporateNonSegment"
+    ]
+    assert items["CorporateNonSegment"]["filing"]["accession_no"] == "k"
+    assert items["CorporateNonSegment"]["derived_from"] is None
+
+
+def _ko_rows(acc="k", *, corporate=2, filed="2019-10-31", end="2019-09-30"):
+    """Coca-Cola-like: gross segments, eliminations and corporate, and a row with their sum."""
+    kw = {"end": end, "filed": filed, "tag": REV}
+    return [
+        row(acc, "", 100 + 60 - 8 + corporate, **kw),
+        row(acc, f"BusinessSegments=A;{GROSS}", 100, **kw),
+        row(acc, f"BusinessSegments=B;{GROSS}", 60, **kw),
+        row(acc, "ConsolidationItems=ConsolidationEliminations;", -8, **kw),
+        row(acc, "ConsolidationItems=CorporateNonSegment;", corporate, **kw),
+        row(acc, "ConsolidationItems=MaterialReconcilingItems;", 160, **kw),
+    ]
+
+
+def test_coca_cola_like_eliminations_and_corporate_explain_the_gap(conn, periods):
+    _store(conn, _ko_rows())
+    axis = revenue_parts(conn, "AAPL", 2019, "FY", "2019-12-31")["axes"][0]
+    assert axis["reconciled"] is True and not axis["outside_sales"]
+    (note,) = _split_notes(axis)
+    assert note["params"]["items"] == [
+        {"item": "ConsolidationEliminations", "value": -8 * M},
+        {"item": "CorporateNonSegment", "value": 2 * M},
+    ]
+    used = {i["item"]: i["in_reconciliation"] for i in axis["reconciling_items"]}
+    assert used == {
+        "MaterialReconcilingItems": False,
+        "CorporateNonSegment": True,
+        "ConsolidationEliminations": True,
+    }
+
+
+def test_an_item_within_rounding_reconciles_and_one_dollar_past_does_not():
+    # two members, one item and the total at dcml -6: 4 half-millions of allowance
+    assert rp.reconcile(5 * M + 2 * M, {"Corp": 5 * M}, 2, -6) == ["Corp"]
+    assert rp.reconcile(5 * M + 2 * M + 1, {"Corp": 5 * M}, 2, -6) is None
+    # the full set is tried first; a smaller set only when it does not match
+    assert rp.reconcile(-6 * M, {"Corp": 2 * M, "Elim": -8 * M, "Sum": 160 * M}, 2, -6) == [
+        "Corp",
+        "Elim",
+    ]
+
+
+def test_walmart_like_no_item_filed_is_not_reconciled_with_its_share(conn, periods):
+    kw = {"tag": REV}
+    _store(conn, [
+        row("k", "", 160.036, **kw, decimals=-3),
+        row("k", f"BusinessSegments=A;{GROSS}", 100, **kw, decimals=-3),
+        row("k", f"BusinessSegments=B;{GROSS}", 60, **kw, decimals=-3),
+    ])  # fmt: skip
+    axis = revenue_parts(conn, "AAPL", 2019, "FY", "2019-12-31")["axes"][0]
+    assert axis["reconciled"] is False and axis["reconciling_items"] == []
+    (note,) = _split_notes(axis)
+    assert note["code"] == "split_not_reconciled"
+    assert note["params"]["reason"] == "no_items_filed"
+    assert note["params"]["gap_share"] == pytest.approx(0.036 / 160.036)
+
+
+def test_items_that_do_not_match_say_so(conn, periods):
+    _store(conn, _ko_rows())
+    _store(conn, [row("k", "ConsolidationItems=Other;", 1, tag=REV)])
+    # members 160 against a total of 140: no set of −8, +2 and +1 is −20 (160 is their sum)
+    conn.execute("UPDATE revenue_part_facts SET value = ? WHERE segments = ''", (140 * M,))
+    axis = revenue_parts(conn, "AAPL", 2019, "FY", "2019-12-31")["axes"][0]
+    (note,) = _split_notes(axis)
+    assert note["code"] == "split_not_reconciled"
+    assert note["params"]["reason"] == "items_do_not_match"
+    assert note["params"]["items_filed"] == [
+        "ConsolidationEliminations",
+        "CorporateNonSegment",
+        "MaterialReconcilingItems",
+        "Other",
+    ]
+
+
+def test_exxon_like_members_on_unread_pairs_are_named(conn, periods):
+    kw = {"tag": REV}
+    _store(conn, [
+        row("k", "", 160, **kw),
+        row("k", "BusinessSegments=Corporate;", 1, **kw),
+        row("k", "BusinessSegments=Upstream;Geographical=US;", 50, **kw),
+        row("k", "BusinessSegments=Upstream;Geographical=NonUs;", 109, **kw),
+    ])  # fmt: skip
+    axis = revenue_parts(conn, "AAPL", 2019, "FY", "2019-12-31")["axes"][0]
+    (note,) = _split_notes(axis)
+    assert note["params"]["reason"] == "members_not_read"
+    assert note["params"]["unread_members"] == ["Upstream"]
+
+
+def test_product_and_region_axes_have_no_reconciling_items(conn, periods):
+    _store(conn, [
+        row("k", "", 165, tag=REV),
+        row("k", "ProductOrService=A;", 100, tag=REV),
+        row("k", "ProductOrService=B;", 60, tag=REV),
+        row("k", "ConsolidationItems=CorporateNonSegment;", 5, tag=REV),
+    ])  # fmt: skip
+    axis = revenue_parts(conn, "AAPL", 2019, "FY", "2019-12-31")["axes"][0]
+    assert axis["kind"] == "product" and axis["reconciling_items"] == []
+    assert axis["reconciled"] is False
+    assert _split_notes(axis)[0]["params"]["reason"] == "no_items_filed"
+
+
+def test_an_axis_that_adds_up_is_not_reconciled_and_gets_no_split_note(conn, periods):
+    _store(conn, [*_year()])
+    axis = revenue_parts(conn, "AAPL", 2019, "FY", "2019-12-31")["axes"][0]
+    assert axis["adds_up"] and axis["reconciled"] is None and _split_notes(axis) == []
+
+
+def test_an_item_filed_after_the_date_is_not_read(conn, periods):
+    _store(conn, [r for r in _ko_rows() if not r.segments.startswith("ConsolidationItems")])
+    _store(conn, [
+        row("late", "", 154, tag=REV, filed="2020-01-31"),
+        row("late", f"BusinessSegments=A;{GROSS}", 100, tag=REV, filed="2020-01-31"),
+        row("late", f"BusinessSegments=B;{GROSS}", 60, tag=REV, filed="2020-01-31"),
+        row("late", "ConsolidationItems=CorporateNonSegment;", -6, tag=REV, filed="2020-01-31"),
+    ])  # fmt: skip
+    before = revenue_parts(conn, "AAPL", 2019, "FY", "2019-12-31")["axes"][0]
+    assert before["reconciled"] is False and before["reconciling_items"] == []
+    after = revenue_parts(conn, "AAPL", 2019, "FY", "2020-02-28")["axes"][0]
+    assert after["reconciled"] is True
+
+
+def _ko_quarter(acc, end, a, b, corporate, filed):
+    kw = {"end": end, "quarters": 1, "filed": filed, "tag": REV, "form": "10-Q"}
+    rows = [
+        row(acc, "", a + b + (corporate or 0), **kw),
+        row(acc, f"BusinessSegments=A;{GROSS}", a, **kw),
+        row(acc, f"BusinessSegments=B;{GROSS}", b, **kw),
+    ]
+    if corporate is not None:
+        rows.append(row(acc, "ConsolidationItems=CorporateNonSegment;", corporate, **kw))
+    return rows
+
+
+KO_QUARTERS = [
+    ("2018-12-31", 25, 15, 4, "2019-01-30"),
+    ("2019-03-31", 25, 15, 4, "2019-04-30"),
+    ("2019-06-30", 25, 15, 4, "2019-07-30"),
+]
+
+
+def test_a_derived_q4_reconciles_with_derived_items(conn, periods):
+    year = [
+        row("k", "", 176, tag=REV),
+        row("k", f"BusinessSegments=A;{GROSS}", 100, tag=REV),
+        row("k", f"BusinessSegments=B;{GROSS}", 60, tag=REV),
+        row("k", "ConsolidationItems=CorporateNonSegment;", 16, tag=REV),
+    ]
+    _store(conn, [*year, *(r for i, q in enumerate(KO_QUARTERS)
+                            for r in _ko_quarter(f"q{i}", *q))])  # fmt: skip
+    axis = revenue_parts(conn, "AAPL", 2019, "Q4", "2019-12-31")["axes"][0]
+    assert axis["derived"] and axis["reconciled"] is True
+    (item,) = axis["reconciling_items"]
+    assert item["item"] == "CorporateNonSegment" and item["value"] == 4 * M
+    assert item["filing"] is None and item["derived"]
+    assert [p["value"] for p in item["derived_from"]] == [16 * M, 4 * M, 4 * M, 4 * M]
+
+
+def test_a_derived_q4_with_an_item_missing_in_one_part_says_so(conn, periods):
+    year = [
+        row("k", "", 176, tag=REV),
+        row("k", f"BusinessSegments=A;{GROSS}", 100, tag=REV),
+        row("k", f"BusinessSegments=B;{GROSS}", 60, tag=REV),
+        row("k", "ConsolidationItems=CorporateNonSegment;", 16, tag=REV),
+    ]
+    quarters = [*KO_QUARTERS[:2], ("2019-06-30", 25, 15, None, "2019-07-30")]
+    _store(conn, [*year, *(r for i, q in enumerate(quarters)
+                            for r in _ko_quarter(f"q{i}", *q))])  # fmt: skip
+    axis = revenue_parts(conn, "AAPL", 2019, "Q4", "2019-12-31")["axes"][0]
+    assert axis["reconciled"] is False and axis["reconciling_items"] == []
+    (note,) = _split_notes(axis)
+    assert note["params"]["reason"] == "q4_item_missing"
+    assert note["params"]["items_dropped"] == ["CorporateNonSegment"]
+
+
+@given(
+    st.dictionaries(st.sampled_from("ABCDE"), st.integers(-(10**9), 10**9), min_size=1),
+    st.integers(-(10**9), 10**9),
+    st.integers(0, 6),
+    st.sampled_from([None, -3, -6]),
+)
+def test_a_reconciliation_always_closes_within_its_allowance(items, gap, counted, decimals):
+    found = rp.reconcile(float(gap), {k: float(v) for k, v in items.items()}, counted, decimals)
+    if found is not None:
+        allowed = rp.split_tolerance(counted + len(found), decimals)
+        assert abs(sum(items[i] for i in found) - gap) <= allowed
+
+
+def test_item_roles_keep_sums_and_netted_eliminations_out_of_the_match():
+    # Caterpillar FY2025: the total row is corporate + eliminations; eliminations are netted
+    roles = rp.item_roles(
+        {"Corp": -805 * M, "Interseg": -5888 * M, "ElimAndRec": -6693 * M}, 68394 * M, 5, -6, True
+    )
+    assert roles == {"Corp": "reconciling", "Interseg": "reconciling", "ElimAndRec": "sum_of_items"}
+    roles = rp.item_roles(
+        {"CorporateNonSegment": -805 * M, rp.INTERSEGMENT: -5888 * M}, 68394 * M, 5, -6, True
+    )
+    assert roles[rp.INTERSEGMENT] == "netted_in_outside_sales"
+    # Coca-Cola FY2025: a row that repeats the segments' sum
+    roles = rp.item_roles(
+        {"Elim": -1009 * M, "Corp": 144 * M, "Material": 48806 * M}, 48806 * M, 5, -6, False
+    )
+    assert roles == {"Elim": "reconciling", "Corp": "reconciling", "Material": "segments_sum"}
+
+
+def test_a_mis_signed_elimination_cannot_reconcile_outside_sales():
+    # Caterpillar's Q2 2026 10-Q gave Q2 2025's eliminations as +1,479M (its own 10-Q: −1,497M);
+    # with the members at outside sales the eliminations are netted, so only corporate is tried
+    items = {"CorporateNonSegment": -192 * M, rp.INTERSEGMENT: 1479 * M, "ElimAndRec": -1671 * M}
+    roles = rp.item_roles(items, 16761 * M, 5, -6, True)
+    usable = {i: v for i, v in items.items() if roles[i] == "reconciling"}
+    assert rp.reconcile(-192 * M, usable, 5, -6) == ["CorporateNonSegment"]
+
+
+def test_gross_less_its_elimination_pair_agrees_with_the_one_axis_row():
+    # Caterpillar FY2025 All Other: one-axis 46, gross 327, elimination pair −281
+    rows = [
+        row("f", "", 400),
+        row("f", "BusinessSegments=AllOther;", 46),
+        row("f", f"BusinessSegments=AllOther;{GROSS}", 327),
+        row("f", "BusinessSegments=AllOther;ConsolidationItems=IntersegmentElimination;", -281),
+        row("f", f"BusinessSegments=B;{GROSS}", 354),
+    ]
+    assert axis_view(rows, "BusinessSegments").notes == []
