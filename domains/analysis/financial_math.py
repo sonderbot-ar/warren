@@ -548,3 +548,15 @@ def contribution_amount(contribution: Number, prior_total: Number) -> Number:
     if _any(prior_total <= 0):
         raise FinancialMathError(f"a contribution needs a positive prior total, got {prior_total}")
     return contribution * prior_total
+
+
+# -- what moved a total (backlog #683) ------------------------------------------------------------
+
+
+def share_of_change(part_change: Number, total_change: Number) -> Number:
+    """A part's share of a total's change: part change ÷ total change. The parts' shares add up to
+    1 when their changes add up to the total's; the sign says whether the part moved with the
+    total (positive) or against it (negative). A total that did not move has no shares."""
+    if _any(total_change == 0):
+        raise FinancialMathError("a share of change needs a total that changed")
+    return part_change / total_change

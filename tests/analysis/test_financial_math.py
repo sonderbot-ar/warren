@@ -373,3 +373,12 @@ def test_base_shares_are_each_periods_weight_in_the_pooled_ratio():
     for bases in ([], [0.0], [5.0, -5.0]):
         with pytest.raises(FinancialMathError):
             fm.base_shares(bases)
+
+
+def test_share_of_change_is_the_parts_change_over_the_totals():
+    # total 100 -> 110; part A +15, part B -5: shares 1.5 and -0.5, adding to 1
+    assert fm.share_of_change(15.0, 10.0) == pytest.approx(1.5)
+    assert fm.share_of_change(-5.0, 10.0) == pytest.approx(-0.5)
+    assert fm.share_of_change(3.0, -6.0) == pytest.approx(-0.5)  # a part up while the total fell
+    with pytest.raises(FinancialMathError):
+        fm.share_of_change(1.0, 0.0)

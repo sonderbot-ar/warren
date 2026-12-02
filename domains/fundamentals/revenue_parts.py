@@ -30,6 +30,11 @@ filed in `revenue_part_facts`. Reading them (design: docs/designs/backlog-472-se
    A derived member lists the four values it came from, each with the filing whose figure is
    subtracted (the newest as of the cut-off) and the filing that first gave that split (#682).
 6. The split: the largest set of members that adds up to the total within rounding.
+7. A member equal to the sum of others is a subtotal only when the same sum holds in another
+   period the company filed and fails in none (#680 item 3): one period's match can be chance.
+8. Each axis and member is compared with the same fiscal period a year earlier, read by these same
+   rules as of the same date (#683): the change, growth, contribution to the total's growth and
+   share of its change, computed by `financial_math`; a code where a number would mislead.
 
 The arithmetic here is adding and subtracting filed figures, as the facts layer derives its own
 Q4 (`facts._derive`); no model or valuation number is computed.
@@ -43,6 +48,7 @@ from datetime import UTC, date, datetime, timedelta
 from itertools import combinations
 from typing import NamedTuple
 
+from domains.analysis import financial_math as fm
 from domains.fundamentals.facts import get_facts
 from domains.fundamentals.fsn_client import Filtered
 from domains.fundamentals.universe import PHASE1_UNIVERSE, get_universe_company
@@ -485,6 +491,60 @@ def axis_view(rows: list[Row], axis: str) -> AxisView | None:
     return _filing_view(rows, axis, filings[-1].accession_no)
 
 
+@dataclass(frozen=True)
+class FiledPeriod:
+    """One period a company filed on an axis, read as rule 2 reads it: its newest filing's split
+    (#680 item 3)."""
+
+    period_end: date
+    quarters: int
+    view: AxisView
+
+
+def filed_periods(rows: list[Row], axis: str) -> list[FiledPeriod]:
+    """Every period filed on `axis` among `rows`, newest period end first."""
+    groups: dict[tuple[date, int], list[Row]] = defaultdict(list)
+    for r in rows:
+        groups[(r.period_end, r.quarters)].append(r)
+    found = []
+    for (end, quarters), group in groups.items():
+        view = axis_view(group, axis)
+        if view is not None:
+            found.append(FiledPeriod(end, quarters, view))
+    return sorted(found, key=lambda p: (p.period_end, p.quarters), reverse=True)
+
+
+def subtotal_check(member: str, parts: list[str], others: Iterable[FiledPeriod]) -> dict:
+    """Whether `member` = the sum of `parts` in the other filed periods: a period that reports
+    the member and every part holds when the sum is within its allowance, else fails. A
+    subtotal is confirmed when at least one period holds and none fails (#680 item 3)."""
+    held, failed = 0, []
+    for p in others:
+        values = p.view.members
+        if member not in values or any(x not in values for x in parts):
+            continue
+        allowed = split_tolerance(len(parts), p.view.decimals)
+        if abs(values[member] - sum(values[x] for x in parts)) <= allowed:
+            held += 1
+        else:
+            failed.append(p)
+    newest = failed[0] if failed else None  # `others` come newest first
+    return {
+        "confirmed": held >= 1 and not failed,
+        "periods_held": held,
+        "periods_failed": len(failed),
+        "first_failed": (
+            {
+                "period_end": newest.period_end.isoformat(),
+                "quarters": newest.quarters,
+                "accession_no": newest.view.filing.accession_no,
+            }
+            if newest
+            else None
+        ),
+    }
+
+
 def _same(a: AxisView, b: AxisView) -> bool:
     """Two views give the same split: the same members, each value within rounding."""
     half = max(_unit(a.decimals), _unit(b.decimals))
@@ -779,8 +839,12 @@ def _axis_dict(
     company_cik: str,
     fiscal_year: int,
     newest_members: set[str] | None = None,
+    others: Iterable[FiledPeriod] = (),
 ) -> dict:
+    """One axis of one period. `others`: the axis's other filed periods, the evidence a
+    candidate subtotal is checked against."""
     kind, qualified = AXES[view.axis]
+    others = list(others)
     notes = list(view.notes)
     if view.changed_later:
         notes.append(
@@ -808,16 +872,35 @@ def _axis_dict(
     else:
         split = find_split(view.members, view.total, view.decimals)
     inside = set(split or [])
-    # Without a split, a member that is the sum of others (Apple's Product line) is still a
-    # subtotal, and the gap leaves it out so it is not counted twice.
-    subtotals = {}
+    # A member that is the sum of others (Apple's Product line) is a subtotal when the same sum
+    # holds in another filed period and fails in none (#680 item 3); without a split, the gap
+    # leaves it out so it is not counted twice. A one-period match is a coincidence until shown.
+    subtotals, checks = {}, {}
     for name, value in view.members.items():
         if name in inside or len(view.members) > MAX_MEMBERS:
             continue
         pool = inside if split else set(view.members) - {name}
         found = subtotal_of(value, {m: view.members[m] for m in pool}, view.decimals)
-        if found:
+        if not found:
+            continue
+        check = subtotal_check(name, found, others)
+        checks[name] = check
+        if check["confirmed"]:
             subtotals[name] = found
+        else:
+            notes.append(
+                {
+                    "code": "subtotal_not_confirmed",
+                    "params": {
+                        "axis": view.axis,
+                        "member": name,
+                        "parts": found,
+                        "periods_held": check["periods_held"],
+                        "periods_failed": check["periods_failed"],
+                        "first_failed": check["first_failed"],
+                    },
+                }
+            )
     members = []
     for name in sorted(view.members, key=lambda m: (-view.members[m], m)):
         value = view.members[name]
@@ -832,6 +915,11 @@ def _axis_dict(
                 ),
                 "in_split": name in inside,
                 "subtotal_of": subtotal,
+                "subtotal_check": (
+                    {k: checks[name][k] for k in ("confirmed", "periods_held", "periods_failed")}
+                    if name in checks
+                    else None
+                ),
             }
         )
     gap = None
@@ -893,6 +981,20 @@ def _left_out(rows: list[Row]) -> list[str]:
     )
 
 
+def _others(
+    history: dict[str, list[FiledPeriod]], rows: list[Row], axis: str, period: Period
+) -> list[FiledPeriod]:
+    """The axis's filed periods other than `period`: the evidence a subtotal is checked on."""
+    if axis not in history:
+        history[axis] = filed_periods(rows, axis)
+    window = timedelta(days=LABEL_DAYS)
+    return [
+        p
+        for p in history[axis]
+        if not (p.quarters == period.quarters and abs(p.period_end - period.period_end) <= window)
+    ]
+
+
 def _period_dict(
     period: Period,
     periods: list[Period],
@@ -901,9 +1003,11 @@ def _period_dict(
     ticker: str,
     as_of: date,
     skips: Iterable[Skip] = (),
+    history: dict[str, list[FiledPeriod]] | None = None,
 ) -> dict:
     mine = _in_period(rows, period)
     axes, notes = [], []
+    history = {} if history is None else history
     for axis in AXES:
         view = axis_view(mine, axis)
         if view is None and period.fiscal_period == "Q4":
@@ -928,7 +1032,8 @@ def _period_dict(
             if view.derived:
                 on_axis = _filings_on_axis(rows, axis)
                 newest = set(_filing_view(rows, axis, on_axis[-1].accession_no).members)
-            axes.append(_axis_dict(view, period.revenue, cik, period.fiscal_year, newest))
+            others = _others(history, rows, axis, period)
+            axes.append(_axis_dict(view, period.revenue, cik, period.fiscal_year, newest, others))
     return {
         "ticker": ticker.upper(),
         "cik": cik,
@@ -982,7 +1087,14 @@ def revenue_parts(
             as_of=day.isoformat(),
         )
     rows = _rows(conn, ciks, day)
-    result = _period_dict(period, periods, rows, cik, ticker, day, _skips(conn, ciks, day))
+    skips = _skips(conn, ciks, day)
+    history: dict[str, list[FiledPeriod]] = {}
+    result = _period_dict(period, periods, rows, cik, ticker, day, skips, history)
+    earlier = _find(periods, fiscal_year - 1, fiscal_period)
+    previous = (
+        _period_dict(earlier, periods, rows, cik, ticker, day, skips, history) if earlier else None
+    )
+    _with_changes(result, period, previous, earlier, _Context(rows, cik, history))
     return {**result, "rows_outside_fiscal_periods": _outside(rows, periods)}
 
 
@@ -1025,6 +1137,268 @@ def _members_change(results: list[dict]) -> list[dict]:
     return notes
 
 
+CHANGE_NOTE_CODES = (  # #683: why a change figure is missing or must be read with care
+    "no_previous_period",  # change note: Warren reads no revenue for the period a year earlier
+    "no_previous_axis",  # change note: the year-earlier period has no split on this axis
+    "previous_basis_differs",  # change note: a recast lies between the two splits: no part changes
+    "previous_from_other_filing",  # change note: the year earlier is read from another filing
+    "member_renamed",  # change note: a year-earlier member is compared under its newer name
+    "no_previous_total",  # change note: a total is missing: no total change, shares
+    "previous_total_not_positive",  # change note: no total growth or contributions
+    "total_change_within_rounding",  # change note: the total moved within rounding: no shares
+    "members_change",  # change note: members added or removed; parts no longer cover the change
+    "split_not_in_both",  # change note: one period's parts do not add up to its total
+    "offsetting_changes",  # change note: a part moved against the total, or more than all of it
+    "previous_not_positive",  # member change note: no growth over a zero or negative base
+)
+# member_renamed sits on the axis change and on the renamed member's change, with params
+# {member (the name now), filed_as (the name a year earlier)}
+
+
+class _Context:
+    """What reading a year-earlier split needs, with each axis's recasts and renames read once."""
+
+    def __init__(self, rows: list[Row], cik: str, history: dict[str, list[FiledPeriod]]):
+        self.rows, self.cik, self.history = rows, cik, history
+        self._axes: dict[str, tuple[list[date], dict[str, str]]] = {}
+
+    def recasts_and_renames(self, axis: str) -> tuple[list[date], dict[str, str]]:
+        if axis not in self._axes:
+            groups: dict[tuple[date, int], list[Row]] = defaultdict(list)
+            for r in self.rows:
+                groups[(r.period_end, r.quarters)].append(r)
+            histories = [h for g in groups.values() if (h := _history(g, axis))]
+            self._axes[axis] = (_recasts(histories), _renames(histories))
+        return self._axes[axis]
+
+
+def _comparative(axis: dict, period: Period, earlier: Period, ctx: _Context) -> dict | None:
+    """The year-earlier split from the newest filing that gives this period's split as shown
+    (same members, each value within rounding) and the year earlier beside it, read by the same
+    rules: one table, one basis. None when no filing does (a derived Q4 never has one)."""
+    if axis["derived"] or axis["filing"] is None:
+        return None
+    name = axis["axis"]
+    shown = {m["member"]: m["value"] for m in axis["members"]}
+    mine, theirs = _in_period(ctx.rows, period), _in_period(ctx.rows, earlier)
+    previous = {r.accession_no for r in _filings_on_axis(theirs, name)}
+    for filing in reversed(_filings_on_axis(mine, name)):
+        if filing.accession_no not in previous:
+            continue
+        view = _filing_view(mine, name, filing.accession_no)
+        if view.tag != axis["tag"] or not _same(
+            view, replace(view, members=shown, decimals=axis["decimals"])
+        ):
+            continue
+        before = _filing_view(theirs, name, filing.accession_no)
+        if before.tag != view.tag:
+            continue  # each column picks its own tag; a pair is one tag (gatekeeper)
+        others = _others(ctx.history, ctx.rows, name, earlier)
+        return _axis_dict(before, earlier.revenue, ctx.cik, earlier.fiscal_year, None, others)
+    return None
+
+
+def _read_on(axis: dict) -> date:
+    """The date a split's basis is fixed: its filing, or a derived Q4's presentation cut-off."""
+    if axis["derived"]:
+        return date.fromisoformat(axis["presentation"]["as_of"])
+    return date.fromisoformat(axis["filing"]["filed_at"])
+
+
+def _rounding(axis: dict) -> float:
+    """The rounding a total may carry: half a unit, four for a derived total (#680)."""
+    return _unit(axis["decimals"]) * (4 if axis["derived"] else 1)
+
+
+def _member_change(value: float, before: float, previous_total, total_change, basis_ok) -> dict:
+    notes = []
+    amount = growth = contribution = share = None
+    if basis_ok:
+        amount = fm.difference(value, before)
+        if before > 0:
+            growth = fm.growth(value, before)
+        else:
+            notes.append({"code": "previous_not_positive", "params": {"previous_value": before}})
+        if previous_total is not None and previous_total > 0:
+            contribution = fm.growth_contribution(value, before, previous_total)
+        if total_change is not None:
+            share = fm.share_of_change(amount, total_change)
+    return {
+        "previous_value": before,
+        "amount": amount,
+        "growth": growth,
+        "contribution": contribution,
+        "share_of_change": share,
+        "notes": notes,
+    }
+
+
+def _newest_names(names: list[str], renames: dict[str, str]) -> dict[str, str]:
+    """Each filed name under its newest name (`_renames`), unless that name is filed beside it
+    or two names would share it: then it keeps its own."""
+    target = {n: renames.get(n, n) for n in names}
+    clash = {t for t in target.values() if list(target.values()).count(t) > 1}
+    return {n: t if t == n or (t not in names and t not in clash) else n for n, t in target.items()}
+
+
+def add_changes(
+    axis: dict, previous: dict, previous_period: dict, ctx: _Context, comparative: bool = False
+) -> None:
+    """Set `change` on one axis and its members against the same axis a year earlier (#683).
+
+    `previous` is the year-earlier split from a filing that gives `axis`'s split as shown beside
+    it (`comparative`), else the year-earlier period's own reading; then a recast between the
+    two filings means the parts are on different bases, so no part's change is given (members
+    can keep their names across a reorganisation: Microsoft's segments in fiscal 2025)."""
+    notes = []
+    recasts, renames = ctx.recasts_and_renames(axis["axis"])
+    same = None if axis["derived"] or previous["derived"] else comparative
+    between = []
+    if not same:
+        low, high = sorted((_read_on(previous), _read_on(axis)))
+        between = [d.isoformat() for d in recasts if low < d <= high]
+        code = "previous_basis_differs" if between else "previous_from_other_filing"
+        params = {"read_on": _read_on(axis).isoformat()}
+        params["previous_read_on"] = _read_on(previous).isoformat()
+        if between:
+            params["recasts"] = between
+        notes.append({"code": code, "params": params})
+    basis_ok = not between
+    # both sides under their newest names, so a relabel on either side matches (gatekeeper)
+    now_key = _newest_names([m["member"] for m in axis["members"]], renames)
+    was_key = _newest_names([m["member"] for m in previous["members"]], renames)
+    by_key = {was_key[m["member"]]: m for m in previous["members"]}
+    matched = {
+        m["member"]: by_key[now_key[m["member"]]]
+        for m in axis["members"]
+        if now_key[m["member"]] in by_key
+    }
+    seen = {now_key[n] for n in matched}
+    added = sorted(set(now_key) - set(matched))
+    removed = sorted(n for n, k in was_key.items() if k not in seen)
+    filed_as = {n: old["member"] for n, old in matched.items() if old["member"] != n}
+    notes.extend(
+        {"code": "member_renamed", "params": {"member": n, "filed_as": old}}
+        for n, old in sorted(filed_as.items())
+    )
+    total, previous_total = axis["total"], previous["total"]
+    total_change = total_growth = None
+    shares_change = None  # the total change shares are taken of; None when they mean nothing
+    if total is None or previous_total is None:
+        notes.append({"code": "no_previous_total", "params": {}})
+    else:
+        total_change = fm.difference(total, previous_total)
+        if previous_total > 0:
+            total_growth = fm.growth(total, previous_total)
+        else:
+            notes.append({"code": "previous_total_not_positive", "params": {}})
+        allowed = _rounding(axis) + _rounding(previous)
+        if abs(total_change) <= allowed:
+            notes.append(
+                {
+                    "code": "total_change_within_rounding",
+                    "params": {"total_change": total_change, "allowed": allowed},
+                }
+            )
+        else:
+            shares_change = total_change
+    if added or removed:
+        notes.append({"code": "members_change", "params": {"added": added, "removed": removed}})
+    if not (axis["adds_up"] and previous["adds_up"]):
+        notes.append(
+            {
+                "code": "split_not_in_both",
+                "params": {"adds_up": axis["adds_up"], "previous_adds_up": previous["adds_up"]},
+            }
+        )
+    in_split = {m["member"] for m in axis["members"] if m["in_split"]}
+    previous_split = {was_key[m["member"]] for m in previous["members"] if m["in_split"]}
+    # the in-split members' contributions add up to the total's growth (and their shares to 1)
+    parts_add_up = (
+        basis_ok
+        and axis["adds_up"]
+        and previous["adds_up"]
+        and {now_key[n] for n in in_split} == previous_split
+    )
+    offsetting = []
+    for member in axis["members"]:
+        name = member["member"]
+        if name not in matched:
+            member["change"] = None
+            continue
+        old = matched[name]
+        member["change"] = _member_change(
+            member["value"], old["value"], previous_total, shares_change, basis_ok
+        )
+        member["change"]["previous_derived_from"] = old["derived_from"]
+        if name in filed_as:
+            member["change"]["notes"].append(
+                {"code": "member_renamed", "params": {"member": name, "filed_as": filed_as[name]}}
+            )
+        share = member["change"]["share_of_change"]
+        if name in in_split and share is not None and not 0 <= share <= 1:
+            offsetting.append(name)
+    if offsetting:
+        notes.append({"code": "offsetting_changes", "params": {"members": offsetting}})
+    axis["change"] = {
+        "previous_period": previous_period["period"],
+        "previous_period_end": previous_period["period_end"],
+        "previous_filing": previous["filing"],
+        "previous_derived_from": previous["derived_from"],
+        "previous_presentation": previous["presentation"],
+        "same_filing": same,
+        "previous_total": previous_total,
+        "total_change": total_change,
+        "total_growth": total_growth,
+        "parts_add_up": bool(parts_add_up),
+        "added": added,
+        "removed": removed,
+        "removed_members": [
+            {"member": m["member"], "previous_value": m["value"]}
+            for m in previous["members"]
+            if m["member"] in removed
+        ],
+        "notes": notes,
+    }
+
+
+def _with_changes(
+    result: dict,
+    period: Period,
+    previous: dict | None,
+    earlier: Period | None,
+    ctx: _Context,
+) -> dict:
+    """`change` on every axis and member of one period's result, against `previous` (the same
+    fiscal period a year earlier, `earlier`), or a note on the axis saying why there is none."""
+    own = {a["axis"]: a for a in previous["axes"]} if previous else {}
+    for axis in result["axes"]:
+        before = _comparative(axis, period, earlier, ctx) if earlier else None
+        if before is not None or axis["axis"] in own:
+            add_changes(axis, before or own[axis["axis"]], previous, ctx, before is not None)
+            continue
+        for member in axis["members"]:
+            member["change"] = None
+        code = "no_previous_axis" if previous else "no_previous_period"
+        axis["change"] = {
+            "previous_period": previous["period"] if previous else None,
+            "previous_period_end": previous["period_end"] if previous else None,
+            "previous_filing": None,
+            "previous_derived_from": None,
+            "previous_presentation": None,
+            "same_filing": None,
+            "previous_total": None,
+            "total_change": None,
+            "total_growth": None,
+            "parts_add_up": False,
+            "added": [],
+            "removed": [],
+            "removed_members": [],
+            "notes": [{"code": code, "params": {}}],
+        }
+    return result
+
+
 def revenue_parts_series(
     conn: sqlite3.Connection,
     ticker: str,
@@ -1046,7 +1420,25 @@ def revenue_parts_series(
     chosen = [p for p in periods if p.fiscal_year > last_year - years]
     rows = _rows(conn, ciks, day)
     skips = _skips(conn, ciks, day)
-    results = [_period_dict(p, periods, rows, cik, ticker, day, skips) for p in chosen]
+    history: dict[str, list[FiledPeriod]] = {}  # each axis's filed periods, read once
+    read: dict[tuple[int, str], dict] = {}
+
+    def result(p: Period) -> dict:
+        key = (p.fiscal_year, p.fiscal_period)
+        if key not in read:
+            read[key] = _period_dict(p, periods, rows, cik, ticker, day, skips, history)
+        return read[key]
+
+    results = [result(p) for p in chosen]
+    # each period against the same one a year earlier, read for the comparison only when it is
+    # before the first year shown (#683); computed after every period is read, never in place
+    earlier = {(p.fiscal_year, p.fiscal_period): _find(periods, p.fiscal_year - 1, p.fiscal_period)
+               for p in chosen}  # fmt: skip
+    previous = {k: result(e) if e else None for k, e in earlier.items()}
+    ctx = _Context(rows, cik, history)
+    for p, r in zip(chosen, results, strict=True):
+        key = (p.fiscal_year, p.fiscal_period)
+        _with_changes(r, p, previous[key], earlier[key], ctx)
     return {
         "ticker": ticker.upper(),
         "cik": cik,
