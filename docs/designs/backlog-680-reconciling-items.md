@@ -2,7 +2,7 @@
 
 Issue: https://github.com/sonderbot-ar/warren/issues/680 (item 6 of the #679 follow-ups, and the front-end's engine need 4 in `docs/designs/f2-revenue-parts.md`; items 1–5 merged as v0.10.78–v0.10.80) · Branch `backlog-680-reconciling-items` · Version v0.10.83 when merged.
 
-Status: In progress (dec.02.2026): built, PR next.
+Status: Done (dec.02.2026). Merged as v0.10.83 (PR #702, merge `27b62e5`); gatekeeper GO; CI green. Follow-ups in #703 (an axis over 20 members gets no code yet; `reconciling_items` is in signed order, highest first).
 
 ## Problem
 
@@ -49,7 +49,7 @@ Exit: Caterpillar FY2025's segment axis has the five segments at outside sales a
 5. **Output.** Each axis gains:
    - `outside_sales`: true when any member is read from its outside-sales pair;
    - `reconciled`: `null` when the axis adds up or has no total; `true` when a set of items explains the gap; `false` otherwise (any kind of axis);
-   - `reconciling_items`: every item filed, largest first, each `{item, value, in_reconciliation, role, derived, filing, derived_from}` (`filing` for a filed item, the members' filing; `derived_from` the four values and filings for a derived one, as a member's; front-end lead 4).
+   - `reconciling_items`: every item filed, highest value first, each `{item, value, in_reconciliation, role, derived, filing, derived_from}` (`filing` for a filed item, the members' filing; `derived_from` the four values and filings for a derived one, as a member's; front-end lead 4).
 
    And one axis note whenever `reconciled` is not `null`:
    - `split_reconciled` `{axis, gap, members_sum, items: [{item, value}]}`;
