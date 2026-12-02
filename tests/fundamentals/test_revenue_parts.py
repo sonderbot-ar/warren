@@ -1,5 +1,6 @@
 """Revenue by product, segment and region (backlog #472): loading, axes, the split, Q4, reads."""
 
+import calendar
 from datetime import UTC, date, datetime
 
 import pytest
@@ -674,18 +675,153 @@ def test_read_a_derived_total_within_four_half_units_is_warren_revenue(conn, per
     assert [n["code"] for n in axis["notes"]] == ["total_not_warren_revenue"]
 
 
-def test_without_a_split_a_subtotal_is_not_counted_twice_and_too_many_members(conn, periods):
-    year = [
-        row("k", "", 170),
-        row("k", "ProductOrService=A;", 100),
-        row("k", "ProductOrService=B;", 60),
-        row("k", "ProductOrService=Goods;", 160),  # A + B
+def _goods_year(acc, goods, *, end="2019-09-30", filed="2019-10-31", parts=("A", "B")):
+    values = {"A": 100, "B": 60}
+    return [
+        row(acc, "", 170, end=end, filed=filed),
+        *(row(acc, f"ProductOrService={m};", values[m], end=end, filed=filed) for m in parts),
+        row(acc, "ProductOrService=Goods;", goods, end=end, filed=filed),
     ]
-    _store(conn, year)
+
+
+def _subtotal_notes(axis):
+    return [n for n in axis["notes"] if n["code"] == "subtotal_not_confirmed"]
+
+
+LAST_YEAR = {"end": "2018-09-30", "filed": "2018-11-05"}
+
+
+def _goods(axis):
+    goods = next(m for m in axis["members"] if m["member"] == "Goods")
+    # the invariant the app relies on: parts listed exactly when the subtotal is confirmed
+    for m in axis["members"]:
+        confirmed = bool(m["subtotal_check"] and m["subtotal_check"]["confirmed"])
+        assert bool(m["subtotal_of"]) == confirmed
+    return goods
+
+
+def test_a_subtotal_that_holds_in_another_year_is_not_counted_twice(conn, periods):
+    _store(conn, [*_goods_year("k", 160), *_goods_year("k18", 160, **LAST_YEAR)])
     axis = revenue_parts(conn, "AAPL", 2019, "FY", "2019-12-31")["axes"][0]
     assert not axis["adds_up"] and axis["gap"] == 10 * M  # 170 − (100 + 60), Goods left out
-    goods = next(m for m in axis["members"] if m["member"] == "Goods")
+    goods = _goods(axis)
     assert goods["subtotal_of"] == ["A", "B"] and not goods["in_split"]
+    assert goods["subtotal_check"] == {"confirmed": True, "periods_held": 1, "periods_failed": 0}
+    assert _subtotal_notes(axis) == []
+
+
+def test_a_one_period_match_is_not_a_subtotal(conn, periods):
+    # #680 item 3: with nothing else filed, Goods = A + B may be chance, so it counts in the gap
+    _store(conn, _goods_year("k", 160))
+    axis = revenue_parts(conn, "AAPL", 2019, "FY", "2019-12-31")["axes"][0]
+    assert not axis["adds_up"] and axis["gap"] == -150 * M  # 170 − (100 + 60 + 160)
+    goods = _goods(axis)
+    assert goods["subtotal_of"] == []
+    assert goods["subtotal_check"] == {"confirmed": False, "periods_held": 0, "periods_failed": 0}
+    assert _subtotal_notes(axis) == [
+        {
+            "code": "subtotal_not_confirmed",
+            "params": {
+                "axis": "ProductOrService",
+                "member": "Goods",
+                "parts": ["A", "B"],
+                "periods_held": 0,
+                "periods_failed": 0,
+                "first_failed": None,
+            },
+        }
+    ]
+
+
+def test_a_match_that_fails_in_another_period_is_chance(conn, periods):
+    # Microsoft FY2023 Q1: Product = five product lines within 1M, and in no other quarter
+    _store(conn, [
+        *_goods_year("k", 160),
+        *_goods_year("k18", 150, **LAST_YEAR),  # 150 is not 100 + 60
+        *_goods_year("k17", 160, end="2017-09-30", filed="2017-11-03"),  # held once before
+    ])  # fmt: skip
+    axis = revenue_parts(conn, "AAPL", 2019, "FY", "2019-12-31")["axes"][0]
+    goods = _goods(axis)
+    assert goods["subtotal_check"] == {"confirmed": False, "periods_held": 1, "periods_failed": 1}
+    assert axis["gap"] == -150 * M
+    (note,) = _subtotal_notes(axis)
+    assert note["params"]["first_failed"] == {
+        "period_end": "2018-09-30",
+        "quarters": 4,
+        "accession_no": "k18",
+    }
+
+
+def test_a_period_missing_a_part_is_not_counted(conn, periods):
+    _store(conn, [*_goods_year("k", 160), *_goods_year("k18", 999, parts=("A",), **LAST_YEAR)])
+    goods = _goods(revenue_parts(conn, "AAPL", 2019, "FY", "2019-12-31")["axes"][0])
+    assert goods["subtotal_check"] == {"confirmed": False, "periods_held": 0, "periods_failed": 0}
+
+
+def test_a_period_filed_after_the_date_is_not_evidence(conn, periods):
+    later = _goods_year("k20", 160, end="2020-09-30", filed="2020-10-30")
+    _store(conn, [*_goods_year("k", 160), *later])
+    before = _goods(revenue_parts(conn, "AAPL", 2019, "FY", "2019-12-31")["axes"][0])
+    assert before["subtotal_check"]["confirmed"] is False
+    after = _goods(revenue_parts(conn, "AAPL", 2019, "FY", "2020-12-31")["axes"][0])
+    assert after["subtotal_check"]["confirmed"] is True
+
+
+def test_a_derived_q4_is_checked_against_filed_periods_and_is_never_evidence(conn, periods):
+    quarters = [
+        ("q1", "2018-12-31", "2019-01-30", 30, 10),
+        ("q2", "2019-03-31", "2019-05-01", 20, 15),
+        ("q3", "2019-06-30", "2019-07-31", 25, 15),
+    ]
+    rows = [
+        row("k", "ProductOrService=A;", 100),
+        row("k", "ProductOrService=B;", 60),
+        row("k", "ProductOrService=Goods;", 160),
+        row("k", "", 160),
+    ]
+    for acc, end, filed, a, b in quarters:
+        kw = {"end": end, "filed": filed, "quarters": 1, "form": "10-Q"}
+        rows += [
+            row(acc, "ProductOrService=A;", a, **kw),
+            row(acc, "ProductOrService=B;", b, **kw),
+            row(acc, "ProductOrService=Goods;", a + b, **kw),
+            row(acc, "", a + b, **kw),
+        ]
+    _store(conn, rows)
+    q4 = revenue_parts(conn, "AAPL", 2019, "Q4", "2019-12-31")["axes"][0]
+    assert q4["derived"]
+    goods = _goods(q4)
+    # Q4 is the year less three quarters: its own match is checked against the four filed ones
+    assert goods["subtotal_check"] == {"confirmed": True, "periods_held": 4, "periods_failed": 0}
+    year = _goods(revenue_parts(conn, "AAPL", 2019, "FY", "2019-12-31")["axes"][0])
+    # the year is in its split, so Goods is outside it and checked against Q1–Q3 only
+    assert year["subtotal_check"] == {"confirmed": True, "periods_held": 3, "periods_failed": 0}
+
+
+def test_a_renamed_part_leaves_no_evidence_and_says_so(conn, periods):
+    # a real subtotal whose part was named otherwise last year (Walmart's SamsClub, later
+    # SamsClubSegment): no other period reports all its parts, so it is not confirmed (#680)
+    last = [
+        row("k18", "", 170, **LAST_YEAR),
+        row("k18", "ProductOrService=A;", 100, **LAST_YEAR),
+        row("k18", "ProductOrService=OldB;", 60, **LAST_YEAR),
+        row("k18", "ProductOrService=Goods;", 160, **LAST_YEAR),
+    ]
+    _store(conn, [*_goods_year("k", 160), *last])
+    axis = revenue_parts(conn, "AAPL", 2019, "FY", "2019-12-31")["axes"][0]
+    goods = _goods(axis)
+    assert goods["subtotal_check"] == {"confirmed": False, "periods_held": 0, "periods_failed": 0}
+    assert [n["params"]["member"] for n in _subtotal_notes(axis)] == ["Goods"]
+
+
+@pytest.mark.parametrize(("off", "holds"), [(0, True), (1.5 * M, True), (1.5 * M + 1, False)])
+def test_a_period_holds_within_its_own_allowance(off, holds):
+    view = rp.AxisView(
+        "ProductOrService", CONTRACT, None, -6, {"A": 100 * M, "B": 60 * M, "G": 160 * M + off},
+        row("x", "", 0),
+    )  # fmt: skip
+    check = rp.subtotal_check("G", ["A", "B"], [rp.FiledPeriod(date(2018, 9, 30), 4, view)])
+    assert check["confirmed"] is holds and check["periods_failed"] == (0 if holds else 1)
 
 
 # -- the rounding allowance beside "adds up" (#680 item 2) --------------------------------------
@@ -821,3 +957,268 @@ def test_rows_outside_fiscal_periods_are_counted_by_period(conn, periods):
     series = revenue_parts_series(conn, "AAPL", "2019-12-31", years=1)
     assert series["rows_outside_fiscal_periods"] == expected
     assert all("not_read" in p for p in series["periods"])
+
+
+# -- each part's change against a year earlier (#683) ---------------------------------------------
+
+
+@pytest.fixture
+def two_years(monkeypatch):
+    got = [
+        Period(2018, "FY", date(2018, 9, 29), 150 * M),
+        Period(2019, "FY", date(2019, 9, 28), 160 * M),
+    ]
+    monkeypatch.setattr(rp, "warren_periods", lambda conn, cik, as_of: got)
+    return got
+
+
+def _split(acc, end, filed, total, form="10-K", quarters=4, **members):
+    return [
+        row(acc, "", total, end=end, filed=filed, form=form, quarters=quarters),
+        *(row(acc, f"BusinessSegments={m};", v, end=end, filed=filed, form=form,
+              quarters=quarters) for m, v in members.items()),
+    ]  # fmt: skip
+
+
+Y18, Y19 = "2018-09-30", "2019-09-30"
+
+
+def _change(conn, as_of="2019-12-31"):
+    (axis,) = revenue_parts(conn, "AAPL", 2019, "FY", as_of)["axes"]
+    return axis, {m["member"]: m["change"] for m in axis["members"]}
+
+
+def _codes(change):
+    return [n["code"] for n in change["notes"]]
+
+
+def test_a_year_against_the_comparative_column_of_its_own_filing(conn, two_years):
+    _store(conn, [
+        *_split("k18", Y18, "2018-10-31", 150, A=85, B=65),  # older presentation, not used
+        *_split("k19", Y19, "2019-10-31", 160, A=100, B=60),
+        *_split("k19", Y18, "2019-10-31", 150, A=80, B=70),
+    ])  # fmt: skip
+    axis, members = _change(conn)
+    change = axis["change"]
+    assert change["previous_period"] == "FY2018" and change["same_filing"]
+    assert change["previous_filing"]["accession_no"] == "k19"
+    assert change["previous_total"] == 150 * M and change["total_change"] == 10 * M
+    assert change["total_growth"] == pytest.approx(10 / 150)
+    assert change["parts_add_up"] and change["added"] == change["removed"] == []
+    a, b = members["A"], members["B"]
+    assert (a["previous_value"], a["amount"]) == (80 * M, 20 * M)
+    assert a["growth"] == pytest.approx(0.25) and b["growth"] == pytest.approx(-1 / 7)
+    assert a["contribution"] == pytest.approx(20 / 150)
+    assert a["contribution"] + b["contribution"] == pytest.approx(change["total_growth"])
+    assert a["share_of_change"] == pytest.approx(2.0) and b["share_of_change"] == pytest.approx(-1)
+    assert a["share_of_change"] + b["share_of_change"] == pytest.approx(1.0)
+    # B fell while the total rose, A rose by more than all of it
+    assert change["notes"] == [{"code": "offsetting_changes", "params": {"members": ["A", "B"]}}]
+
+
+def test_a_year_earlier_from_another_filing_with_no_recast_between(conn, two_years):
+    _store(conn, [
+        *_split("k18", Y18, "2018-10-31", 150, A=80, B=70),
+        *_split("k19", Y19, "2019-10-31", 160, A=88, B=72),
+    ])  # fmt: skip
+    axis, members = _change(conn)
+    assert not axis["change"]["same_filing"]
+    assert axis["change"]["previous_filing"]["accession_no"] == "k18"
+    assert _codes(axis["change"]) == ["previous_from_other_filing"]
+    assert axis["change"]["notes"][0]["params"] == {
+        "read_on": "2019-10-31", "previous_read_on": "2018-10-31",
+    }  # fmt: skip
+    assert members["A"]["amount"] == 8 * M and members["B"]["share_of_change"] == pytest.approx(0.2)
+
+
+def test_a_recast_between_the_two_filings_gives_no_part_changes(conn, two_years):
+    # Microsoft fiscal 2025: segments kept their names and moved revenue between them; a
+    # quarter filed again after the recast shows it (analyst, design review)
+    q1 = "2018-12-31"
+    _store(conn, [
+        *_split("k18", Y18, "2018-10-31", 150, A=80, B=70),
+        *_split("q1", q1, "2019-01-30", 40, form="10-Q", quarters=1, A=30, B=10),
+        *_split("q1b", q1, "2019-05-01", 40, form="10-Q", quarters=1, A=20, B=20),
+        *_split("k19", Y19, "2019-10-31", 160, A=100, B=60),
+    ])  # fmt: skip
+    axis, members = _change(conn)
+    change = axis["change"]
+    assert _codes(change) == ["previous_basis_differs"]
+    assert change["notes"][0]["params"]["recasts"] == ["2019-05-01"]
+    assert change["total_change"] == 10 * M and not change["parts_add_up"]  # the total still moves
+    for m in members.values():
+        assert m["previous_value"] is not None
+        assert m["amount"] is m["growth"] is m["contribution"] is m["share_of_change"] is None
+
+
+def test_a_recast_filed_after_the_date_is_not_seen(conn, two_years):
+    q1 = "2018-12-31"
+    _store(conn, [
+        *_split("k18", Y18, "2018-10-31", 150, A=80, B=70),
+        *_split("k19", Y19, "2019-10-31", 160, A=100, B=60),
+        *_split("q1", q1, "2019-01-30", 40, form="10-Q", quarters=1, A=30, B=10),
+        *_split("q1b", q1, "2020-05-01", 40, form="10-Q", quarters=1, A=20, B=20),
+        *_split("k20", Y18, "2020-10-30", 150, A=90, B=60),  # the year earlier, refiled later
+    ])  # fmt: skip
+    axis, members = _change(conn)
+    assert _codes(axis["change"]) == ["previous_from_other_filing", "offsetting_changes"]
+    assert members["A"]["previous_value"] == 80 * M  # not k20's 90, filed after the date
+
+
+def test_a_renamed_member_is_compared_under_its_new_name(conn, two_years):
+    q1 = "2017-12-31"
+    _store(conn, [
+        *_split("k18", Y18, "2018-10-31", 150, A=80, Old=70),
+        *_split("q", q1, "2018-01-30", 30, form="10-Q", quarters=1, A=20, Old=10),
+        *_split("q2", q1, "2019-01-30", 30, form="10-Q", quarters=1, A=20, B=10),  # a relabel
+        *_split("k19", Y19, "2019-10-31", 160, A=100, B=60),
+    ])  # fmt: skip
+    axis, members = _change(conn)
+    assert {"code": "member_renamed", "params": {"member": "B", "filed_as": "Old"}} in axis[
+        "change"
+    ]["notes"]
+    assert members["B"]["amount"] == -10 * M and axis["change"]["added"] == []
+    assert members["B"]["notes"] == [
+        {"code": "member_renamed", "params": {"member": "B", "filed_as": "Old"}}
+    ]
+    assert members["A"]["notes"] == [] and axis["change"]["parts_add_up"]
+
+
+def test_a_new_member_and_a_flat_total(conn, two_years):
+    _store(conn, [
+        *_split("k19", Y19, "2019-10-31", 160, A=100, B=50, C=10),
+        *_split("k19", Y18, "2019-10-31", 160, A=80, B=70, D=10),
+    ])  # fmt: skip
+    axis, members = _change(conn)
+    change = axis["change"]
+    assert members["C"] is None and change["added"] == ["C"] and change["removed"] == ["D"]
+    assert change["removed_members"] == [{"member": "D", "previous_value": 10 * M}]
+    assert change["total_change"] == 0 and change["total_growth"] == 0
+    assert _codes(change) == ["total_change_within_rounding", "members_change"]
+    assert members["A"]["share_of_change"] is None and members["A"]["contribution"] is not None
+    assert not change["parts_add_up"]
+
+
+def test_a_part_from_zero_has_no_growth(conn, two_years):
+    _store(conn, [
+        *_split("k19", Y19, "2019-10-31", 160, A=150, B=10),
+        *_split("k19", Y18, "2019-10-31", 150, A=150, B=0),
+    ])  # fmt: skip
+    _, members = _change(conn)
+    b = members["B"]
+    assert b["amount"] == 10 * M and b["growth"] is None and b["share_of_change"] == 1
+    assert b["notes"] == [{"code": "previous_not_positive", "params": {"previous_value": 0}}]
+
+
+def test_parts_that_do_not_add_up_in_one_period_say_so(conn, two_years):
+    _store(conn, [
+        *_split("k19", Y19, "2019-10-31", 160, A=100, B=40),  # 20 short: no split
+        *_split("k19", Y18, "2019-10-31", 150, A=80, B=70),
+    ])  # fmt: skip
+    axis, _ = _change(conn)
+    assert "split_not_in_both" in _codes(axis["change"]) and not axis["change"]["parts_add_up"]
+
+
+def test_no_year_earlier_period_or_split(conn, periods, two_years):
+    _store(conn, _split("k19", Y19, "2019-10-31", 160, A=100, B=60))
+    axis, members = _change(conn)  # FY2018 is a Warren period with no split on the axis
+    assert _codes(axis["change"]) == ["no_previous_axis"]
+    assert axis["change"]["previous_period"] == "FY2018" and members["A"] is None
+    assert axis["notes"] == []  # the axis's own notes are unchanged
+
+
+def test_the_first_year_has_no_year_earlier(conn, periods):
+    _store(conn, _year())
+    axis, members = _change(conn)
+    assert _codes(axis["change"]) == ["no_previous_period"]
+    assert axis["change"]["previous_period"] is None and set(members.values()) == {None}
+
+
+def test_the_series_reads_the_year_before_its_first_for_the_comparison_only(conn, two_years):
+    _store(conn, [
+        *_split("k18", Y18, "2018-10-31", 150, A=80, B=70),
+        *_split("k19", Y19, "2019-10-31", 160, A=100, B=60),
+        *_split("k19", Y18, "2019-10-31", 150, A=80, B=70),
+    ])  # fmt: skip
+    series = revenue_parts_series(conn, "AAPL", "2019-12-31", years=1)
+    (only,) = series["periods"]
+    assert only["period"] == "FY2019" and only["axes"][0]["change"]["same_filing"]
+    single = revenue_parts(conn, "AAPL", 2019, "FY", "2019-12-31")
+    assert only["axes"][0]["change"] == single["axes"][0]["change"]
+    full = revenue_parts_series(conn, "AAPL", "2019-12-31", years=2)
+    assert _codes(full["periods"][0]["axes"][0]["change"]) == ["no_previous_period"]
+    assert full["periods"][1]["axes"][0]["members"] == single["axes"][0]["members"]
+
+
+def test_the_pair_comes_from_an_older_filing_that_shows_this_split_unchanged(conn, two_years):
+    # the year is read from next year's 10-K (its comparative); its own 10-K holds both years
+    _store(conn, [
+        *_split("k18", Y18, "2018-10-31", 150, A=85, B=65),
+        *_split("k19", Y19, "2019-10-31", 160, A=100, B=60),
+        *_split("k19", Y18, "2019-10-31", 150, A=80, B=70),
+        *_split("k20", Y19, "2020-10-30", 160, A=100, B=60),
+    ])  # fmt: skip
+    axis, members = _change(conn, "2020-12-31")
+    assert axis["filing"]["accession_no"] == "k20"
+    assert axis["change"]["same_filing"]
+    assert axis["change"]["previous_filing"]["accession_no"] == "k19"
+    assert members["A"]["previous_value"] == 80 * M  # k19's column, not k18's 85
+    # a later recast of this year: no filing shows the new split beside the year earlier, and
+    # the recast lies between the two filings read
+    _store(conn, _split("k20b", Y19, "2020-11-02", 160, A=90, B=70))
+    axis, members = _change(conn, "2020-12-31")
+    assert not axis["change"]["same_filing"] and members["A"]["amount"] is None
+    assert axis["change"]["notes"][0]["code"] == "previous_basis_differs"
+
+
+def _month_end(y, m):
+    return date(y, m, calendar.monthrange(y, m)[1])
+
+
+def test_a_derived_year_earlier_quarter_names_its_four_values(conn, monkeypatch):
+    # the app's Fuente panel opens every figure, the year earlier's too (product lead)
+    got = [Period(y, fp, _month_end(y if m < 12 else y - 1, m), 0) for y in (2018, 2019)
+           for fp, m in (("Q1", 12), ("Q2", 3), ("Q3", 6), ("Q4", 9), ("FY", 9))]  # fmt: skip
+    monkeypatch.setattr(rp, "warren_periods", lambda conn, cik, as_of: got)
+    rows = []
+    for y in (2018, 2019):
+        k = 10 * (y - 2018)
+        rows += _split(f"k{y}", f"{y}-09-30", f"{y}-10-31", 160 + k, A=100 + k, B=60)
+        quarters = ((f"{y - 1}-12-31", 30, 10), (f"{y}-03-31", 20, 15), (f"{y}-06-30", 25, 15))
+        for q, (end, a, b) in enumerate(quarters, 1):
+            rows += _split(f"q{q}-{y}", end, f"{y}-0{2 * q}-15", a + b, form="10-Q",
+                           quarters=1, A=a, B=b)  # fmt: skip
+    _store(conn, rows)
+    (axis,) = revenue_parts(conn, "AAPL", 2019, "Q4", "2019-12-31")["axes"]
+    change = axis["change"]
+    assert axis["derived"] and change["same_filing"] is None
+    assert change["previous_filing"]["accession_no"] == "k2018"  # the year's, as on `filing`
+    assert [d["period"] for d in change["previous_derived_from"]] == [
+        "FY2018", "FY2018Q1", "FY2018Q2", "FY2018Q3",
+    ]  # fmt: skip
+    assert change["previous_presentation"]["as_of"] == "2018-10-31"
+    a = next(m for m in axis["members"] if m["member"] == "A")["change"]
+    assert a["previous_value"] == 25 * M and a["amount"] == 10 * M
+    assert a["previous_value"] == sum(d["sign"] * d["value"] for d in a["previous_derived_from"])
+    assert _codes(change)[0] == "previous_from_other_filing"
+    assert change["notes"][0]["params"] == {
+        "read_on": "2019-10-31",
+        "previous_read_on": "2018-10-31",
+    }
+
+
+def test_a_rename_filed_later_leaves_a_table_under_its_old_names_whole(conn, two_years):
+    # gatekeeper: Walmart's FY2024 Q1 10-Q gives both years as SamsClubUS; a later filing
+    # relabels it SamsClubSegment. The pair from that one table must still match
+    q1 = "2019-12-31"
+    _store(conn, [
+        *_split("k19", Y19, "2019-10-31", 160, A=100, Old=60),
+        *_split("k19", Y18, "2019-10-31", 150, A=80, Old=70),
+        *_split("q1", q1, "2020-01-30", 40, form="10-Q", quarters=1, A=30, Old=10),
+        *_split("q1b", q1, "2020-05-01", 40, form="10-Q", quarters=1, A=30, B=10),  # relabel
+    ])  # fmt: skip
+    axis, members = _change(conn, "2020-06-30")
+    change = axis["change"]
+    assert change["same_filing"] and change["added"] == change["removed"] == []
+    assert "member_renamed" not in _codes(change) and change["parts_add_up"]
+    assert members["Old"]["amount"] == -10 * M and members["Old"]["notes"] == []
