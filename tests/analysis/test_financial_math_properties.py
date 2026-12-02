@@ -5,6 +5,8 @@ that must hold between values, so a change that breaks the economics fails even 
 happens to cover it.
 """
 
+import sys
+
 import pytest
 from hypothesis import example, given
 from hypothesis import strategies as st
@@ -345,9 +347,20 @@ def test_shares_of_change_and_contributions_add_up_to_the_totals(parts):
     before = sum(p for p, _ in parts)
     after = sum(n for _, n in parts)
     change = fm.difference(after, before)
+    size = sum(max(abs(p), abs(n)) for p, n in parts)
     if abs(change) > 1.0:
         shares = [fm.share_of_change(fm.difference(n, p), change) for p, n in parts]
-        assert sum(shares) == pytest.approx(1.0, abs=1e-6)
+        assert sum(shares) == pytest.approx(1.0, abs=_summing_error(size / abs(change)))
     if before > 1.0:
         contributions = [fm.growth_contribution(n, p, before) for p, n in parts]
-        assert sum(contributions) == pytest.approx(fm.growth(after, before), abs=1e-6)
+        assert sum(contributions) == pytest.approx(
+            fm.growth(after, before), abs=_summing_error(size / before)
+        )
+
+
+def _summing_error(scale: float) -> float:
+    """Backlog #696 (gatekeeper 3): rounding in sums of up to 8 parts and their differences grows
+    with the parts' size over the divisor, so the allowance is relative to it: 64 machine
+    epsilons per unit of that ratio (the textbook forward bound for a short sum, doubled
+    twice), with the ratio at least 1. Typical parts get far less than the old fixed 1e-6."""
+    return 64 * sys.float_info.epsilon * max(1.0, scale)
