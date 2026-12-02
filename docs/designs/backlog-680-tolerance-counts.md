@@ -2,7 +2,7 @@
 
 Issue: https://github.com/sonderbot-ar/warren/issues/680 (items 2, 4 and 5 of the #679 follow-ups; item 1 merged as v0.10.78) · Branch `backlog-680-tolerance-counts` · Version v0.10.79 when merged.
 
-Status: In progress (dec.02.2026): Steps 0–5 built; PR review.
+Status: Done (dec.02.2026). Merged as v0.10.79 (PR #689, merge `cca4ac7`); gatekeeper NO-GO on the Results signs, fixed, then GO; CI green.
 
 ## Problem
 
