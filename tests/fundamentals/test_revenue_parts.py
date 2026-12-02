@@ -495,6 +495,19 @@ def test_rows_with_unknown_axes_are_counted_not_stored(conn):
     assert stored == 2
 
 
+def test_a_filing_counted_in_two_files_counts_once(conn, periods):
+    _store(conn, [row("k", "", 160)])
+    conn.execute("INSERT INTO revenue_part_files VALUES ('t2', 'u', 's', 1, 'now', 0)")
+    _skip(conn, "k", "2019-09-30", 3)
+    conn.execute(
+        "INSERT INTO revenue_part_skips VALUES ('t2', ?, 'k', '2019-10-31', '2019-09-30', 4, "
+        "'unknown_dimensions', 3)",
+        (CIK,),
+    )
+    r = revenue_parts(conn, "AAPL", 2019, "FY", "2019-12-31")
+    assert r["not_read"] == {"unknown_dimension_rows": 3}
+
+
 def test_an_accession_from_another_file_adds_no_count(conn):
     load_file(conn, _filtered("2019_10_notes"))
     load_file(conn, _filtered("2019q4_notes", extra=[_unknown()]))
@@ -731,7 +744,7 @@ def test_the_reported_allowance_is_the_edge_find_split_uses():
     apple = {m: v for m, v in APPLE_FY2019.items() if m != "Product"}
     edge = rp.split_tolerance(5, -6)
     assert find_split(apple, 260174 * M + edge, -6) is not None
-    assert find_split(apple, 260174 * M + edge + 1, -6) != sorted(apple)
+    assert find_split(apple, 260174 * M + edge + 1, -6) is None
 
 
 def test_more_than_twenty_members_are_not_searched(conn, periods):

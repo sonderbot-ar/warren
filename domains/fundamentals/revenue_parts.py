@@ -357,8 +357,11 @@ def _skips(conn: sqlite3.Connection, ciks: list[str], as_of: date) -> list[Skip]
     return [
         Skip(r[0], date.fromisoformat(r[1]), date.fromisoformat(r[2]), r[3], r[4], r[5])
         for r in conn.execute(
-            "SELECT accession_no, filed_at, period_end, quarters, reason, rows "
-            f"FROM revenue_part_skips WHERE cik IN ({marks}) AND filed_at <= ?",
+            # a filing all of whose facts were skipped is not known when a second file
+            # repeats it, so it may be counted in both: count it once (#689 gatekeeper)
+            "SELECT accession_no, filed_at, period_end, quarters, reason, MAX(rows) "
+            f"FROM revenue_part_skips WHERE cik IN ({marks}) AND filed_at <= ? "
+            "GROUP BY accession_no, filed_at, period_end, quarters, reason",
             [*ciks, as_of.isoformat()],
         )
     ]

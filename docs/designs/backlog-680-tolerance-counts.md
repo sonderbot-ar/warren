@@ -33,7 +33,7 @@ The rule is the round-to-nearest interval test of XBRL Calculations 1.1 (each fi
 
 `find_split` is unchanged; a new helper gives the allowance for a split of a given size, and `find_split` uses it, so the two cannot drift apart. No number Warren computes changes.
 
-Tests: hand-worked cases checked against a formula written apart from the code (professor, analyst): two members at −6 (1.5M), the P&G FY2025 case (2 regions at −8: allowance 150M, difference −16M), Apple's five products at −6 (3M); an axis that does not add up (both `null`); a derived fourth quarter (the filed rule's allowance, `tolerance_basis` `derived_one_unit_per_figure`); a Hypothesis property that the allowance `find_split` applies is the one reported (the split is found at `tolerance` and not at any smaller allowance when the difference is at the edge).
+Tests: hand-worked cases checked against a formula written apart from the code (professor, analyst): two members at −6 (1.5M), the P&G FY2025 case (2 regions at −8: allowance 150M, difference −16M), Apple's five products at −6 (3M); an axis that does not add up (both `null`); a derived fourth quarter (the filed rule's allowance, `tolerance_basis` `derived_one_unit_per_figure`); an edge test that the allowance `find_split` applies is the one reported (Apple's products add up at exactly `tolerance` off, and nothing adds up one dollar past it); the existing Hypothesis property keeps any chosen split within the allowance.
 
 Exit: every axis on the eight companies' last five years has both fields, and the difference never exceeds the allowance.
 
@@ -81,7 +81,7 @@ All eight companies, the last five fiscal years, as of 2026-11-30 (`revenue_part
 | Caterpillar | 61 | 40 | 4 | 2.5M, 0.018% | 0 | 0 |
 | Exxon | 30 | 26 | 4 | 5.0M, 0.005% | 0 | 0 |
 
-- **The allowance.** No split's difference exceeds its allowance (by construction, and checked). Only P&G's yearly regions are coarse: filed at −8, allowed 150M, off by −6M, −39M, +16M and −32M for FY2023–FY2026 (signed as `gap`, total minus members). Every other axis is allowed at most 5.5M. So the loose check matters for one company and one axis today.
+- **The allowance.** No split's difference exceeds its allowance (by construction, and checked). Only P&G's yearly regions are coarse: filed at −8, allowed 150M, off by +6M, +39M, −16M and +32M for FY2023–FY2026 (signed as `gap`, total minus members). Every other axis is allowed at most 5.5M. So the loose check matters for one company and one axis today.
 - **Unknown axes: none.** No file in the 45 gives a row whose hash is missing from its `dim` table, as the analyst expected (the SEC builds `dim` from the hashes `num` uses). The count stays as a guard.
 - **Outside Warren's fiscal periods: two facts, one kind.** P&G's 10-Qs filed 2019-01-23 (0000080424-19-000014) and 2019-04-23 (0000080424-19-000031) tag the Merck consumer health business's yearly sales, about 1,000M, under `BusinessAcquisition`, for calendar 2018 and 2017; P&G's year ends in June, so the 12 months to December match no period. They are not revenue parts, and nothing was lost.
 
@@ -90,6 +90,7 @@ All eight companies, the last five fiscal years, as of 2026-11-30 (`revenue_part
 - **Explainer.** Gaps answered in the text: which allowance a derived quarter reports, the member count used (the split's), the count unit (facts after deduplication), the scope of `not_read` (the newest filing), the 7-day match for unmatched periods. The migration is 0025, the next free number.
 - **Analyst.** Blocking 1 (derived-quarter allowance understated) answered by stating it and naming the basis, with a backlog issue for the 4× split search; 2, 3, 4, 7, 8 taken; 5 (`segt`) and 6 (allowance as a share of the total, a coarse-rounding flag) to backlog.
 - **Professor.** GO. Calc 1.1 cited, the looser coarsest-precision rule and truncation stated; hand-worked tests apart from the code; lesson idea: the allowance grows with members and with coarse rounding, so a big allowance is a weaker check.
+- **Gatekeeper, PR #689 first pass: NO-GO** on the Results signs for P&G (reversed in the doc, not the code), fixed. Ideas taken: the edge test asserts nothing adds up past the allowance; a filing loaded from two files (possible only when all its facts have unknown axes, so nothing marks it known) is counted once, by taking the larger count per filing and period.
 - **Product lead.** Blocking 1 (sign opposite to `gap`) fixed; rename to `rows_outside_fiscal_periods` taken; counts marked diagnostic; card B wording corrected.
 
 ## Files to change
