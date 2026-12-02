@@ -956,3 +956,212 @@ def test_rows_outside_fiscal_periods_are_counted_by_period(conn, periods):
     series = revenue_parts_series(conn, "AAPL", "2019-12-31", years=1)
     assert series["rows_outside_fiscal_periods"] == expected
     assert all("not_read" in p for p in series["periods"])
+
+
+# -- each part's change against a year earlier (#683) ---------------------------------------------
+
+
+@pytest.fixture
+def two_years(monkeypatch):
+    got = [
+        Period(2018, "FY", date(2018, 9, 29), 150 * M),
+        Period(2019, "FY", date(2019, 9, 28), 160 * M),
+    ]
+    monkeypatch.setattr(rp, "warren_periods", lambda conn, cik, as_of: got)
+    return got
+
+
+def _split(acc, end, filed, total, form="10-K", quarters=4, **members):
+    return [
+        row(acc, "", total, end=end, filed=filed, form=form, quarters=quarters),
+        *(row(acc, f"BusinessSegments={m};", v, end=end, filed=filed, form=form,
+              quarters=quarters) for m, v in members.items()),
+    ]  # fmt: skip
+
+
+Y18, Y19 = "2018-09-30", "2019-09-30"
+
+
+def _change(conn, as_of="2019-12-31"):
+    (axis,) = revenue_parts(conn, "AAPL", 2019, "FY", as_of)["axes"]
+    return axis, {m["member"]: m["change"] for m in axis["members"]}
+
+
+def _codes(change):
+    return [n["code"] for n in change["notes"]]
+
+
+def test_a_year_against_the_comparative_column_of_its_own_filing(conn, two_years):
+    _store(conn, [
+        *_split("k18", Y18, "2018-10-31", 150, A=85, B=65),  # older presentation, not used
+        *_split("k19", Y19, "2019-10-31", 160, A=100, B=60),
+        *_split("k19", Y18, "2019-10-31", 150, A=80, B=70),
+    ])  # fmt: skip
+    axis, members = _change(conn)
+    change = axis["change"]
+    assert change["previous_period"] == "FY2018" and change["same_filing"]
+    assert change["previous_filing"]["accession_no"] == "k19"
+    assert change["previous_total"] == 150 * M and change["total_change"] == 10 * M
+    assert change["total_growth"] == pytest.approx(10 / 150)
+    assert change["parts_add_up"] and change["added"] == change["removed"] == []
+    a, b = members["A"], members["B"]
+    assert (a["previous_value"], a["amount"]) == (80 * M, 20 * M)
+    assert a["growth"] == pytest.approx(0.25) and b["growth"] == pytest.approx(-1 / 7)
+    assert a["contribution"] == pytest.approx(20 / 150)
+    assert a["contribution"] + b["contribution"] == pytest.approx(change["total_growth"])
+    assert a["share_of_change"] == pytest.approx(2.0) and b["share_of_change"] == pytest.approx(-1)
+    assert a["share_of_change"] + b["share_of_change"] == pytest.approx(1.0)
+    # B fell while the total rose, A rose by more than all of it
+    assert change["notes"] == [{"code": "offsetting_changes", "params": {"members": ["A", "B"]}}]
+
+
+def test_a_year_earlier_from_another_filing_with_no_recast_between(conn, two_years):
+    _store(conn, [
+        *_split("k18", Y18, "2018-10-31", 150, A=80, B=70),
+        *_split("k19", Y19, "2019-10-31", 160, A=88, B=72),
+    ])  # fmt: skip
+    axis, members = _change(conn)
+    assert not axis["change"]["same_filing"]
+    assert axis["change"]["previous_filing"]["accession_no"] == "k18"
+    assert _codes(axis["change"]) == ["previous_from_other_filing"]
+    assert axis["change"]["notes"][0]["params"] == {
+        "read_on": "2019-10-31", "previous_read_on": "2018-10-31",
+    }  # fmt: skip
+    assert members["A"]["amount"] == 8 * M and members["B"]["share_of_change"] == pytest.approx(0.2)
+
+
+def test_a_recast_between_the_two_filings_gives_no_part_changes(conn, two_years):
+    # Microsoft fiscal 2025: segments kept their names and moved revenue between them; a
+    # quarter filed again after the recast shows it (analyst, design review)
+    q1 = "2018-12-31"
+    _store(conn, [
+        *_split("k18", Y18, "2018-10-31", 150, A=80, B=70),
+        *_split("q1", q1, "2019-01-30", 40, form="10-Q", quarters=1, A=30, B=10),
+        *_split("q1b", q1, "2019-05-01", 40, form="10-Q", quarters=1, A=20, B=20),
+        *_split("k19", Y19, "2019-10-31", 160, A=100, B=60),
+    ])  # fmt: skip
+    axis, members = _change(conn)
+    change = axis["change"]
+    assert _codes(change) == ["previous_basis_differs"]
+    assert change["notes"][0]["params"]["recasts"] == ["2019-05-01"]
+    assert change["total_change"] == 10 * M and not change["parts_add_up"]  # the total still moves
+    for m in members.values():
+        assert m["previous_value"] is not None
+        assert m["amount"] is m["growth"] is m["contribution"] is m["share_of_change"] is None
+
+
+def test_a_recast_filed_after_the_date_is_not_seen(conn, two_years):
+    q1 = "2018-12-31"
+    _store(conn, [
+        *_split("k18", Y18, "2018-10-31", 150, A=80, B=70),
+        *_split("k19", Y19, "2019-10-31", 160, A=100, B=60),
+        *_split("q1", q1, "2019-01-30", 40, form="10-Q", quarters=1, A=30, B=10),
+        *_split("q1b", q1, "2020-05-01", 40, form="10-Q", quarters=1, A=20, B=20),
+        *_split("k20", Y18, "2020-10-30", 150, A=90, B=60),  # the year earlier, refiled later
+    ])  # fmt: skip
+    axis, members = _change(conn)
+    assert _codes(axis["change"]) == ["previous_from_other_filing", "offsetting_changes"]
+    assert members["A"]["previous_value"] == 80 * M  # not k20's 90, filed after the date
+
+
+def test_a_renamed_member_is_compared_under_its_new_name(conn, two_years):
+    q1 = "2017-12-31"
+    _store(conn, [
+        *_split("k18", Y18, "2018-10-31", 150, A=80, Old=70),
+        *_split("q", q1, "2018-01-30", 30, form="10-Q", quarters=1, A=20, Old=10),
+        *_split("q2", q1, "2019-01-30", 30, form="10-Q", quarters=1, A=20, B=10),  # a relabel
+        *_split("k19", Y19, "2019-10-31", 160, A=100, B=60),
+    ])  # fmt: skip
+    axis, members = _change(conn)
+    assert {"code": "member_renamed", "params": {"member": "B", "filed_as": "Old"}} in axis[
+        "change"
+    ]["notes"]
+    assert members["B"]["amount"] == -10 * M and axis["change"]["added"] == []
+    assert axis["change"]["parts_add_up"]
+
+
+def test_a_new_member_and_a_flat_total(conn, two_years):
+    _store(conn, [
+        *_split("k19", Y19, "2019-10-31", 160, A=100, B=50, C=10),
+        *_split("k19", Y18, "2019-10-31", 160, A=80, B=70, D=10),
+    ])  # fmt: skip
+    axis, members = _change(conn)
+    change = axis["change"]
+    assert members["C"] is None and change["added"] == ["C"] and change["removed"] == ["D"]
+    assert change["removed_members"] == [{"member": "D", "previous_value": 10 * M}]
+    assert change["total_change"] == 0 and change["total_growth"] == 0
+    assert _codes(change) == ["total_change_within_rounding", "members_change"]
+    assert members["A"]["share_of_change"] is None and members["A"]["contribution"] is not None
+    assert not change["parts_add_up"]
+
+
+def test_a_part_from_zero_has_no_growth(conn, two_years):
+    _store(conn, [
+        *_split("k19", Y19, "2019-10-31", 160, A=150, B=10),
+        *_split("k19", Y18, "2019-10-31", 150, A=150, B=0),
+    ])  # fmt: skip
+    _, members = _change(conn)
+    b = members["B"]
+    assert b["amount"] == 10 * M and b["growth"] is None and b["share_of_change"] == 1
+    assert b["notes"] == [{"code": "previous_not_positive", "params": {"previous_value": 0}}]
+
+
+def test_parts_that_do_not_add_up_in_one_period_say_so(conn, two_years):
+    _store(conn, [
+        *_split("k19", Y19, "2019-10-31", 160, A=100, B=40),  # 20 short: no split
+        *_split("k19", Y18, "2019-10-31", 150, A=80, B=70),
+    ])  # fmt: skip
+    axis, _ = _change(conn)
+    assert "split_not_in_both" in _codes(axis["change"]) and not axis["change"]["parts_add_up"]
+
+
+def test_no_year_earlier_period_or_split(conn, periods, two_years):
+    _store(conn, _split("k19", Y19, "2019-10-31", 160, A=100, B=60))
+    axis, members = _change(conn)  # FY2018 is a Warren period with no split on the axis
+    assert _codes(axis["change"]) == ["no_previous_axis"]
+    assert axis["change"]["previous_period"] == "FY2018" and members["A"] is None
+    assert axis["notes"] == []  # the axis's own notes are unchanged
+
+
+def test_the_first_year_has_no_year_earlier(conn, periods):
+    _store(conn, _year())
+    axis, members = _change(conn)
+    assert _codes(axis["change"]) == ["no_previous_period"]
+    assert axis["change"]["previous_period"] is None and set(members.values()) == {None}
+
+
+def test_the_series_reads_the_year_before_its_first_for_the_comparison_only(conn, two_years):
+    _store(conn, [
+        *_split("k18", Y18, "2018-10-31", 150, A=80, B=70),
+        *_split("k19", Y19, "2019-10-31", 160, A=100, B=60),
+        *_split("k19", Y18, "2019-10-31", 150, A=80, B=70),
+    ])  # fmt: skip
+    series = revenue_parts_series(conn, "AAPL", "2019-12-31", years=1)
+    (only,) = series["periods"]
+    assert only["period"] == "FY2019" and only["axes"][0]["change"]["same_filing"]
+    single = revenue_parts(conn, "AAPL", 2019, "FY", "2019-12-31")
+    assert only["axes"][0]["change"] == single["axes"][0]["change"]
+    full = revenue_parts_series(conn, "AAPL", "2019-12-31", years=2)
+    assert _codes(full["periods"][0]["axes"][0]["change"]) == ["no_previous_period"]
+    assert full["periods"][1]["axes"][0]["members"] == single["axes"][0]["members"]
+
+
+def test_the_pair_comes_from_an_older_filing_that_shows_this_split_unchanged(conn, two_years):
+    # the year is read from next year's 10-K (its comparative); its own 10-K holds both years
+    _store(conn, [
+        *_split("k18", Y18, "2018-10-31", 150, A=85, B=65),
+        *_split("k19", Y19, "2019-10-31", 160, A=100, B=60),
+        *_split("k19", Y18, "2019-10-31", 150, A=80, B=70),
+        *_split("k20", Y19, "2020-10-30", 160, A=100, B=60),
+    ])  # fmt: skip
+    axis, members = _change(conn, "2020-12-31")
+    assert axis["filing"]["accession_no"] == "k20"
+    assert axis["change"]["same_filing"]
+    assert axis["change"]["previous_filing"]["accession_no"] == "k19"
+    assert members["A"]["previous_value"] == 80 * M  # k19's column, not k18's 85
+    # a later recast of this year: no filing shows the new split beside the year earlier, and
+    # the recast lies between the two filings read
+    _store(conn, _split("k20b", Y19, "2020-11-02", 160, A=90, B=70))
+    axis, members = _change(conn, "2020-12-31")
+    assert not axis["change"]["same_filing"] and members["A"]["amount"] is None
+    assert axis["change"]["notes"][0]["code"] == "previous_basis_differs"
