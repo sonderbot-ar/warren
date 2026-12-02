@@ -103,16 +103,22 @@ def load_file(conn: sqlite3.Connection, filtered: Filtered) -> int:
         )
     }
     best: dict[tuple, dict] = {}
+    unknown: set[tuple] = set()  # facts whose hash has no DIM row, deduplicated as stored rows
     for n in filtered.nums:
         sub = subs[n["adsh"]]
         if known.get(n["adsh"], filtered.name) != filtered.name:
             continue
         seg = "" if int(n["dimn"]) == 0 else segments.get(n["dimh"])
         if seg is None:
-            continue  # a hash with no DIM row: its axes are unknown
+            # a hash with no DIM row: its axes are unknown, so it is counted, not stored (#680)
+            unknown.add((n["adsh"], n["tag"], n["ddate"], int(n["qtrs"]), n["dimh"]))
+            continue
         key = (n["adsh"], n["tag"], n["ddate"], int(n["qtrs"]), seg)
         if key not in best or int(n["iprx"] or 0) < int(best[key]["iprx"] or 0):
             best[key] = {**n, "segments": seg, "sub": sub}
+    skips: dict[tuple, int] = defaultdict(int)
+    for adsh, _tag, ddate, qtrs, _hash in unknown:
+        skips[(adsh, ddate, qtrs)] += 1
     rows = [
         (
             str(int(r["sub"]["cik"])).zfill(10),
@@ -150,6 +156,23 @@ def load_file(conn: sqlite3.Connection, filtered: Filtered) -> int:
         rows,
     )
     added = conn.total_changes - before
+    conn.execute("DELETE FROM revenue_part_skips WHERE source_file = ?", (filtered.name,))
+    conn.executemany(
+        "INSERT INTO revenue_part_skips (source_file, cik, accession_no, filed_at, period_end, "
+        "quarters, reason, rows) VALUES (?, ?, ?, ?, ?, ?, 'unknown_dimensions', ?)",
+        [
+            (
+                filtered.name,
+                str(int(subs[adsh]["cik"])).zfill(10),
+                adsh,
+                _iso(subs[adsh]["filed"]),
+                _iso(ddate),
+                qtrs,
+                count,
+            )
+            for (adsh, ddate, qtrs), count in sorted(skips.items())
+        ],
+    )
     conn.execute(
         "UPDATE revenue_part_files SET rows = rows + ? WHERE name = ?", (added, filtered.name)
     )

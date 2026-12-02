@@ -465,6 +465,42 @@ def test_an_accession_in_two_files_loads_once(conn):
     assert [s[0] for s in sources] == ["2019_10_notes"]
 
 
+def _unknown(dimh="0xbb", ddate="20190930", iprx="0", tag="Revenues"):
+    return {"adsh": "0000320193-19-000119", "tag": tag, "version": "us-gaap/2019",
+            "ddate": ddate, "qtrs": "4", "uom": "USD", "dimh": dimh, "iprx": iprx,
+            "value": "5", "dimn": "1", "dcml": "-6"}  # fmt: skip
+
+
+def _skips(conn):
+    return [
+        tuple(r)
+        for r in conn.execute(
+            "SELECT source_file, cik, filed_at, period_end, quarters, reason, rows "
+            "FROM revenue_part_skips ORDER BY period_end"
+        )
+    ]
+
+
+def test_rows_with_unknown_axes_are_counted_not_stored(conn):
+    extra = [_unknown(), _unknown(iprx="1"), _unknown("0xcc"), _unknown(ddate="20180930")]
+    assert load_file(conn, _filtered("2019q4_notes", extra=extra)) == 2  # as before
+    expected = [
+        ("2019q4_notes", CIK, "2019-10-31", "2018-09-30", 4, "unknown_dimensions", 1),
+        ("2019q4_notes", CIK, "2019-10-31", "2019-09-30", 4, "unknown_dimensions", 2),
+    ]  # the iprx repeat counts once, two hashes twice
+    assert _skips(conn) == expected
+    load_file(conn, _filtered("2019q4_notes", extra=extra))
+    assert _skips(conn) == expected  # a reload gives the same counts
+    stored = conn.execute("SELECT COUNT(*) FROM revenue_part_facts").fetchone()[0]
+    assert stored == 2
+
+
+def test_an_accession_from_another_file_adds_no_count(conn):
+    load_file(conn, _filtered("2019_10_notes"))
+    load_file(conn, _filtered("2019q4_notes", extra=[_unknown()]))
+    assert _skips(conn) == []
+
+
 # -- reads, with Warren's own periods -----------------------------------------------------------
 
 
