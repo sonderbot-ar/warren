@@ -7,6 +7,7 @@ import pytest
 from hypothesis import given
 from hypothesis import strategies as st
 
+from domains.analysis.reported import LENGTH_NOTE_DAYS
 from domains.fundamentals import revenue_parts as rp
 from domains.fundamentals.fsn_client import Filtered
 from domains.fundamentals.revenue_parts import (
@@ -1222,3 +1223,126 @@ def test_a_rename_filed_later_leaves_a_table_under_its_old_names_whole(conn, two
     assert change["same_filing"] and change["added"] == change["removed"] == []
     assert "member_renamed" not in _codes(change) and change["parts_add_up"]
     assert members["Old"]["amount"] == -10 * M and members["Old"]["notes"] == []
+
+
+# -- #696: renames that cannot apply, and periods of different lengths ---------------------------
+
+
+def test_two_old_names_renamed_to_one_are_named_in_a_note(conn, two_years):
+    # gatekeeper 1 on PR #695: X and Y were each relabelled B in a later filing; FY2018 files
+    # both, so neither can take the newest name there, and the note says why
+    _store(conn, [
+        *_split("q", "2017-12-31", "2018-01-30", 30, form="10-Q", quarters=1, A=20, X=10),
+        *_split("qb", "2017-12-31", "2019-01-30", 30, form="10-Q", quarters=1, A=20, B=10),
+        *_split("r", "2018-03-31", "2018-04-30", 25, form="10-Q", quarters=1, A=20, Y=5),
+        *_split("rb", "2018-03-31", "2019-04-30", 25, form="10-Q", quarters=1, A=20, B=5),
+        *_split("k18", Y18, "2018-10-31", 150, A=80, X=40, Y=30),
+        *_split("k19", Y19, "2019-10-31", 160, A=100, B=60),
+    ])  # fmt: skip
+    axis, members = _change(conn)
+    change = axis["change"]
+    clash = [n for n in change["notes"] if n["code"] == "rename_clash"]
+    assert clash == [
+        {
+            "code": "rename_clash",
+            "params": {"newest": "B", "members": ["X", "Y"], "side": "previous"},
+        }
+    ]
+    # each kept as filed: B is new, X and Y are gone, as members_change already said
+    assert members["B"] is None and change["added"] == ["B"] and change["removed"] == ["X", "Y"]
+
+
+def test_an_old_name_filed_beside_its_newest_is_a_clash_on_that_side(conn, two_years):
+    _store(conn, [
+        *_split("q", "2017-12-31", "2018-01-30", 30, form="10-Q", quarters=1, A=20, Old=10),
+        *_split("qb", "2017-12-31", "2018-05-30", 30, form="10-Q", quarters=1, A=20, B=10),
+        *_split("k19", Y19, "2019-10-31", 160, A=90, Old=10, B=60),
+        *_split("k19", Y18, "2019-10-31", 150, A=80, Old=10, B=60),
+    ])  # fmt: skip
+    axis, members = _change(conn)
+    clash = [n["params"] for n in axis["change"]["notes"] if n["code"] == "rename_clash"]
+    assert clash == [
+        {"newest": "B", "members": ["B", "Old"], "side": "current"},
+        {"newest": "B", "members": ["B", "Old"], "side": "previous"},
+    ]
+    assert members["Old"]["amount"] == 0 and members["B"]["amount"] == 0  # each against itself
+
+
+def test_no_clash_note_when_every_rename_applies(conn, two_years):
+    _store(conn, [
+        *_split("k18", Y18, "2018-10-31", 150, A=80, Old=70),
+        *_split("q", "2017-12-31", "2018-01-30", 30, form="10-Q", quarters=1, A=20, Old=10),
+        *_split("q2", "2017-12-31", "2019-01-30", 30, form="10-Q", quarters=1, A=20, B=10),
+        *_split("k19", Y19, "2019-10-31", 160, A=100, B=60),
+    ])  # fmt: skip
+    axis, _ = _change(conn)
+    assert "rename_clash" not in _codes(axis["change"])
+
+
+def _years_with_starts(monkeypatch, previous_start, start="2018-09-30"):
+    got = [
+        Period(2018, "FY", date(2018, 9, 29), 150 * M, date.fromisoformat(previous_start)),
+        Period(2019, "FY", date(2019, 9, 28), 160 * M, date.fromisoformat(start)),
+    ]
+    monkeypatch.setattr(rp, "warren_periods", lambda conn, cik, as_of: got)
+
+
+def _one_table(conn):
+    _store(conn, [
+        *_split("k19", Y19, "2019-10-31", 160, A=100, B=60),
+        *_split("k19", Y18, "2019-10-31", 150, A=80, B=70),
+    ])  # fmt: skip
+
+
+def test_a_53_week_year_against_52_says_so(conn, monkeypatch):
+    # analyst 2 on PR #695: Apple's FY2023 Q1 had 14 weeks against 13; a year of 53 against 52
+    _years_with_starts(monkeypatch, "2017-09-24")  # 371 days against 364
+    _one_table(conn)
+    result = revenue_parts(conn, "AAPL", 2019, "FY", "2019-12-31")
+    assert (result["period_start"], result["days"]) == ("2018-09-30", 364)
+    (axis,) = result["axes"]
+    note = axis["change"]["notes"][-1]
+    assert note == {"code": "period_length_differs", "params": {"days": 364, "prior_days": 371}}
+    # the reported figures' note, same code, rule and params (analyst, design review)
+    assert axis["change"]["previous_period_start"] == "2017-09-24"
+    assert axis["change"]["previous_days"] == 371
+    # the change is still given, as reported: the note says how to read it
+    assert axis["change"]["total_growth"] == pytest.approx(10 / 150)
+
+
+@pytest.mark.parametrize(
+    ("previous_start", "noted"),
+    [
+        ("2017-10-01", False),  # 364 days, as FY2019
+        ("2017-09-25", False),  # 6 days longer: Coca-Cola's Friday quarter ends move this much
+        ("2017-09-24", True),  # 7 days longer: a 53-week year
+        ("2017-10-08", True),  # 7 days shorter
+    ],
+)
+def test_the_length_rule_is_the_reported_figures_rule(conn, monkeypatch, previous_start, noted):
+    assert LENGTH_NOTE_DAYS == 7
+    _years_with_starts(monkeypatch, previous_start)
+    _one_table(conn)
+    axis, _ = _change(conn)
+    assert ("period_length_differs" in _codes(axis["change"])) is noted
+
+
+def test_no_length_note_without_a_start(conn, two_years):
+    _one_table(conn)
+    result = revenue_parts(conn, "AAPL", 2019, "FY", "2019-12-31")
+    assert result["period_start"] is None and result["days"] is None
+    change = result["axes"][0]["change"]
+    assert change["previous_period_start"] is None and change["previous_days"] is None
+    assert "period_length_differs" not in _codes(result["axes"][0]["change"])
+
+
+def test_rename_clashes_agree_with_newest_names():
+    renames = {"X": "B", "Y": "B", "Old": "New"}
+    names = ["A", "X", "Y", "Old"]
+    assert rp._rename_clashes(names, renames) == {"B": ["X", "Y"]}
+    kept = rp._newest_names(names, renames)
+    assert kept == {"A": "A", "X": "X", "Y": "Y", "Old": "New"}
+    # every name in a clash keeps its own, and every name that keeps its own despite a rename
+    # is in a clash
+    in_clash = {n for g in rp._rename_clashes(names, renames).values() for n in g}
+    assert {n for n in names if renames.get(n, n) != kept[n]} == in_clash
