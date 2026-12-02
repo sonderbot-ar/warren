@@ -268,6 +268,15 @@ class Period:
     fiscal_period: str
     period_end: date
     revenue: float
+    # the first day of the period, from Warren's revenue fact; None when not known (#696)
+    period_start: date | None = None
+
+    @property
+    def days(self) -> int | None:
+        """The period's length in days, both ends counted; None without a start (#696)."""
+        if self.period_start is None:
+            return None
+        return (self.period_end - self.period_start).days + 1
 
     @property
     def quarters(self) -> int:
@@ -318,7 +327,9 @@ def warren_periods(conn: sqlite3.Connection, cik: str, as_of: date) -> list[Peri
         for f in get_facts(conn, cik, ["revenue"], as_of, frequency=frequency):
             if f.fiscal_year is None or f.fiscal_period not in ("Q1", "Q2", "Q3", "Q4", "FY"):
                 continue
-            out.append(Period(f.fiscal_year, f.fiscal_period, f.period_end, f.value))
+            out.append(
+                Period(f.fiscal_year, f.fiscal_period, f.period_end, f.value, f.period_start)
+            )
     return sorted(out, key=lambda p: (p.period_end, p.quarters))
 
 
@@ -1040,7 +1051,9 @@ def _period_dict(
         "fiscal_year": period.fiscal_year,
         "fiscal_period": period.fiscal_period,
         "period": period.label,
+        "period_start": period.period_start.isoformat() if period.period_start else None,
         "period_end": period.period_end.isoformat(),
+        "days": period.days,
         "as_of": as_of.isoformat(),
         "currency": "USD",
         "revenue": period.revenue,
@@ -1150,7 +1163,12 @@ CHANGE_NOTE_CODES = (  # #683: why a change figure is missing or must be read wi
     "split_not_in_both",  # change note: one period's parts do not add up to its total
     "offsetting_changes",  # change note: a part moved against the total, or more than all of it
     "previous_not_positive",  # member change note: no growth over a zero or negative base
+    "rename_clash",  # change note: two filed names share one newest name: each kept as filed
+    "period_length_differs",  # change note: the two periods differ by more than 3 days
 )
+# rename_clash params {newest, members (the filed names, sorted), side ("current"|"previous")};
+# period_length_differs params {days, previous_days} (both ends counted, from Warren's revenue)
+PERIOD_LENGTH_ALLOWANCE_DAYS = 3  # a 52/53-week calendar moves an end by up to 3 days (#696)
 # member_renamed sits on the axis change and on the renamed member's change, with params
 # {member (the name now), filed_as (the name a year earlier)}
 
@@ -1233,6 +1251,16 @@ def _member_change(value: float, before: float, previous_total, total_change, ba
     }
 
 
+def _rename_clashes(names: list[str], renames: dict[str, str]) -> dict[str, list[str]]:
+    """Each newest name two or more filed names in one period map to (`_renames`), with those
+    names: the renames `_newest_names` cannot apply there, so each keeps its own (#696)."""
+    target = {n: renames.get(n, n) for n in names}
+    groups: dict[str, list[str]] = defaultdict(list)
+    for n, t in target.items():
+        groups[t].append(n)
+    return {t: sorted(g) for t, g in sorted(groups.items()) if len(g) > 1}
+
+
 def _newest_names(names: list[str], renames: dict[str, str]) -> dict[str, str]:
     """Each filed name under its newest name (`_renames`), unless that name is filed beside it
     or two names would share it: then it keeps its own."""
@@ -1281,6 +1309,12 @@ def add_changes(
         {"code": "member_renamed", "params": {"member": n, "filed_as": old}}
         for n, old in sorted(filed_as.items())
     )
+    for side, members in (("current", axis["members"]), ("previous", previous["members"])):
+        clashes = _rename_clashes([m["member"] for m in members], renames)
+        notes.extend(
+            {"code": "rename_clash", "params": {"newest": t, "members": g, "side": side}}
+            for t, g in clashes.items()
+        )
     total, previous_total = axis["total"], previous["total"]
     total_change = total_growth = None
     shares_change = None  # the total change shares are taken of; None when they mean nothing
@@ -1362,6 +1396,20 @@ def add_changes(
     }
 
 
+def _period_length_note(period: Period, earlier: Period | None) -> dict | None:
+    """`period_length_differs` when the two periods' lengths differ by more than
+    PERIOD_LENGTH_ALLOWANCE_DAYS (a 14-week quarter against 13, a 53-week year against 52):
+    growth is as reported, over unequal spans (#696). None when a start is unknown."""
+    if earlier is None or period.days is None or earlier.days is None:
+        return None
+    if abs(period.days - earlier.days) <= PERIOD_LENGTH_ALLOWANCE_DAYS:
+        return None
+    return {
+        "code": "period_length_differs",
+        "params": {"days": period.days, "previous_days": earlier.days},
+    }
+
+
 def _with_changes(
     result: dict,
     period: Period,
@@ -1376,6 +1424,9 @@ def _with_changes(
         before = _comparative(axis, period, earlier, ctx) if earlier else None
         if before is not None or axis["axis"] in own:
             add_changes(axis, before or own[axis["axis"]], previous, ctx, before is not None)
+            note = _period_length_note(period, earlier)
+            if note is not None:
+                axis["change"]["notes"].append(note)
             continue
         for member in axis["members"]:
             member["change"] = None
