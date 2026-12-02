@@ -2,7 +2,7 @@
 
 Issue: https://github.com/sonderbot-ar/warren/issues/680 (items 2, 4 and 5 of the #679 follow-ups; item 1 merged as v0.10.78) · Branch `backlog-680-tolerance-counts` · Version v0.10.79 when merged.
 
-Status: In progress (dec.02.2026): design review.
+Status: In progress (dec.02.2026): building.
 
 ## Problem
 
@@ -25,11 +25,15 @@ Items 3 (chance subtotals, needs the filing's presentation file), 6 (segment × 
 Each axis in the output gains two fields, next to `adds_up`:
 
 - `tolerance`: the most the split's sum may differ from the axis total and still add up, in the result's currency: half the axis's rounding unit (`decimals`) for each member in the split, plus one for the total. `null` when the axis does not add up (no split, no total, or over 20 members).
-- `split_difference`: the split's sum less the axis total, signed, in the currency; `null` when `tolerance` is. Always within ± `tolerance`.
+- `split_difference`: the axis total less the split's sum, signed as `gap` is (total minus members; product lead), in the currency; `null` when `tolerance` is. Always within ± `tolerance`. (`gap` stays 0.0 when the axis adds up.)
+
+The rule is the round-to-nearest interval test of XBRL Calculations 1.1 (each figure stands for ± half its last rounded digit; the check passes when the ranges overlap), but at the axis's coarsest stated precision for every figure, not each figure's own; so it is looser than the standard (professor). `tolerance` states the allowance Warren used, not the standard's. Truncating filers (Calc 1.1's other mode) are not handled; none is known among the eight.
+
+**Limit, kept on purpose: a derived fourth quarter** (analyst, blocking, answered by stating it). A derived member is FY − Q1 − Q2 − Q3, so honest rounding can reach four times the allowance; the total check already uses 4× (`_axis_dict`), but `find_split` does not. Widening the split search to 4× would change which derived quarters add up, a change of results with its own review; this item only shows the allowance in use. On derived axes the output says so with `tolerance_basis` `derived_one_unit_per_figure` (filed axes: `filed`); the 4× question goes to a new backlog issue.
 
 `find_split` is unchanged; a new helper gives the allowance for a split of a given size, and `find_split` uses it, so the two cannot drift apart. No number Warren computes changes.
 
-Tests: Apple FY2019 products (5 members at −6: allowance 3M, difference 0); the P&G FY2025 case (2 regions at −8: allowance 150M, difference +16M); an axis that does not add up (both `null`); a derived fourth quarter (allowance at the subtraction's own rounding, as `decimals` already says); a Hypothesis property that `|split_difference| <= tolerance` whenever both are set.
+Tests: hand-worked cases checked against a formula written apart from the code (professor, analyst): two members at −6 (1.5M), the P&G FY2025 case (2 regions at −8: allowance 150M, difference −16M), Apple's five products at −6 (3M); an axis that does not add up (both `null`); a derived fourth quarter (the filed rule's allowance, `tolerance_basis` `derived_one_unit_per_figure`); a Hypothesis property that the allowance `find_split` applies is the one reported (the split is found at `tolerance` and not at any smaller allowance when the difference is at the edge).
 
 Exit: every axis on the eight companies' last five years has both fields, and the difference never exceeds the allowance.
 
@@ -43,13 +47,14 @@ Tests: a file with a hash missing from `dim` stores nothing for it and counts it
 
 **Step 3. The counts in the output** (`revenue_parts.py`, `__main__.py`, tests).
 
-- Each period in the output (`revenue_parts` and each of `revenue_parts_series(...).periods`) gains `not_read`: `{unknown_dimension_rows}`, the rows filed on or before `as_of` for that period (same length, period end within 7 days, as the shown rows are matched) whose axes are unknown. It sits beside `left_out`, which lists the axes Warren knows and does not show.
-- `revenue_parts` and `revenue_parts_series` gain a top-level `unlabelled`: `{rows, periods: [{period_end, quarters, rows}]}`, the company's stored rows filed on or before `as_of` whose period matches no fiscal period Warren reads revenue for on that date, newest period first. Company-wide, because such a row belongs to no period the call returns. A period ignored on purpose (a quarter of a year outside the series window) is not counted: it has a label.
+- Each period in the output (`revenue_parts` and each of `revenue_parts_series(...).periods`) gains `not_read`: `{unknown_dimension_rows}`, the facts (after the `iprx` deduplication) whose axes are unknown, in the newest filing on or before `as_of` that reports the period, the same filing `left_out` reads (analyst 2), matched as shown rows are (same length, period end within 7 days). Diagnostic, not for students (product lead 3).
+- `revenue_parts` and `revenue_parts_series` gain a top-level `rows_outside_fiscal_periods` (product lead 4: `unlabelled` reads like a member label): `{rows, filings, periods: [{period_end, quarters, rows, filings}]}`, the company's stored facts filed on or before `as_of` whose period end and length match no fiscal period Warren reads revenue for on that date (`warren_periods`, the 7-day rule), newest period first; `filings` counts distinct accessions, since one unmatched period repeats as a comparative in later filings (analyst 3). Company-wide, because such a row belongs to no period the call returns. A period ignored on purpose (a quarter of a year outside the series window) is not counted: it has a label.
+- **What the counts do not cover** (analyst 4). The download filter already drops rows with three or more axes, company-extension tags, nine-month and half-year columns and co-registrant rows before anything is stored; those are not counted here. Rows the SEC flags as a cut-short segments text (`segt` 1) are stored and read as if whole today; counting or refusing them is a new backlog issue (analyst 5).
 - The command prints the allowance (`adds up within 150M, off by +16M`), the unknown-axis count when above zero and the unlabelled count.
 
-Tests: a stored row two weeks from any period end is counted under `unlabelled`, one 5 days away is read; a row filed after `as_of` is counted in neither; `not_read` counts only the period's own skips.
+Tests: a stored row two weeks from any period end is counted under `rows_outside_fiscal_periods`, one 5 days away is read; a row filed after `as_of` is counted in neither; `not_read` counts only the period's own skips.
 
-Exit: the counts on the eight companies are reported in Results.
+Exit: the counts on the eight companies are in Results, with one filing cited for each kind of unmatched period (analyst 8).
 
 **Step 4. The fixed clock** (tests only). The default-date test passes `now` at a fixed instant (2026-11-30 03:00 UTC, still 2026-11-29 in New York) and checks `as_of` is 2026-11-28, the last day ended there; the series call agrees. A second test checks the default `now` is timezone-aware (the bug v0.10.76 fixed) without asserting any date.
 
@@ -61,6 +66,13 @@ Exit: the counts on the eight companies are reported in Results.
 - **Store the dropped rows with `segments` marked unknown.** It would let a later rule use them, but every read would have to filter them out, and nothing can use a row whose axes are unknown. Counts are enough.
 - **Count unlabelled rows per period.** They belong to no period by definition; a company-wide count with their period ends is the honest place.
 
+## Review notes
+
+- **Explainer.** Gaps answered in the text: which allowance a derived quarter reports, the member count used (the split's), the count unit (facts after deduplication), the scope of `not_read` (the newest filing), the 7-day match for unmatched periods. The migration is 0025, the next free number.
+- **Analyst.** Blocking 1 (derived-quarter allowance understated) answered by stating it and naming the basis, with a backlog issue for the 4× split search; 2, 3, 4, 7, 8 taken; 5 (`segt`) and 6 (allowance as a share of the total, a coarse-rounding flag) to backlog.
+- **Professor.** GO. Calc 1.1 cited, the looser coarsest-precision rule and truncation stated; hand-worked tests apart from the code; lesson idea: the allowance grows with members and with coarse rounding, so a big allowance is a weaker check.
+- **Product lead.** Blocking 1 (sign opposite to `gap`) fixed; rename to `rows_outside_fiscal_periods` taken; counts marked diagnostic; card B wording corrected.
+
 ## Files to change
 
 `domains/fundamentals/revenue_parts.py`, `domains/fundamentals/__main__.py`, `shared_kernel/migrations/0025_revenue_part_skips.sql`, `tests/fundamentals/test_revenue_parts.py`, `tests/shared_kernel/test_migration_0025.py`, this doc, `docs/versions.md`, `docs/team-sync.md`.
@@ -69,8 +81,8 @@ Exit: the counts on the eight companies are reported in Results.
 
 Serves brief Q1 and Q2 (what a company sells and where, from its filings) on card B of the revenue parts screen (`docs/designs/f2-revenue-parts.md`, branch `f2-revenue-parts`). Adds, renames or removes nothing the app reads today; it adds:
 
-- per axis `tolerance` and `split_difference` (money, in `currency`, or `null`): lets the app say "adds up within rounding of 150M" when the allowance is large against the members, instead of a bare check mark;
-- per period `not_read.unknown_dimension_rows` (int ≥ 0);
-- top-level `unlabelled` (`rows`, `periods[]`).
+- per axis `tolerance`, `split_difference` (money, in `currency`, or `null`; `split_difference` signed as `gap`) and `tolerance_basis` (`filed` or `derived_one_unit_per_figure`, or `null`);
+- per period `not_read.unknown_dimension_rows` (int ≥ 0), diagnostic;
+- top-level `rows_outside_fiscal_periods` (`rows`, `filings`, `periods[]`), diagnostic.
 
-No new codes, so no new sentences are required; the app may show the counts in its "what this leaves out" line.
+Card B uses none of these today (product lead 2); they are offered for a later card. A sentence such as "adds up within rounding of 150M" would be a new app sentence, and a difference under 0.5M shows as 0 at the card's whole millions, so the app should not print "off by 0" (product lead 5).

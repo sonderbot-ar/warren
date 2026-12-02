@@ -185,14 +185,20 @@ def _unit(decimals: int | None) -> float:
     return 0.5 * 10.0 ** (-decimals) if decimals is not None else 0.5
 
 
+def split_tolerance(size: int, decimals: int | None) -> float:
+    """The most a split of `size` members may differ from its total and still add up: half a
+    rounding unit for each member and one for the total (#680 item 2)."""
+    return _unit(decimals) * (size + 1)
+
+
 def find_split(members: dict[str, float], total: float, decimals: int | None) -> list[str] | None:
     """The largest set of members whose sum is `total` within half a rounding unit per member
     (and for the total); ties go to the set first in name order. None when no set adds up."""
     names = sorted(members)
-    half = _unit(decimals)
     for size in range(len(names), 0, -1):
+        allowed = split_tolerance(size, decimals)
         for subset in combinations(names, size):
-            if abs(sum(members[m] for m in subset) - total) <= half * (size + 1):
+            if abs(sum(members[m] for m in subset) - total) <= allowed:
                 return list(subset)
     return None
 
@@ -757,6 +763,12 @@ def _axis_dict(
         "tag": view.tag,
         "total": view.total,
         "adds_up": split is not None,
+        "tolerance": split_tolerance(len(split), view.decimals) if split else None,
+        "split_difference": (view.total - sum(view.members[m] for m in split) if split else None),
+        # a derived quarter's figures each carry four roundings; the split search allows one
+        "tolerance_basis": (
+            ("derived_one_unit_per_figure" if view.derived else "filed") if split else None
+        ),
         "gap": gap,
         "decimals": view.decimals,
         "derived": view.derived,

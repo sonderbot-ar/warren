@@ -639,6 +639,65 @@ def test_without_a_split_a_subtotal_is_not_counted_twice_and_too_many_members(co
     assert goods["subtotal_of"] == ["A", "B"] and not goods["in_split"]
 
 
+# -- the rounding allowance beside "adds up" (#680 item 2) --------------------------------------
+
+
+def test_the_allowance_and_difference_sit_beside_adds_up(conn, periods):
+    _store(conn, _year())
+    axis = revenue_parts(conn, "AAPL", 2019, "FY", "2019-12-31")["axes"][0]
+    # two members at -6 and the total: three half-millions
+    assert axis["tolerance"] == 1.5 * M and axis["split_difference"] == 0
+    assert axis["tolerance_basis"] == "filed"
+
+
+def test_a_coarse_member_widens_the_allowance_pg_fy2025_regions(conn, periods):
+    # P&G FY2025 regions: 42,700M + 41,600M against 84,284M, the regions filed at -8
+    _store(conn, [
+        row("k", "", 84284),
+        row("k", "Geographical=US;", 42700, decimals=-8),
+        row("k", "Geographical=NonUs;", 41600, decimals=-8),
+    ])  # fmt: skip
+    region = revenue_parts(conn, "AAPL", 2019, "FY", "2019-12-31")["axes"][0]
+    assert region["adds_up"] and region["decimals"] == -8
+    assert region["tolerance"] == 150 * M and region["split_difference"] == -16 * M
+
+
+def test_an_axis_that_does_not_add_up_has_no_allowance(conn, periods):
+    _store(conn, [r if r.segments else row("k", "", 165) for r in _year()])
+    axis = revenue_parts(conn, "AAPL", 2019, "FY", "2019-12-31")["axes"][0]
+    assert not axis["adds_up"] and axis["tolerance"] is None and axis["split_difference"] is None
+    assert axis["tolerance_basis"] is None
+
+
+def test_a_derived_q4_states_its_allowance(conn, periods):
+    _store(conn, [*_year(), *(r for q in QUARTERS for r in q)])
+    axis = revenue_parts(conn, "AAPL", 2019, "Q4", "2019-12-31")["axes"][0]
+    assert axis["derived"] and axis["tolerance"] == 1.5 * M and axis["split_difference"] == 0
+    assert axis["tolerance_basis"] == "derived_one_unit_per_figure"
+
+
+def _calc11_coarsest(size, decimals):
+    """Written apart from the code: each of `size` members and the total may be off by half
+    the last rounded digit at the coarsest precision (XBRL Calculations 1.1, round-to-nearest)."""
+    return (size + 1) * (10**-decimals) / 2
+
+
+@pytest.mark.parametrize(
+    ("size", "decimals", "expected"),
+    [(2, -6, 1.5 * M), (5, -6, 3 * M), (2, -8, 150 * M), (3, -3, 2000), (1, 0, 1.0)],
+)
+def test_the_allowance_matches_a_hand_worked_formula(size, decimals, expected):
+    assert rp.split_tolerance(size, decimals) == expected == _calc11_coarsest(size, decimals)
+    assert rp.split_tolerance(2, None) == 1.5  # exact figures: half a dollar each
+
+
+def test_the_reported_allowance_is_the_edge_find_split_uses():
+    apple = {m: v for m, v in APPLE_FY2019.items() if m != "Product"}
+    edge = rp.split_tolerance(5, -6)
+    assert find_split(apple, 260174 * M + edge, -6) is not None
+    assert find_split(apple, 260174 * M + edge + 1, -6) != sorted(apple)
+
+
 def test_more_than_twenty_members_are_not_searched(conn, periods):
     many = [row("k", "", 210)] + [row("k", f"BusinessSegments=M{i:02d};", 10) for i in range(21)]
     _store(conn, many)
