@@ -1151,6 +1151,8 @@ CHANGE_NOTE_CODES = (  # #683: why a change figure is missing or must be read wi
     "offsetting_changes",  # change note: a part moved against the total, or more than all of it
     "previous_not_positive",  # member change note: no growth over a zero or negative base
 )
+# member_renamed sits on the axis change and on the renamed member's change, with params
+# {member (the name now), filed_as (the name a year earlier)}
 
 
 class _Context:
@@ -1174,7 +1176,7 @@ def _comparative(axis: dict, period: Period, earlier: Period, ctx: _Context) -> 
     """The year-earlier split from the newest filing that gives this period's split as shown
     (same members, each value within rounding) and the year earlier beside it, read by the same
     rules: one table, one basis. None when no filing does (a derived Q4 never has one)."""
-    if axis["filing"] is None:
+    if axis["derived"] or axis["filing"] is None:
         return None
     name = axis["axis"]
     shown = {m["member"]: m["value"] for m in axis["members"]}
@@ -1196,9 +1198,9 @@ def _comparative(axis: dict, period: Period, earlier: Period, ctx: _Context) -> 
 
 def _read_on(axis: dict) -> date:
     """The date a split's basis is fixed: its filing, or a derived Q4's presentation cut-off."""
-    if axis["filing"] is not None:
-        return date.fromisoformat(axis["filing"]["filed_at"])
-    return date.fromisoformat(axis["presentation"]["as_of"])
+    if axis["derived"]:
+        return date.fromisoformat(axis["presentation"]["as_of"])
+    return date.fromisoformat(axis["filing"]["filed_at"])
 
 
 def _rounding(axis: dict) -> float:
@@ -1240,7 +1242,7 @@ def add_changes(
     can keep their names across a reorganisation: Microsoft's segments in fiscal 2025)."""
     notes = []
     recasts, renames = ctx.recasts_and_renames(axis["axis"])
-    same = comparative
+    same = None if axis["derived"] or previous["derived"] else comparative
     between = []
     if not same:
         low, high = sorted((_read_on(previous), _read_on(axis)))
@@ -1253,6 +1255,8 @@ def add_changes(
         notes.append({"code": code, "params": params})
     basis_ok = not between
     before: dict[str, float] = {}
+    sources: dict[str, list[dict] | None] = {}  # a derived year earlier's four values (#682)
+    filed_as: dict[str, str] = {}
     for m in previous["members"]:
         name = renames.get(m["member"], m["member"])
         if (
@@ -1263,9 +1267,11 @@ def add_changes(
             notes.append(
                 {"code": "member_renamed", "params": {"member": name, "filed_as": m["member"]}}
             )
-            before[name] = m["value"]
+            filed_as[name] = m["member"]
         else:
-            before[m["member"]] = m["value"]
+            name = m["member"]
+        before[name] = m["value"]
+        sources[name] = m["derived_from"]
     now = {m["member"]: m["value"] for m in axis["members"]}
     added, removed = sorted(set(now) - set(before)), sorted(set(before) - set(now))
     total, previous_total = axis["total"], previous["total"]
@@ -1314,6 +1320,11 @@ def add_changes(
         member["change"] = _member_change(
             member["value"], before[name], previous_total, shares_change, basis_ok
         )
+        member["change"]["previous_derived_from"] = sources[name]
+        if name in filed_as:
+            member["change"]["notes"].append(
+                {"code": "member_renamed", "params": {"member": name, "filed_as": filed_as[name]}}
+            )
         share = member["change"]["share_of_change"]
         if name in in_split and share is not None and not 0 <= share <= 1:
             offsetting.append(name)
@@ -1323,6 +1334,8 @@ def add_changes(
         "previous_period": previous_period["period"],
         "previous_period_end": previous_period["period_end"],
         "previous_filing": previous["filing"],
+        "previous_derived_from": previous["derived_from"],
+        "previous_presentation": previous["presentation"],
         "same_filing": same,
         "previous_total": previous_total,
         "total_change": total_change,
@@ -1357,6 +1370,8 @@ def _with_changes(
             "previous_period": previous["period"] if previous else None,
             "previous_period_end": previous["period_end"] if previous else None,
             "previous_filing": None,
+            "previous_derived_from": None,
+            "previous_presentation": None,
             "same_filing": None,
             "previous_total": None,
             "total_change": None,

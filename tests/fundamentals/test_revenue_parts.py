@@ -1,5 +1,6 @@
 """Revenue by product, segment and region (backlog #472): loading, axes, the split, Q4, reads."""
 
+import calendar
 from datetime import UTC, date, datetime
 
 import pytest
@@ -1077,7 +1078,10 @@ def test_a_renamed_member_is_compared_under_its_new_name(conn, two_years):
         "change"
     ]["notes"]
     assert members["B"]["amount"] == -10 * M and axis["change"]["added"] == []
-    assert axis["change"]["parts_add_up"]
+    assert members["B"]["notes"] == [
+        {"code": "member_renamed", "params": {"member": "B", "filed_as": "Old"}}
+    ]
+    assert members["A"]["notes"] == [] and axis["change"]["parts_add_up"]
 
 
 def test_a_new_member_and_a_flat_total(conn, two_years):
@@ -1165,3 +1169,39 @@ def test_the_pair_comes_from_an_older_filing_that_shows_this_split_unchanged(con
     axis, members = _change(conn, "2020-12-31")
     assert not axis["change"]["same_filing"] and members["A"]["amount"] is None
     assert axis["change"]["notes"][0]["code"] == "previous_basis_differs"
+
+
+def _month_end(y, m):
+    return date(y, m, calendar.monthrange(y, m)[1])
+
+
+def test_a_derived_year_earlier_quarter_names_its_four_values(conn, monkeypatch):
+    # the app's Fuente panel opens every figure, the year earlier's too (product lead)
+    got = [Period(y, fp, _month_end(y if m < 12 else y - 1, m), 0) for y in (2018, 2019)
+           for fp, m in (("Q1", 12), ("Q2", 3), ("Q3", 6), ("Q4", 9), ("FY", 9))]  # fmt: skip
+    monkeypatch.setattr(rp, "warren_periods", lambda conn, cik, as_of: got)
+    rows = []
+    for y in (2018, 2019):
+        k = 10 * (y - 2018)
+        rows += _split(f"k{y}", f"{y}-09-30", f"{y}-10-31", 160 + k, A=100 + k, B=60)
+        quarters = ((f"{y - 1}-12-31", 30, 10), (f"{y}-03-31", 20, 15), (f"{y}-06-30", 25, 15))
+        for q, (end, a, b) in enumerate(quarters, 1):
+            rows += _split(f"q{q}-{y}", end, f"{y}-0{2 * q}-15", a + b, form="10-Q",
+                           quarters=1, A=a, B=b)  # fmt: skip
+    _store(conn, rows)
+    (axis,) = revenue_parts(conn, "AAPL", 2019, "Q4", "2019-12-31")["axes"]
+    change = axis["change"]
+    assert axis["derived"] and change["same_filing"] is None
+    assert change["previous_filing"]["accession_no"] == "k2018"  # the year's, as on `filing`
+    assert [d["period"] for d in change["previous_derived_from"]] == [
+        "FY2018", "FY2018Q1", "FY2018Q2", "FY2018Q3",
+    ]  # fmt: skip
+    assert change["previous_presentation"]["as_of"] == "2018-10-31"
+    a = next(m for m in axis["members"] if m["member"] == "A")["change"]
+    assert a["previous_value"] == 25 * M and a["amount"] == 10 * M
+    assert a["previous_value"] == sum(d["sign"] * d["value"] for d in a["previous_derived_from"])
+    assert _codes(change)[0] == "previous_from_other_filing"
+    assert change["notes"][0]["params"] == {
+        "read_on": "2019-10-31",
+        "previous_read_on": "2018-10-31",
+    }
