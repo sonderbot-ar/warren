@@ -333,3 +333,21 @@ def test_a_blend_does_not_depend_on_the_unit(long_rate, long_amount, short_rate,
 def test_a_blend_refuses_a_negative_amount():
     with pytest.raises(fm.FinancialMathError):
         fm.blended_rate(0.03, -1.0, 0.01, 5.0)
+
+
+part = st.floats(min_value=-1e9, max_value=1e9)
+
+
+@given(st.lists(st.tuples(part, part), min_size=1, max_size=8))
+def test_shares_of_change_and_contributions_add_up_to_the_totals(parts):
+    """Backlog #683: parts that add up to the total in both periods have shares of the total's
+    change summing to 1 and contributions summing to the total's growth."""
+    before = sum(p for p, _ in parts)
+    after = sum(n for _, n in parts)
+    change = fm.difference(after, before)
+    if abs(change) > 1.0:
+        shares = [fm.share_of_change(fm.difference(n, p), change) for p, n in parts]
+        assert sum(shares) == pytest.approx(1.0, abs=1e-6)
+    if before > 1.0:
+        contributions = [fm.growth_contribution(n, p, before) for p, n in parts]
+        assert sum(contributions) == pytest.approx(fm.growth(after, before), abs=1e-6)
