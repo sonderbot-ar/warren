@@ -1,6 +1,6 @@
 """Revenue by product, segment and region (backlog #472): loading, axes, the split, Q4, reads."""
 
-from datetime import date
+from datetime import UTC, date, datetime
 
 import pytest
 from hypothesis import given
@@ -745,6 +745,66 @@ def test_more_than_twenty_members_are_not_searched(conn, periods):
 
 def test_the_default_date_is_the_last_day_ended_in_new_york(conn, periods):
     _store(conn, _year())
-    r = revenue_parts(conn, "AAPL", 2019, "FY")  # the real clock, with its time zone
-    assert date.fromisoformat(r["as_of"]) > date(2026, 1, 1)
-    assert revenue_parts_series(conn, "AAPL", years=1)["as_of"] == r["as_of"]
+    # 03:00 UTC on Nov 30 is still Nov 29 in New York, so the last ended day is Nov 28
+    fixed = lambda: datetime(2026, 11, 30, 3, 0, tzinfo=UTC)  # noqa: E731
+    r = revenue_parts(conn, "AAPL", 2019, "FY", now=fixed)
+    assert r["as_of"] == "2026-11-28"
+    assert revenue_parts_series(conn, "AAPL", years=1, now=fixed)["as_of"] == "2026-11-28"
+
+
+def test_the_default_clock_is_timezone_aware():
+    import inspect
+
+    default = inspect.signature(revenue_parts).parameters["now"].default
+    assert default().tzinfo is not None
+
+
+# -- what is not read (#680 item 4) -------------------------------------------------------------
+
+
+def _skip(conn, accession, end, rows, filed="2019-10-31", quarters=4):
+    conn.execute("INSERT OR IGNORE INTO revenue_part_files VALUES ('t', 'u', 's', 1, 'now', 0)")
+    conn.execute(
+        "INSERT INTO revenue_part_skips VALUES ('t', ?, ?, ?, ?, ?, 'unknown_dimensions', ?)",
+        (CIK, accession, filed, end, quarters, rows),
+    )
+
+
+def test_not_read_counts_the_newest_filings_unknown_axes(conn, periods):
+    _store(conn, [*_year(), *_year("recast", 90, 70, filed="2020-10-30")])
+    _skip(conn, "k", "2019-09-30", 3)
+    _skip(conn, "recast", "2019-09-30", 2, filed="2020-10-30")
+    _skip(conn, "k", "2018-09-30", 7)  # another period
+    assert revenue_parts(conn, "AAPL", 2019, "FY", "2019-12-31")["not_read"] == {
+        "unknown_dimension_rows": 3
+    }
+    later = revenue_parts(conn, "AAPL", 2019, "FY", "2020-12-31")
+    assert later["not_read"] == {"unknown_dimension_rows": 2}  # the recast's, not both
+
+
+def test_a_period_with_only_unknown_axes_still_counts(conn, periods):
+    _store(conn, [row("k", "", 160)])
+    _skip(conn, "k", "2019-09-30", 4)
+    r = revenue_parts(conn, "AAPL", 2019, "FY", "2019-12-31")
+    assert r["axes"] == [] and r["not_read"] == {"unknown_dimension_rows": 4}
+
+
+def test_rows_outside_fiscal_periods_are_counted_by_period(conn, periods):
+    _store(conn, [
+        *_year(),
+        row("k", "", 50, end="2019-09-23"),  # 5 days from the year end: read, not counted
+        row("k", "BusinessSegments=A;", 10, end="2019-10-12"),  # 14 days: no period
+        row("k", "", 30, end="2019-10-12"),
+        row("q", "", 30, end="2019-10-12", filed="2019-11-05", form="10-Q"),
+        row("late", "", 30, end="2017-09-30", filed="2020-01-15"),  # filed after the date
+    ])  # fmt: skip
+    r = revenue_parts(conn, "AAPL", 2019, "FY", "2019-12-31")
+    expected = {
+        "rows": 3,
+        "filings": 2,
+        "periods": [{"period_end": "2019-10-12", "quarters": 4, "rows": 3, "filings": 2}],
+    }
+    assert r["rows_outside_fiscal_periods"] == expected
+    series = revenue_parts_series(conn, "AAPL", "2019-12-31", years=1)
+    assert series["rows_outside_fiscal_periods"] == expected
+    assert all("not_read" in p for p in series["periods"])
