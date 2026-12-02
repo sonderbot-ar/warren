@@ -1205,3 +1205,20 @@ def test_a_derived_year_earlier_quarter_names_its_four_values(conn, monkeypatch)
         "read_on": "2019-10-31",
         "previous_read_on": "2018-10-31",
     }
+
+
+def test_a_rename_filed_later_leaves_a_table_under_its_old_names_whole(conn, two_years):
+    # gatekeeper: Walmart's FY2024 Q1 10-Q gives both years as SamsClubUS; a later filing
+    # relabels it SamsClubSegment. The pair from that one table must still match
+    q1 = "2019-12-31"
+    _store(conn, [
+        *_split("k19", Y19, "2019-10-31", 160, A=100, Old=60),
+        *_split("k19", Y18, "2019-10-31", 150, A=80, Old=70),
+        *_split("q1", q1, "2020-01-30", 40, form="10-Q", quarters=1, A=30, Old=10),
+        *_split("q1b", q1, "2020-05-01", 40, form="10-Q", quarters=1, A=30, B=10),  # relabel
+    ])  # fmt: skip
+    axis, members = _change(conn, "2020-06-30")
+    change = axis["change"]
+    assert change["same_filing"] and change["added"] == change["removed"] == []
+    assert "member_renamed" not in _codes(change) and change["parts_add_up"]
+    assert members["Old"]["amount"] == -10 * M and members["Old"]["notes"] == []

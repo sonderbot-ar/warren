@@ -2,7 +2,7 @@
 
 Issue: https://github.com/sonderbot-ar/warren/issues/683 (front-end request) · Branch `backlog-683-member-changes` · Version v0.10.81 when merged.
 
-Status: In progress (dec.02.2026). Step 1 built; Step 2 results below; PR next.
+Status: In progress (dec.02.2026). Steps 1 and 2 done; PR #695 in review.
 
 ## Problem
 
@@ -33,24 +33,25 @@ Exit: on the eight companies, last five fiscal years as of 2026-11-30, every axi
 
 ## Results (Step 2)
 
-All eight companies, the last five fiscal years, as of 2026-11-30 (`revenue_parts_series`, restored snapshot of dec.01.2026): 364 axis-periods.
+All eight companies, the last five fiscal years, as of 2026-11-30 (`revenue_parts_series`, restored snapshot of dec.01.2026): 364 axis-periods. Re-run after the gatekeeper's fix (both sides under their newest names).
 
 | Year earlier read from | Axis-periods | Part changes given |
 |---|---|---|
 | a filing that shows this period's split unchanged beside it (`same_filing`) | 246 | yes |
 | another filing, no recast between (`previous_from_other_filing`) | 25 | yes |
-| a derived fourth quarter on both sides, no recast between | 41 | yes |
+| a derived fourth quarter on one or both sides, no recast between | 41 | yes |
 | across a recast (`previous_basis_differs`) | 42 | no (total's change only) |
 | no split on the axis a year earlier (`no_previous_axis`) | 10 | no |
 
-- **The exit check.** 207 axis-periods have `parts_add_up` and no member change; in all 207 the members' contributions sum to the total's growth within rounding (0 failures).
-- **Microsoft, the analyst's case.** Every Microsoft segment period between the FY2025 recast (first shown 2024-10-30) and the periods read before it is flagged (FY2023, FY2024 Q1–Q4); FY2025 Q1, read from its own 10-Q beside the recast year earlier, gives Productivity and Business Processes +12.3%, Intelligent Cloud +20.4% and More Personal Computing +16.8%, as Microsoft reported them on the new basis. The other flags: Walmart (2025-03-14, 2026-05-29), Coca-Cola (2025-05-01, 2026-04-30), J&J (2022-04-29, 2023-10-27), Caterpillar (2025-02-14, 2026-02-13), P&G (2026-10-22), Microsoft's product lines (2023-10-24).
-- **Notes.** `member_renamed` 206 (Microsoft's Gaming as XBOX, J&J's Pharmaceutical as Innovative Medicine, Caterpillar's Machinery, Energy and Transportation as Machinery, Power and Energy, P&G's and Walmart's segment tags), `offsetting_changes` 123, `members_change` 110, `split_not_in_both` 60, `previous_not_positive` 10 member-periods. Apple and Exxon have no recast in the window.
+- **The exit check.** 265 axis-periods have `parts_add_up` and no member change; in all 265 the members' contributions sum to the total's growth within rounding (0 failures).
+- **Microsoft, the analyst's case.** Every Microsoft segment period read across the FY2025 recast (first shown 2024-10-30) is flagged (FY2023, FY2024 Q1–Q4); FY2025 Q1, read from its own 10-Q beside the recast year earlier, gives Productivity and Business Processes +12.3%, Intelligent Cloud +20.4% and More Personal Computing +16.8%, as Microsoft reported them on the new basis. The other flags: Walmart (2025-03-14, 2026-05-29), Coca-Cola (2025-05-01, 2026-04-30), J&J (2022-04-29, 2023-10-27), Caterpillar (2025-02-14, 2026-02-13), P&G (2026-10-22), Microsoft's product lines (2023-10-24).
+- **Notes.** `offsetting_changes` 129, `split_not_in_both` 60, `member_renamed` 44 (a member compared under a name it was filed under differently a year earlier: Microsoft's Gaming and XBOX, J&J's Pharmaceutical and Innovative Medicine, Caterpillar's Machinery, Energy and Transportation and Machinery, Power and Energy, P&G's and Walmart's segment tags, Coca-Cola's Pacific), `members_change` 39, `previous_not_positive` 10 member-periods. Apple and Exxon have no recast in the window.
 
 ## Review notes (design review)
 
 - **Analyst (NO-GO, one blocker, accepted).** A year earlier read from an older filing can sit on the other side of a reorganisation that keeps the member names (Microsoft fiscal 2025, recast in an 8-K the notes data never sees). Fixed by plan items 2 and 3: the pair from one table first, else a recast check that withholds part changes. Suggestions taken: `split_not_in_both`, renames applied, `previous_total` defined, subtotal wording fixed. Not taken: a `period_length_differs` code for 53-week years (Apple FY2023 Q1, 14 weeks; Coca-Cola Q1 2025, two fewer days): the stored rows carry the period end only, not its start, so the length needs the facts layer's own period dates; backlog.
 - **Professor (GO).** Contribution is the standard "points of growth" measure (BEA FAQ 80); growth over a positive base only (Damodaran, *Investment Valuation*, ch. 11); comparing with the restated year earlier follows ASC 280-10-50-34. Taken: `offsetting_changes`; the reported-not-organic note in *Product impact*; the garbled subtotal line rewritten; a separate code when bases differ (`previous_basis_differs`). Backlog: a worked example in the student lesson.
+- **Gatekeeper (NO-GO, one blocker, fixed).** Only the year-earlier side was renamed to the newest names, so a table filed under the old names on both sides (Walmart FY2024 Q1, Caterpillar FY2025 Q3; 157 member-periods) showed false added and removed members and no changes. Both sides now go under their newest names (`_newest_names`), with a test of that case (it failed before the fix). Also taken: a pair's two columns must use one tag. Noted: `docs/versions.md` and `docs/team-sync.md` are recorded after the merge, as for v0.10.80.
 - **Product lead (one blocker, accepted).** A derived year-earlier quarter had no source for the *Fuente* panel: `previous_derived_from` and `previous_presentation` added, tested. Also taken: units stated as fractions, params named for each code, `member_renamed` on the member too, a new member's `change` is `null`. On "which part explains most" under `offsetting_changes`: the app ranks by `contribution` as given (largest absolute first) and names the sign; it computes nothing. Correction taken: the screen is card C of the Q5 answer, and Q10 (Microsoft after Activision) is where "reported, not organic" matters most.
 - **Explainer (14 guesses).** Answered in the plan: which rule reads the year earlier (2), `same_filing` for derived quarters (`null` filing, 4), shapes of `change` and notes (4, 6), `previous_total` (4), subtotals (7), the rounding allowance (6), how the series reads the year before (1).
 

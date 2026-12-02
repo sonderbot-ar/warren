@@ -1191,6 +1191,8 @@ def _comparative(axis: dict, period: Period, earlier: Period, ctx: _Context) -> 
         ):
             continue
         before = _filing_view(theirs, name, filing.accession_no)
+        if before.tag != view.tag:
+            continue  # each column picks its own tag; a pair is one tag (gatekeeper)
         others = _others(ctx.history, ctx.rows, name, earlier)
         return _axis_dict(before, earlier.revenue, ctx.cik, earlier.fiscal_year, None, others)
     return None
@@ -1231,6 +1233,14 @@ def _member_change(value: float, before: float, previous_total, total_change, ba
     }
 
 
+def _newest_names(names: list[str], renames: dict[str, str]) -> dict[str, str]:
+    """Each filed name under its newest name (`_renames`), unless that name is filed beside it
+    or two names would share it: then it keeps its own."""
+    target = {n: renames.get(n, n) for n in names}
+    clash = {t for t in target.values() if list(target.values()).count(t) > 1}
+    return {n: t if t == n or (t not in names and t not in clash) else n for n, t in target.items()}
+
+
 def add_changes(
     axis: dict, previous: dict, previous_period: dict, ctx: _Context, comparative: bool = False
 ) -> None:
@@ -1254,26 +1264,23 @@ def add_changes(
             params["recasts"] = between
         notes.append({"code": code, "params": params})
     basis_ok = not between
-    before: dict[str, float] = {}
-    sources: dict[str, list[dict] | None] = {}  # a derived year earlier's four values (#682)
-    filed_as: dict[str, str] = {}
-    for m in previous["members"]:
-        name = renames.get(m["member"], m["member"])
-        if (
-            name != m["member"]
-            and name not in before
-            and not any(x["member"] == name for x in previous["members"])
-        ):
-            notes.append(
-                {"code": "member_renamed", "params": {"member": name, "filed_as": m["member"]}}
-            )
-            filed_as[name] = m["member"]
-        else:
-            name = m["member"]
-        before[name] = m["value"]
-        sources[name] = m["derived_from"]
-    now = {m["member"]: m["value"] for m in axis["members"]}
-    added, removed = sorted(set(now) - set(before)), sorted(set(before) - set(now))
+    # both sides under their newest names, so a relabel on either side matches (gatekeeper)
+    now_key = _newest_names([m["member"] for m in axis["members"]], renames)
+    was_key = _newest_names([m["member"] for m in previous["members"]], renames)
+    by_key = {was_key[m["member"]]: m for m in previous["members"]}
+    matched = {
+        m["member"]: by_key[now_key[m["member"]]]
+        for m in axis["members"]
+        if now_key[m["member"]] in by_key
+    }
+    seen = {now_key[n] for n in matched}
+    added = sorted(set(now_key) - set(matched))
+    removed = sorted(n for n, k in was_key.items() if k not in seen)
+    filed_as = {n: old["member"] for n, old in matched.items() if old["member"] != n}
+    notes.extend(
+        {"code": "member_renamed", "params": {"member": n, "filed_as": old}}
+        for n, old in sorted(filed_as.items())
+    )
     total, previous_total = axis["total"], previous["total"]
     total_change = total_growth = None
     shares_change = None  # the total change shares are taken of; None when they mean nothing
@@ -1305,22 +1312,25 @@ def add_changes(
             }
         )
     in_split = {m["member"] for m in axis["members"] if m["in_split"]}
-    previous_split = {renames.get(m["member"], m["member"]) for m in previous["members"]
-                      if m["in_split"]}  # fmt: skip
+    previous_split = {was_key[m["member"]] for m in previous["members"] if m["in_split"]}
     # the in-split members' contributions add up to the total's growth (and their shares to 1)
     parts_add_up = (
-        basis_ok and axis["adds_up"] and previous["adds_up"] and in_split == previous_split
+        basis_ok
+        and axis["adds_up"]
+        and previous["adds_up"]
+        and {now_key[n] for n in in_split} == previous_split
     )
     offsetting = []
     for member in axis["members"]:
         name = member["member"]
-        if name not in before:
+        if name not in matched:
             member["change"] = None
             continue
+        old = matched[name]
         member["change"] = _member_change(
-            member["value"], before[name], previous_total, shares_change, basis_ok
+            member["value"], old["value"], previous_total, shares_change, basis_ok
         )
-        member["change"]["previous_derived_from"] = sources[name]
+        member["change"]["previous_derived_from"] = old["derived_from"]
         if name in filed_as:
             member["change"]["notes"].append(
                 {"code": "member_renamed", "params": {"member": name, "filed_as": filed_as[name]}}
@@ -1343,7 +1353,11 @@ def add_changes(
         "parts_add_up": bool(parts_add_up),
         "added": added,
         "removed": removed,
-        "removed_members": [{"member": m, "previous_value": before[m]} for m in removed],
+        "removed_members": [
+            {"member": m["member"], "previous_value": m["value"]}
+            for m in previous["members"]
+            if m["member"] in removed
+        ],
         "notes": notes,
     }
 
