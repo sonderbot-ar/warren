@@ -2,7 +2,7 @@
 
 Issue: https://github.com/sonderbot-ar/warren/issues/683 (front-end request) · Branch `backlog-683-member-changes` · Version v0.10.81 when merged.
 
-Status: In progress (dec.02.2026). Steps 1 and 2 done; PR #695 in review.
+Status: Done (dec.02.2026). Merged as v0.10.81 (PR #695, merge `e5c3e7d`); gatekeeper GO after one NO-GO (renamed members, fixed); CI green (3,280 passed). Follow-ups #696.
 
 ## Problem
 
