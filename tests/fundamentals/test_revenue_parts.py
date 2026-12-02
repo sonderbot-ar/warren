@@ -1,6 +1,6 @@
 """Revenue by product, segment and region (backlog #472): loading, axes, the split, Q4, reads."""
 
-from datetime import date
+from datetime import UTC, date, datetime
 
 import pytest
 from hypothesis import given
@@ -465,6 +465,55 @@ def test_an_accession_in_two_files_loads_once(conn):
     assert [s[0] for s in sources] == ["2019_10_notes"]
 
 
+def _unknown(dimh="0xbb", ddate="20190930", iprx="0", tag="Revenues"):
+    return {"adsh": "0000320193-19-000119", "tag": tag, "version": "us-gaap/2019",
+            "ddate": ddate, "qtrs": "4", "uom": "USD", "dimh": dimh, "iprx": iprx,
+            "value": "5", "dimn": "1", "dcml": "-6"}  # fmt: skip
+
+
+def _skips(conn):
+    return [
+        tuple(r)
+        for r in conn.execute(
+            "SELECT source_file, cik, filed_at, period_end, quarters, reason, rows "
+            "FROM revenue_part_skips ORDER BY period_end"
+        )
+    ]
+
+
+def test_rows_with_unknown_axes_are_counted_not_stored(conn):
+    extra = [_unknown(), _unknown(iprx="1"), _unknown("0xcc"), _unknown(ddate="20180930")]
+    assert load_file(conn, _filtered("2019q4_notes", extra=extra)) == 2  # as before
+    expected = [
+        ("2019q4_notes", CIK, "2019-10-31", "2018-09-30", 4, "unknown_dimensions", 1),
+        ("2019q4_notes", CIK, "2019-10-31", "2019-09-30", 4, "unknown_dimensions", 2),
+    ]  # the iprx repeat counts once, two hashes twice
+    assert _skips(conn) == expected
+    load_file(conn, _filtered("2019q4_notes", extra=extra))
+    assert _skips(conn) == expected  # a reload gives the same counts
+    stored = conn.execute("SELECT COUNT(*) FROM revenue_part_facts").fetchone()[0]
+    assert stored == 2
+
+
+def test_a_filing_counted_in_two_files_counts_once(conn, periods):
+    _store(conn, [row("k", "", 160)])
+    conn.execute("INSERT INTO revenue_part_files VALUES ('t2', 'u', 's', 1, 'now', 0)")
+    _skip(conn, "k", "2019-09-30", 3)
+    conn.execute(
+        "INSERT INTO revenue_part_skips VALUES ('t2', ?, 'k', '2019-10-31', '2019-09-30', 4, "
+        "'unknown_dimensions', 3)",
+        (CIK,),
+    )
+    r = revenue_parts(conn, "AAPL", 2019, "FY", "2019-12-31")
+    assert r["not_read"] == {"unknown_dimension_rows": 3}
+
+
+def test_an_accession_from_another_file_adds_no_count(conn):
+    load_file(conn, _filtered("2019_10_notes"))
+    load_file(conn, _filtered("2019q4_notes", extra=[_unknown()]))
+    assert _skips(conn) == []
+
+
 # -- reads, with Warren's own periods -----------------------------------------------------------
 
 
@@ -639,6 +688,65 @@ def test_without_a_split_a_subtotal_is_not_counted_twice_and_too_many_members(co
     assert goods["subtotal_of"] == ["A", "B"] and not goods["in_split"]
 
 
+# -- the rounding allowance beside "adds up" (#680 item 2) --------------------------------------
+
+
+def test_the_allowance_and_difference_sit_beside_adds_up(conn, periods):
+    _store(conn, _year())
+    axis = revenue_parts(conn, "AAPL", 2019, "FY", "2019-12-31")["axes"][0]
+    # two members at -6 and the total: three half-millions
+    assert axis["tolerance"] == 1.5 * M and axis["split_difference"] == 0
+    assert axis["tolerance_basis"] == "filed"
+
+
+def test_a_coarse_member_widens_the_allowance_pg_fy2025_regions(conn, periods):
+    # P&G FY2025 regions: 42,700M + 41,600M against 84,284M, the regions filed at -8
+    _store(conn, [
+        row("k", "", 84284),
+        row("k", "Geographical=US;", 42700, decimals=-8),
+        row("k", "Geographical=NonUs;", 41600, decimals=-8),
+    ])  # fmt: skip
+    region = revenue_parts(conn, "AAPL", 2019, "FY", "2019-12-31")["axes"][0]
+    assert region["adds_up"] and region["decimals"] == -8
+    assert region["tolerance"] == 150 * M and region["split_difference"] == -16 * M
+
+
+def test_an_axis_that_does_not_add_up_has_no_allowance(conn, periods):
+    _store(conn, [r if r.segments else row("k", "", 165) for r in _year()])
+    axis = revenue_parts(conn, "AAPL", 2019, "FY", "2019-12-31")["axes"][0]
+    assert not axis["adds_up"] and axis["tolerance"] is None and axis["split_difference"] is None
+    assert axis["tolerance_basis"] is None
+
+
+def test_a_derived_q4_states_its_allowance(conn, periods):
+    _store(conn, [*_year(), *(r for q in QUARTERS for r in q)])
+    axis = revenue_parts(conn, "AAPL", 2019, "Q4", "2019-12-31")["axes"][0]
+    assert axis["derived"] and axis["tolerance"] == 1.5 * M and axis["split_difference"] == 0
+    assert axis["tolerance_basis"] == "derived_one_unit_per_figure"
+
+
+def _calc11_coarsest(size, decimals):
+    """Written apart from the code: each of `size` members and the total may be off by half
+    the last rounded digit at the coarsest precision (XBRL Calculations 1.1, round-to-nearest)."""
+    return (size + 1) * (10**-decimals) / 2
+
+
+@pytest.mark.parametrize(
+    ("size", "decimals", "expected"),
+    [(2, -6, 1.5 * M), (5, -6, 3 * M), (2, -8, 150 * M), (3, -3, 2000), (1, 0, 1.0)],
+)
+def test_the_allowance_matches_a_hand_worked_formula(size, decimals, expected):
+    assert rp.split_tolerance(size, decimals) == expected == _calc11_coarsest(size, decimals)
+    assert rp.split_tolerance(2, None) == 1.5  # exact figures: half a dollar each
+
+
+def test_the_reported_allowance_is_the_edge_find_split_uses():
+    apple = {m: v for m, v in APPLE_FY2019.items() if m != "Product"}
+    edge = rp.split_tolerance(5, -6)
+    assert find_split(apple, 260174 * M + edge, -6) is not None
+    assert find_split(apple, 260174 * M + edge + 1, -6) is None
+
+
 def test_more_than_twenty_members_are_not_searched(conn, periods):
     many = [row("k", "", 210)] + [row("k", f"BusinessSegments=M{i:02d};", 10) for i in range(21)]
     _store(conn, many)
@@ -650,6 +758,66 @@ def test_more_than_twenty_members_are_not_searched(conn, periods):
 
 def test_the_default_date_is_the_last_day_ended_in_new_york(conn, periods):
     _store(conn, _year())
-    r = revenue_parts(conn, "AAPL", 2019, "FY")  # the real clock, with its time zone
-    assert date.fromisoformat(r["as_of"]) > date(2026, 1, 1)
-    assert revenue_parts_series(conn, "AAPL", years=1)["as_of"] == r["as_of"]
+    # 03:00 UTC on Nov 30 is still Nov 29 in New York, so the last ended day is Nov 28
+    fixed = lambda: datetime(2026, 11, 30, 3, 0, tzinfo=UTC)  # noqa: E731
+    r = revenue_parts(conn, "AAPL", 2019, "FY", now=fixed)
+    assert r["as_of"] == "2026-11-28"
+    assert revenue_parts_series(conn, "AAPL", years=1, now=fixed)["as_of"] == "2026-11-28"
+
+
+def test_the_default_clock_is_timezone_aware():
+    import inspect
+
+    default = inspect.signature(revenue_parts).parameters["now"].default
+    assert default().tzinfo is not None
+
+
+# -- what is not read (#680 item 4) -------------------------------------------------------------
+
+
+def _skip(conn, accession, end, rows, filed="2019-10-31", quarters=4):
+    conn.execute("INSERT OR IGNORE INTO revenue_part_files VALUES ('t', 'u', 's', 1, 'now', 0)")
+    conn.execute(
+        "INSERT INTO revenue_part_skips VALUES ('t', ?, ?, ?, ?, ?, 'unknown_dimensions', ?)",
+        (CIK, accession, filed, end, quarters, rows),
+    )
+
+
+def test_not_read_counts_the_newest_filings_unknown_axes(conn, periods):
+    _store(conn, [*_year(), *_year("recast", 90, 70, filed="2020-10-30")])
+    _skip(conn, "k", "2019-09-30", 3)
+    _skip(conn, "recast", "2019-09-30", 2, filed="2020-10-30")
+    _skip(conn, "k", "2018-09-30", 7)  # another period
+    assert revenue_parts(conn, "AAPL", 2019, "FY", "2019-12-31")["not_read"] == {
+        "unknown_dimension_rows": 3
+    }
+    later = revenue_parts(conn, "AAPL", 2019, "FY", "2020-12-31")
+    assert later["not_read"] == {"unknown_dimension_rows": 2}  # the recast's, not both
+
+
+def test_a_period_with_only_unknown_axes_still_counts(conn, periods):
+    _store(conn, [row("k", "", 160)])
+    _skip(conn, "k", "2019-09-30", 4)
+    r = revenue_parts(conn, "AAPL", 2019, "FY", "2019-12-31")
+    assert r["axes"] == [] and r["not_read"] == {"unknown_dimension_rows": 4}
+
+
+def test_rows_outside_fiscal_periods_are_counted_by_period(conn, periods):
+    _store(conn, [
+        *_year(),
+        row("k", "", 50, end="2019-09-23"),  # 5 days from the year end: read, not counted
+        row("k", "BusinessSegments=A;", 10, end="2019-10-12"),  # 14 days: no period
+        row("k", "", 30, end="2019-10-12"),
+        row("q", "", 30, end="2019-10-12", filed="2019-11-05", form="10-Q"),
+        row("late", "", 30, end="2017-09-30", filed="2020-01-15"),  # filed after the date
+    ])  # fmt: skip
+    r = revenue_parts(conn, "AAPL", 2019, "FY", "2019-12-31")
+    expected = {
+        "rows": 3,
+        "filings": 2,
+        "periods": [{"period_end": "2019-10-12", "quarters": 4, "rows": 3, "filings": 2}],
+    }
+    assert r["rows_outside_fiscal_periods"] == expected
+    series = revenue_parts_series(conn, "AAPL", "2019-12-31", years=1)
+    assert series["rows_outside_fiscal_periods"] == expected
+    assert all("not_read" in p for p in series["periods"])

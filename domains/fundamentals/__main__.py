@@ -147,7 +147,12 @@ def _print_period(result: dict) -> None:
         f"{result['as_of']}: revenue {result['revenue'] / 1e6:,.0f}M"
     )
     for axis in result["axes"]:
-        state = "adds up" if axis["adds_up"] else f"does not add up (gap {axis['gap']})"
+        state = (
+            f"adds up within {axis['tolerance'] / 1e6:,.1f}M, "
+            f"off by {axis['split_difference'] / 1e6:+,.1f}M"
+            if axis["adds_up"]
+            else f"does not add up (gap {axis['gap']})"
+        )
         derived = ", derived" if axis["derived"] else ""
         filing = axis["filing"]
         print(
@@ -172,6 +177,16 @@ def _print_period(result: dict) -> None:
         print(f"  note: {note['code']} {note['params']}")
     if result["left_out"]:
         print(f"  left out: {len(result['left_out'])} other axes or pairs")
+    if result["not_read"]["unknown_dimension_rows"]:
+        print(f"  not read: {result['not_read']['unknown_dimension_rows']} rows with unknown axes")
+
+
+def _print_outside(outside: dict) -> None:
+    if outside["rows"]:
+        print(
+            f"outside Warren's fiscal periods: {outside['rows']} rows in {outside['filings']} "
+            f"filings, {len(outside['periods'])} period ends"
+        )
 
 
 def cmd_revenue_parts_show(args: argparse.Namespace) -> int:
@@ -189,11 +204,13 @@ def cmd_revenue_parts_show(args: argparse.Namespace) -> int:
         print(json.dumps(result, indent=2))
     elif args.period:
         _print_period(result)
+        _print_outside(result["rows_outside_fiscal_periods"])
     else:
         for item in result["periods"]:
             _print_period(item)
         for note in result["notes"]:
             print(f"note: {note['code']} {note['params']}")
+        _print_outside(result["rows_outside_fiscal_periods"])
     return 0
 
 

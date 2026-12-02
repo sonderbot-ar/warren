@@ -103,16 +103,22 @@ def load_file(conn: sqlite3.Connection, filtered: Filtered) -> int:
         )
     }
     best: dict[tuple, dict] = {}
+    unknown: set[tuple] = set()  # facts whose hash has no DIM row, deduplicated as stored rows
     for n in filtered.nums:
         sub = subs[n["adsh"]]
         if known.get(n["adsh"], filtered.name) != filtered.name:
             continue
         seg = "" if int(n["dimn"]) == 0 else segments.get(n["dimh"])
         if seg is None:
-            continue  # a hash with no DIM row: its axes are unknown
+            # a hash with no DIM row: its axes are unknown, so it is counted, not stored (#680)
+            unknown.add((n["adsh"], n["tag"], n["ddate"], int(n["qtrs"]), n["dimh"]))
+            continue
         key = (n["adsh"], n["tag"], n["ddate"], int(n["qtrs"]), seg)
         if key not in best or int(n["iprx"] or 0) < int(best[key]["iprx"] or 0):
             best[key] = {**n, "segments": seg, "sub": sub}
+    skips: dict[tuple, int] = defaultdict(int)
+    for adsh, _tag, ddate, qtrs, _hash in unknown:
+        skips[(adsh, ddate, qtrs)] += 1
     rows = [
         (
             str(int(r["sub"]["cik"])).zfill(10),
@@ -150,6 +156,23 @@ def load_file(conn: sqlite3.Connection, filtered: Filtered) -> int:
         rows,
     )
     added = conn.total_changes - before
+    conn.execute("DELETE FROM revenue_part_skips WHERE source_file = ?", (filtered.name,))
+    conn.executemany(
+        "INSERT INTO revenue_part_skips (source_file, cik, accession_no, filed_at, period_end, "
+        "quarters, reason, rows) VALUES (?, ?, ?, ?, ?, ?, 'unknown_dimensions', ?)",
+        [
+            (
+                filtered.name,
+                str(int(subs[adsh]["cik"])).zfill(10),
+                adsh,
+                _iso(subs[adsh]["filed"]),
+                _iso(ddate),
+                qtrs,
+                count,
+            )
+            for (adsh, ddate, qtrs), count in sorted(skips.items())
+        ],
+    )
     conn.execute(
         "UPDATE revenue_part_files SET rows = rows + ? WHERE name = ?", (added, filtered.name)
     )
@@ -185,14 +208,20 @@ def _unit(decimals: int | None) -> float:
     return 0.5 * 10.0 ** (-decimals) if decimals is not None else 0.5
 
 
+def split_tolerance(size: int, decimals: int | None) -> float:
+    """The most a split of `size` members may differ from its total and still add up: half a
+    rounding unit for each member and one for the total (#680 item 2)."""
+    return _unit(decimals) * (size + 1)
+
+
 def find_split(members: dict[str, float], total: float, decimals: int | None) -> list[str] | None:
     """The largest set of members whose sum is `total` within half a rounding unit per member
     (and for the total); ties go to the set first in name order. None when no set adds up."""
     names = sorted(members)
-    half = _unit(decimals)
     for size in range(len(names), 0, -1):
+        allowed = split_tolerance(size, decimals)
         for subset in combinations(names, size):
-            if abs(sum(members[m] for m in subset) - total) <= half * (size + 1):
+            if abs(sum(members[m] for m in subset) - total) <= allowed:
                 return list(subset)
     return None
 
@@ -309,6 +338,77 @@ def _rows(conn: sqlite3.Connection, ciks: list[str], as_of: date) -> list[Row]:
             [*ciks, as_of.isoformat()],
         )
     ]
+
+
+@dataclass(frozen=True)
+class Skip:
+    """Facts a filing gave for one period that Warren could not store (#680 item 4)."""
+
+    accession_no: str
+    filed_at: date
+    period_end: date
+    quarters: int
+    reason: str
+    rows: int
+
+
+def _skips(conn: sqlite3.Connection, ciks: list[str], as_of: date) -> list[Skip]:
+    marks = ",".join("?" * len(ciks))
+    return [
+        Skip(r[0], date.fromisoformat(r[1]), date.fromisoformat(r[2]), r[3], r[4], r[5])
+        for r in conn.execute(
+            # a filing all of whose facts were skipped is not known when a second file
+            # repeats it, so it may be counted in both: count it once (#689 gatekeeper)
+            "SELECT accession_no, filed_at, period_end, quarters, reason, MAX(rows) "
+            f"FROM revenue_part_skips WHERE cik IN ({marks}) AND filed_at <= ? "
+            "GROUP BY accession_no, filed_at, period_end, quarters, reason",
+            [*ciks, as_of.isoformat()],
+        )
+    ]
+
+
+def _not_read(mine: list[Row], skips: list[Skip], period: Period) -> dict:
+    """Facts with unknown axes in the newest filing that reports the period, the filing
+    `left_out` reads (or the newest that gave only such facts)."""
+    window = timedelta(days=LABEL_DAYS)
+    own = [
+        k
+        for k in skips
+        if k.quarters == period.quarters and abs(k.period_end - period.period_end) <= window
+    ]
+    filings = [(r.filed_at, r.accession_no) for r in mine] or [
+        (k.filed_at, k.accession_no) for k in own
+    ]
+    newest = max(filings)[1] if filings else None
+    return {
+        "unknown_dimension_rows": sum(
+            k.rows for k in own if k.accession_no == newest and k.reason == "unknown_dimensions"
+        )
+    }
+
+
+def _outside(rows: list[Row], periods: list[Period]) -> dict:
+    """The stored facts whose period matches no fiscal period Warren reads revenue for."""
+    window = timedelta(days=LABEL_DAYS)
+    outside: dict[tuple[date, int], list[Row]] = defaultdict(list)
+    for r in rows:
+        if not any(
+            r.quarters == p.quarters and abs(r.period_end - p.period_end) <= window for p in periods
+        ):
+            outside[(r.period_end, r.quarters)].append(r)
+    return {
+        "rows": sum(len(v) for v in outside.values()),
+        "filings": len({r.accession_no for v in outside.values() for r in v}),
+        "periods": [
+            {
+                "period_end": end.isoformat(),
+                "quarters": quarters,
+                "rows": len(v),
+                "filings": len({r.accession_no for r in v}),
+            }
+            for (end, quarters), v in sorted(outside.items(), key=lambda kv: kv[0], reverse=True)
+        ],
+    }
 
 
 def _in_period(rows: Iterable[Row], period: Period) -> list[Row]:
@@ -757,6 +857,12 @@ def _axis_dict(
         "tag": view.tag,
         "total": view.total,
         "adds_up": split is not None,
+        "tolerance": split_tolerance(len(split), view.decimals) if split else None,
+        "split_difference": (view.total - sum(view.members[m] for m in split) if split else None),
+        # a derived quarter's figures each carry four roundings; the split search allows one
+        "tolerance_basis": (
+            ("derived_one_unit_per_figure" if view.derived else "filed") if split else None
+        ),
         "gap": gap,
         "decimals": view.decimals,
         "derived": view.derived,
@@ -788,7 +894,13 @@ def _left_out(rows: list[Row]) -> list[str]:
 
 
 def _period_dict(
-    period: Period, periods: list[Period], rows: list[Row], cik: str, ticker: str, as_of: date
+    period: Period,
+    periods: list[Period],
+    rows: list[Row],
+    cik: str,
+    ticker: str,
+    as_of: date,
+    skips: Iterable[Skip] = (),
 ) -> dict:
     mine = _in_period(rows, period)
     axes, notes = [], []
@@ -829,6 +941,7 @@ def _period_dict(
         "revenue": period.revenue,
         "axes": axes,
         "left_out": _left_out(mine),
+        "not_read": _not_read(mine, list(skips), period),
         "notes": notes,
     }
 
@@ -868,7 +981,9 @@ def revenue_parts(
             fiscal_period=fiscal_period,
             as_of=day.isoformat(),
         )
-    return _period_dict(period, periods, _rows(conn, ciks, day), cik, ticker, day)
+    rows = _rows(conn, ciks, day)
+    result = _period_dict(period, periods, rows, cik, ticker, day, _skips(conn, ciks, day))
+    return {**result, "rows_outside_fiscal_periods": _outside(rows, periods)}
 
 
 def _member_order(results: list[dict]) -> dict[str, list[str]]:
@@ -930,7 +1045,8 @@ def revenue_parts_series(
     last_year = max(p.fiscal_year for p in periods)
     chosen = [p for p in periods if p.fiscal_year > last_year - years]
     rows = _rows(conn, ciks, day)
-    results = [_period_dict(p, periods, rows, cik, ticker, day) for p in chosen]
+    skips = _skips(conn, ciks, day)
+    results = [_period_dict(p, periods, rows, cik, ticker, day, skips) for p in chosen]
     return {
         "ticker": ticker.upper(),
         "cik": cik,
@@ -939,5 +1055,6 @@ def revenue_parts_series(
         "currency": "USD",
         "member_order": _member_order(results),
         "notes": _members_change(results),
+        "rows_outside_fiscal_periods": _outside(rows, periods),
         "periods": results,
     }
