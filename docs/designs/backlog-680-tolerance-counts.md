@@ -2,7 +2,7 @@
 
 Issue: https://github.com/sonderbot-ar/warren/issues/680 (items 2, 4 and 5 of the #679 follow-ups; item 1 merged as v0.10.78) · Branch `backlog-680-tolerance-counts` · Version v0.10.79 when merged.
 
-Status: In progress (dec.02.2026): building.
+Status: In progress (dec.02.2026): Steps 0–5 built; PR review.
 
 ## Problem
 
@@ -65,6 +65,25 @@ Exit: the counts on the eight companies are in Results, with one filing cited fo
 - **Tighten the allowance instead of showing it** (one half-unit per member at that member's own rounding, not the axis's coarsest). Closer to what each figure states, but it changes which splits add up today, which is a separate decision with its own results; showing the allowance first lets the app and the next review see how often it matters. Left on #680.
 - **Store the dropped rows with `segments` marked unknown.** It would let a later rule use them, but every read would have to filter them out, and nothing can use a row whose axes are unknown. Counts are enough.
 - **Count unlabelled rows per period.** They belong to no period by definition; a company-wide count with their period ends is the honest place.
+
+## Results (Step 5)
+
+All eight companies, the last five fiscal years, as of 2026-11-30 (`revenue_parts_series`), after re-reading the 45 cached files (`revenue-parts fetch`, no new download):
+
+| Company | Axes | Add up | Of which derived Q4 | Widest allowance against the total | Unknown-axis facts | Facts outside fiscal periods |
+|---|---|---|---|---|---|---|
+| Apple | 50 | 50 | 8 | 3.0M, 0.004% (FY2023Q3 segments) | 0 | 0 |
+| Microsoft | 61 | 61 | 10 | 5.5M, 0.011% | 0 | 0 |
+| Walmart | 24 | 13 | 0 | 2.0M, 0.001% | 0 | 0 |
+| Coca-Cola | 68 | 58 | 10 | 4.5M, 0.044% | 0 | 0 |
+| P&G | 24 | 9 | 1 | 150M, 0.183% (FY2023 regions) | 0 | 2 (2 filings) |
+| J&J | 46 | 46 | 6 | 2.5M, 0.013% | 0 | 0 |
+| Caterpillar | 61 | 40 | 4 | 2.5M, 0.018% | 0 | 0 |
+| Exxon | 30 | 26 | 4 | 5.0M, 0.005% | 0 | 0 |
+
+- **The allowance.** No split's difference exceeds its allowance (by construction, and checked). Only P&G's yearly regions are coarse: filed at −8, allowed 150M, off by −6M, −39M, +16M and −32M for FY2023–FY2026 (signed as `gap`, total minus members). Every other axis is allowed at most 5.5M. So the loose check matters for one company and one axis today.
+- **Unknown axes: none.** No file in the 45 gives a row whose hash is missing from its `dim` table, as the analyst expected (the SEC builds `dim` from the hashes `num` uses). The count stays as a guard.
+- **Outside Warren's fiscal periods: two facts, one kind.** P&G's 10-Qs filed 2019-01-23 (0000080424-19-000014) and 2019-04-23 (0000080424-19-000031) tag the Merck consumer health business's yearly sales, about 1,000M, under `BusinessAcquisition`, for calendar 2018 and 2017; P&G's year ends in June, so the 12 months to December match no period. They are not revenue parts, and nothing was lost.
 
 ## Review notes
 
