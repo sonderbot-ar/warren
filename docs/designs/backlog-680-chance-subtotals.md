@@ -2,7 +2,7 @@
 
 Issue: https://github.com/sonderbot-ar/warren/issues/680 (item 3 of the #679 follow-ups; items 1, 2, 4 and 5 merged as v0.10.78 and v0.10.79) · Branch `backlog-680-chance-subtotals` · Version v0.10.80 when merged.
 
-Status: In progress (dec.02.2026). Steps 0–2 built; PR next.
+Status: Done (dec.02.2026). Merged as v0.10.80 (PR #692, merge `85b9c13`); gatekeeper GO; CI green (3,274 passed).
 
 ## Problem
 
@@ -88,6 +88,7 @@ Walmart, P&G, Caterpillar and Exxon have no candidate.
 - **Explainer.** Eleven guesses, answered in Step 1's details: the candidate pool and parts (1, 2, 7), the tag and precision (3, 4), a derived Q4 as candidate (5), recasts (6), `first_failed` (8), the universe and date (9, 10), the exit (11: the two named cases, every candidate listed).
 - **Analyst.** GO, no blockers. 1 (a rename leaves no evidence) taken as a test and stated; 2 (one failure vetoes) kept on purpose, `first_failed` shows it; 3 (list all seven) and 4 (Coca-Cola's −250M) in Results; 5 (the front-end doc's branch) fixed.
 - **Professor.** GO, no blockers. 1 (compare within one presentation) and 3 (try the next subset before rejecting) to backlog, with no case on the eight today; 2 (definition linkbase) reworded without the unverified claim; 4 (the odds) in Results; 5 (overlapping periods) stated; 6 (a student sentence that does not call it a coincidence) for the front-end.
+- **Gatekeeper, PR #692.** GO: checks, point in time, the invariant, no test weakened, Results equal to the script. Ideas: one period tagged with two end dates in two filings would be counted twice in `periods_held` (none today; #693).
 - **Front-end lead.** No blockers. Invariant stated (4); derived Q4 as candidate stated (5); Coca-Cola's gap before and after in Results (3); the note's sentence is the front-end's (6), and must not say "coincidence", since a real subtotal filed once is also unconfirmed.
 
 ## Files to change
