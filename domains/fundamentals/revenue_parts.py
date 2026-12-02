@@ -49,6 +49,7 @@ from itertools import combinations
 from typing import NamedTuple
 
 from domains.analysis import financial_math as fm
+from domains.analysis.reported import LENGTH_NOTE_DAYS
 from domains.fundamentals.facts import get_facts
 from domains.fundamentals.fsn_client import Filtered
 from domains.fundamentals.universe import PHASE1_UNIVERSE, get_universe_company
@@ -1164,11 +1165,11 @@ CHANGE_NOTE_CODES = (  # #683: why a change figure is missing or must be read wi
     "offsetting_changes",  # change note: a part moved against the total, or more than all of it
     "previous_not_positive",  # member change note: no growth over a zero or negative base
     "rename_clash",  # change note: two filed names share one newest name: each kept as filed
-    "period_length_differs",  # change note: the two periods differ by more than 3 days
+    "period_length_differs",  # change note: a 14-week quarter or 53-week year against 13 or 52
 )
 # rename_clash params {newest, members (the filed names, sorted), side ("current"|"previous")};
-# period_length_differs params {days, previous_days} (both ends counted, from Warren's revenue)
-PERIOD_LENGTH_ALLOWANCE_DAYS = 3  # a 52/53-week calendar moves an end by up to 3 days (#696)
+# period_length_differs is the reported figures' note (`domains.analysis.reported`), same rule
+# and params: {days, prior_days} (both ends counted), when they differ by LENGTH_NOTE_DAYS or more
 # member_renamed sits on the axis change and on the renamed member's change, with params
 # {member (the name now), filed_as (the name a year earlier)}
 
@@ -1377,6 +1378,8 @@ def add_changes(
     axis["change"] = {
         "previous_period": previous_period["period"],
         "previous_period_end": previous_period["period_end"],
+        "previous_period_start": previous_period["period_start"],
+        "previous_days": previous_period["days"],
         "previous_filing": previous["filing"],
         "previous_derived_from": previous["derived_from"],
         "previous_presentation": previous["presentation"],
@@ -1397,16 +1400,17 @@ def add_changes(
 
 
 def _period_length_note(period: Period, earlier: Period | None) -> dict | None:
-    """`period_length_differs` when the two periods' lengths differ by more than
-    PERIOD_LENGTH_ALLOWANCE_DAYS (a 14-week quarter against 13, a 53-week year against 52):
-    growth is as reported, over unequal spans (#696). None when a start is unknown."""
+    """`period_length_differs` when the two periods' lengths differ by LENGTH_NOTE_DAYS or more
+    (a 14-week quarter against 13, a 53-week year against 52), with the reported figures' rule
+    and params, so every view of one quarter agrees (#696, analyst). The change is still given,
+    as reported. None when a start is unknown."""
     if earlier is None or period.days is None or earlier.days is None:
         return None
-    if abs(period.days - earlier.days) <= PERIOD_LENGTH_ALLOWANCE_DAYS:
+    if abs(period.days - earlier.days) < LENGTH_NOTE_DAYS:
         return None
     return {
         "code": "period_length_differs",
-        "params": {"days": period.days, "previous_days": earlier.days},
+        "params": {"days": period.days, "prior_days": earlier.days},
     }
 
 
@@ -1434,6 +1438,8 @@ def _with_changes(
         axis["change"] = {
             "previous_period": previous["period"] if previous else None,
             "previous_period_end": previous["period_end"] if previous else None,
+            "previous_period_start": previous["period_start"] if previous else None,
+            "previous_days": previous["days"] if previous else None,
             "previous_filing": None,
             "previous_derived_from": None,
             "previous_presentation": None,
