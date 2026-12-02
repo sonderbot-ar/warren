@@ -30,6 +30,8 @@ filed in `revenue_part_facts`. Reading them (design: docs/designs/backlog-472-se
    A derived member lists the four values it came from, each with the filing whose figure is
    subtracted (the newest as of the cut-off) and the filing that first gave that split (#682).
 6. The split: the largest set of members that adds up to the total within rounding.
+7. A member equal to the sum of others is a subtotal only when the same sum holds in another
+   period the company filed and fails in none (#680 item 3): one period's match can be chance.
 
 The arithmetic here is adding and subtracting filed figures, as the facts layer derives its own
 Q4 (`facts._derive`); no model or valuation number is computed.
@@ -485,6 +487,60 @@ def axis_view(rows: list[Row], axis: str) -> AxisView | None:
     return _filing_view(rows, axis, filings[-1].accession_no)
 
 
+@dataclass(frozen=True)
+class FiledPeriod:
+    """One period a company filed on an axis, read as rule 2 reads it: its newest filing's split
+    (#680 item 3)."""
+
+    period_end: date
+    quarters: int
+    view: AxisView
+
+
+def filed_periods(rows: list[Row], axis: str) -> list[FiledPeriod]:
+    """Every period filed on `axis` among `rows`, newest period end first."""
+    groups: dict[tuple[date, int], list[Row]] = defaultdict(list)
+    for r in rows:
+        groups[(r.period_end, r.quarters)].append(r)
+    found = []
+    for (end, quarters), group in groups.items():
+        view = axis_view(group, axis)
+        if view is not None:
+            found.append(FiledPeriod(end, quarters, view))
+    return sorted(found, key=lambda p: (p.period_end, p.quarters), reverse=True)
+
+
+def subtotal_check(member: str, parts: list[str], others: Iterable[FiledPeriod]) -> dict:
+    """Whether `member` = the sum of `parts` in the other filed periods: a period that reports
+    the member and every part holds when the sum is within its allowance, else fails. A
+    subtotal is confirmed when at least one period holds and none fails (#680 item 3)."""
+    held, failed = 0, []
+    for p in others:
+        values = p.view.members
+        if member not in values or any(x not in values for x in parts):
+            continue
+        allowed = split_tolerance(len(parts), p.view.decimals)
+        if abs(values[member] - sum(values[x] for x in parts)) <= allowed:
+            held += 1
+        else:
+            failed.append(p)
+    newest = failed[0] if failed else None  # `others` come newest first
+    return {
+        "confirmed": held >= 1 and not failed,
+        "periods_held": held,
+        "periods_failed": len(failed),
+        "first_failed": (
+            {
+                "period_end": newest.period_end.isoformat(),
+                "quarters": newest.quarters,
+                "accession_no": newest.view.filing.accession_no,
+            }
+            if newest
+            else None
+        ),
+    }
+
+
 def _same(a: AxisView, b: AxisView) -> bool:
     """Two views give the same split: the same members, each value within rounding."""
     half = max(_unit(a.decimals), _unit(b.decimals))
@@ -779,8 +835,12 @@ def _axis_dict(
     company_cik: str,
     fiscal_year: int,
     newest_members: set[str] | None = None,
+    others: Iterable[FiledPeriod] = (),
 ) -> dict:
+    """One axis of one period. `others`: the axis's other filed periods, the evidence a
+    candidate subtotal is checked against."""
     kind, qualified = AXES[view.axis]
+    others = list(others)
     notes = list(view.notes)
     if view.changed_later:
         notes.append(
@@ -808,16 +868,35 @@ def _axis_dict(
     else:
         split = find_split(view.members, view.total, view.decimals)
     inside = set(split or [])
-    # Without a split, a member that is the sum of others (Apple's Product line) is still a
-    # subtotal, and the gap leaves it out so it is not counted twice.
-    subtotals = {}
+    # A member that is the sum of others (Apple's Product line) is a subtotal when the same sum
+    # holds in another filed period and fails in none (#680 item 3); without a split, the gap
+    # leaves it out so it is not counted twice. A one-period match is a coincidence until shown.
+    subtotals, checks = {}, {}
     for name, value in view.members.items():
         if name in inside or len(view.members) > MAX_MEMBERS:
             continue
         pool = inside if split else set(view.members) - {name}
         found = subtotal_of(value, {m: view.members[m] for m in pool}, view.decimals)
-        if found:
+        if not found:
+            continue
+        check = subtotal_check(name, found, others)
+        checks[name] = check
+        if check["confirmed"]:
             subtotals[name] = found
+        else:
+            notes.append(
+                {
+                    "code": "subtotal_not_confirmed",
+                    "params": {
+                        "axis": view.axis,
+                        "member": name,
+                        "parts": found,
+                        "periods_held": check["periods_held"],
+                        "periods_failed": check["periods_failed"],
+                        "first_failed": check["first_failed"],
+                    },
+                }
+            )
     members = []
     for name in sorted(view.members, key=lambda m: (-view.members[m], m)):
         value = view.members[name]
@@ -832,6 +911,11 @@ def _axis_dict(
                 ),
                 "in_split": name in inside,
                 "subtotal_of": subtotal,
+                "subtotal_check": (
+                    {k: checks[name][k] for k in ("confirmed", "periods_held", "periods_failed")}
+                    if name in checks
+                    else None
+                ),
             }
         )
     gap = None
@@ -901,9 +985,12 @@ def _period_dict(
     ticker: str,
     as_of: date,
     skips: Iterable[Skip] = (),
+    history: dict[str, list[FiledPeriod]] | None = None,
 ) -> dict:
     mine = _in_period(rows, period)
     axes, notes = [], []
+    history = {} if history is None else history
+    window = timedelta(days=LABEL_DAYS)
     for axis in AXES:
         view = axis_view(mine, axis)
         if view is None and period.fiscal_period == "Q4":
@@ -928,7 +1015,17 @@ def _period_dict(
             if view.derived:
                 on_axis = _filings_on_axis(rows, axis)
                 newest = set(_filing_view(rows, axis, on_axis[-1].accession_no).members)
-            axes.append(_axis_dict(view, period.revenue, cik, period.fiscal_year, newest))
+            if axis not in history:
+                history[axis] = filed_periods(rows, axis)
+            others = [
+                p
+                for p in history[axis]
+                if not (
+                    p.quarters == period.quarters
+                    and abs(p.period_end - period.period_end) <= window
+                )
+            ]
+            axes.append(_axis_dict(view, period.revenue, cik, period.fiscal_year, newest, others))
     return {
         "ticker": ticker.upper(),
         "cik": cik,
@@ -1046,7 +1143,8 @@ def revenue_parts_series(
     chosen = [p for p in periods if p.fiscal_year > last_year - years]
     rows = _rows(conn, ciks, day)
     skips = _skips(conn, ciks, day)
-    results = [_period_dict(p, periods, rows, cik, ticker, day, skips) for p in chosen]
+    history: dict[str, list[FiledPeriod]] = {}  # each axis's filed periods, read once
+    results = [_period_dict(p, periods, rows, cik, ticker, day, skips, history) for p in chosen]
     return {
         "ticker": ticker.upper(),
         "cik": cik,

@@ -674,18 +674,153 @@ def test_read_a_derived_total_within_four_half_units_is_warren_revenue(conn, per
     assert [n["code"] for n in axis["notes"]] == ["total_not_warren_revenue"]
 
 
-def test_without_a_split_a_subtotal_is_not_counted_twice_and_too_many_members(conn, periods):
-    year = [
-        row("k", "", 170),
-        row("k", "ProductOrService=A;", 100),
-        row("k", "ProductOrService=B;", 60),
-        row("k", "ProductOrService=Goods;", 160),  # A + B
+def _goods_year(acc, goods, *, end="2019-09-30", filed="2019-10-31", parts=("A", "B")):
+    values = {"A": 100, "B": 60}
+    return [
+        row(acc, "", 170, end=end, filed=filed),
+        *(row(acc, f"ProductOrService={m};", values[m], end=end, filed=filed) for m in parts),
+        row(acc, "ProductOrService=Goods;", goods, end=end, filed=filed),
     ]
-    _store(conn, year)
+
+
+def _subtotal_notes(axis):
+    return [n for n in axis["notes"] if n["code"] == "subtotal_not_confirmed"]
+
+
+LAST_YEAR = {"end": "2018-09-30", "filed": "2018-11-05"}
+
+
+def _goods(axis):
+    goods = next(m for m in axis["members"] if m["member"] == "Goods")
+    # the invariant the app relies on: parts listed exactly when the subtotal is confirmed
+    for m in axis["members"]:
+        confirmed = bool(m["subtotal_check"] and m["subtotal_check"]["confirmed"])
+        assert bool(m["subtotal_of"]) == confirmed
+    return goods
+
+
+def test_a_subtotal_that_holds_in_another_year_is_not_counted_twice(conn, periods):
+    _store(conn, [*_goods_year("k", 160), *_goods_year("k18", 160, **LAST_YEAR)])
     axis = revenue_parts(conn, "AAPL", 2019, "FY", "2019-12-31")["axes"][0]
     assert not axis["adds_up"] and axis["gap"] == 10 * M  # 170 − (100 + 60), Goods left out
-    goods = next(m for m in axis["members"] if m["member"] == "Goods")
+    goods = _goods(axis)
     assert goods["subtotal_of"] == ["A", "B"] and not goods["in_split"]
+    assert goods["subtotal_check"] == {"confirmed": True, "periods_held": 1, "periods_failed": 0}
+    assert _subtotal_notes(axis) == []
+
+
+def test_a_one_period_match_is_not_a_subtotal(conn, periods):
+    # #680 item 3: with nothing else filed, Goods = A + B may be chance, so it counts in the gap
+    _store(conn, _goods_year("k", 160))
+    axis = revenue_parts(conn, "AAPL", 2019, "FY", "2019-12-31")["axes"][0]
+    assert not axis["adds_up"] and axis["gap"] == -150 * M  # 170 − (100 + 60 + 160)
+    goods = _goods(axis)
+    assert goods["subtotal_of"] == []
+    assert goods["subtotal_check"] == {"confirmed": False, "periods_held": 0, "periods_failed": 0}
+    assert _subtotal_notes(axis) == [
+        {
+            "code": "subtotal_not_confirmed",
+            "params": {
+                "axis": "ProductOrService",
+                "member": "Goods",
+                "parts": ["A", "B"],
+                "periods_held": 0,
+                "periods_failed": 0,
+                "first_failed": None,
+            },
+        }
+    ]
+
+
+def test_a_match_that_fails_in_another_period_is_chance(conn, periods):
+    # Microsoft FY2023 Q1: Product = five product lines within 1M, and in no other quarter
+    _store(conn, [
+        *_goods_year("k", 160),
+        *_goods_year("k18", 150, **LAST_YEAR),  # 150 is not 100 + 60
+        *_goods_year("k17", 160, end="2017-09-30", filed="2017-11-03"),  # held once before
+    ])  # fmt: skip
+    axis = revenue_parts(conn, "AAPL", 2019, "FY", "2019-12-31")["axes"][0]
+    goods = _goods(axis)
+    assert goods["subtotal_check"] == {"confirmed": False, "periods_held": 1, "periods_failed": 1}
+    assert axis["gap"] == -150 * M
+    (note,) = _subtotal_notes(axis)
+    assert note["params"]["first_failed"] == {
+        "period_end": "2018-09-30",
+        "quarters": 4,
+        "accession_no": "k18",
+    }
+
+
+def test_a_period_missing_a_part_is_not_counted(conn, periods):
+    _store(conn, [*_goods_year("k", 160), *_goods_year("k18", 999, parts=("A",), **LAST_YEAR)])
+    goods = _goods(revenue_parts(conn, "AAPL", 2019, "FY", "2019-12-31")["axes"][0])
+    assert goods["subtotal_check"] == {"confirmed": False, "periods_held": 0, "periods_failed": 0}
+
+
+def test_a_period_filed_after_the_date_is_not_evidence(conn, periods):
+    later = _goods_year("k20", 160, end="2020-09-30", filed="2020-10-30")
+    _store(conn, [*_goods_year("k", 160), *later])
+    before = _goods(revenue_parts(conn, "AAPL", 2019, "FY", "2019-12-31")["axes"][0])
+    assert before["subtotal_check"]["confirmed"] is False
+    after = _goods(revenue_parts(conn, "AAPL", 2019, "FY", "2020-12-31")["axes"][0])
+    assert after["subtotal_check"]["confirmed"] is True
+
+
+def test_a_derived_q4_is_checked_against_filed_periods_and_is_never_evidence(conn, periods):
+    quarters = [
+        ("q1", "2018-12-31", "2019-01-30", 30, 10),
+        ("q2", "2019-03-31", "2019-05-01", 20, 15),
+        ("q3", "2019-06-30", "2019-07-31", 25, 15),
+    ]
+    rows = [
+        row("k", "ProductOrService=A;", 100),
+        row("k", "ProductOrService=B;", 60),
+        row("k", "ProductOrService=Goods;", 160),
+        row("k", "", 160),
+    ]
+    for acc, end, filed, a, b in quarters:
+        kw = {"end": end, "filed": filed, "quarters": 1, "form": "10-Q"}
+        rows += [
+            row(acc, "ProductOrService=A;", a, **kw),
+            row(acc, "ProductOrService=B;", b, **kw),
+            row(acc, "ProductOrService=Goods;", a + b, **kw),
+            row(acc, "", a + b, **kw),
+        ]
+    _store(conn, rows)
+    q4 = revenue_parts(conn, "AAPL", 2019, "Q4", "2019-12-31")["axes"][0]
+    assert q4["derived"]
+    goods = _goods(q4)
+    # Q4 is the year less three quarters: its own match is checked against the four filed ones
+    assert goods["subtotal_check"] == {"confirmed": True, "periods_held": 4, "periods_failed": 0}
+    year = _goods(revenue_parts(conn, "AAPL", 2019, "FY", "2019-12-31")["axes"][0])
+    # the year is in its split, so Goods is outside it and checked against Q1–Q3 only
+    assert year["subtotal_check"] == {"confirmed": True, "periods_held": 3, "periods_failed": 0}
+
+
+def test_a_renamed_part_leaves_no_evidence_and_says_so(conn, periods):
+    # a real subtotal whose part was named otherwise last year (Walmart's SamsClub, later
+    # SamsClubSegment): no other period reports all its parts, so it is not confirmed (#680)
+    last = [
+        row("k18", "", 170, **LAST_YEAR),
+        row("k18", "ProductOrService=A;", 100, **LAST_YEAR),
+        row("k18", "ProductOrService=OldB;", 60, **LAST_YEAR),
+        row("k18", "ProductOrService=Goods;", 160, **LAST_YEAR),
+    ]
+    _store(conn, [*_goods_year("k", 160), *last])
+    axis = revenue_parts(conn, "AAPL", 2019, "FY", "2019-12-31")["axes"][0]
+    goods = _goods(axis)
+    assert goods["subtotal_check"] == {"confirmed": False, "periods_held": 0, "periods_failed": 0}
+    assert [n["params"]["member"] for n in _subtotal_notes(axis)] == ["Goods"]
+
+
+@pytest.mark.parametrize(("off", "holds"), [(0, True), (1.5 * M, True), (1.5 * M + 1, False)])
+def test_a_period_holds_within_its_own_allowance(off, holds):
+    view = rp.AxisView(
+        "ProductOrService", CONTRACT, None, -6, {"A": 100 * M, "B": 60 * M, "G": 160 * M + off},
+        row("x", "", 0),
+    )  # fmt: skip
+    check = rp.subtotal_check("G", ["A", "B"], [rp.FiledPeriod(date(2018, 9, 30), 4, view)])
+    assert check["confirmed"] is holds and check["periods_failed"] == (0 if holds else 1)
 
 
 # -- the rounding allowance beside "adds up" (#680 item 2) --------------------------------------
