@@ -15,6 +15,7 @@ from domains.analysis.reported import (
     ReportedError,
     filing_url,
     parse_period,
+    period_length_note,
     reported_period,
 )
 from tests.analysis.conftest import AS_OF, revenue
@@ -271,17 +272,50 @@ def test_a_loss_before_tax_has_no_tax_rate(make_company):
 
 
 def test_growth_flags_periods_a_week_apart_in_length(company):
-    # a 14-week quarter: 97 days against 90, exactly LENGTH_NOTE_DAYS longer
+    # a 14-week quarter: 97 days against 90
     company.execute(
         "UPDATE financial_facts SET period_start = '2018-12-25' WHERE period_start = '2019-01-01' "
         "AND period_end = '2019-03-31'"
     )
     growth = reported_period(company, "TST", "FY2019Q1", AS_OF).ratio("revenue_growth_yoy")
-    notes = {n.code: n.params for n in growth.notes}
-    assert notes["period_length_differs"] == {"days": 97, "prior_days": 90}
-    assert 97 - 90 == LENGTH_NOTE_DAYS
+    notes = {n.code: n for n in growth.notes}
+    assert notes["period_length_differs"].params == {"days": 97, "prior_days": 90}
+    assert "a 53-week year or a 14-week quarter" in notes["period_length_differs"].text
     plain = reported_period(company, "TST", "FY2019Q2", AS_OF).ratio("revenue_growth_yoy")
     assert plain.notes == []
+
+
+@pytest.mark.parametrize(
+    ("start", "days", "noted"),
+    [
+        ("2018-12-27", 95, True),  # 5 days longer, as Coca-Cola's FY2021 Q1, 92 against 87 (#700)
+        ("2018-12-29", 93, True),  # 3 days longer: the edge
+        ("2018-12-30", 92, False),  # 2 days longer
+        ("2018-12-31", 91, False),  # a leap-year first quarter, 1 day longer
+        ("2019-01-02", 89, False),  # 1 day shorter
+        ("2019-01-04", 87, True),  # 3 days shorter: the edge
+    ],
+)
+def test_growth_flags_an_end_moved_by_half_a_week(company, start, days, noted):
+    company.execute(
+        f"UPDATE financial_facts SET period_start = '{start}' WHERE period_start = '2019-01-01' "
+        "AND period_end = '2019-03-31'"
+    )
+    growth = reported_period(company, "TST", "FY2019Q1", AS_OF).ratio("revenue_growth_yoy")
+    notes = {n.code: n for n in growth.notes}
+    assert ("period_length_differs" in notes) is noted
+    if noted:
+        assert notes["period_length_differs"].params == {"days": days, "prior_days": 90}
+        assert "moved by a few days" in notes["period_length_differs"].text
+    assert abs(days - 90) >= LENGTH_NOTE_DAYS or not noted
+
+
+def test_the_length_note_says_its_cause_by_size():
+    assert period_length_note(91, 90) is None
+    assert period_length_note(90, 93).params == {"days": 90, "prior_days": 93}
+    assert "moved by a few days" in period_length_note(92, 87).text
+    assert "53-week year" in period_length_note(371, 364).text
+    assert "53-week year" in period_length_note(364, 371).text
 
 
 def test_the_first_year_has_no_growth(company):

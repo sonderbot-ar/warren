@@ -1330,13 +1330,18 @@ def test_a_53_week_year_against_52_says_so(conn, monkeypatch):
     ("previous_start", "noted"),
     [
         ("2017-10-01", False),  # 364 days, as FY2019
-        ("2017-09-25", False),  # 6 days longer: Coca-Cola's Friday quarter ends move this much
+        ("2017-09-30", False),  # 1 day longer: a leap day
+        ("2017-09-29", False),  # 2 days longer
+        ("2017-09-28", True),  # 3 days longer: the edge (#700)
+        ("2017-09-25", True),  # 6 days longer: Coca-Cola's Friday quarter ends move this much
         ("2017-09-24", True),  # 7 days longer: a 53-week year
         ("2017-10-08", True),  # 7 days shorter
     ],
 )
 def test_the_length_rule_is_the_reported_figures_rule(conn, monkeypatch, previous_start, noted):
-    assert LENGTH_NOTE_DAYS == 7
+    # 3 days since #700 (it was 7, which missed Coca-Cola's moved quarter ends): one constant for
+    # the reported figures, the input charts and the revenue-part changes
+    assert LENGTH_NOTE_DAYS == 3
     _years_with_starts(monkeypatch, previous_start)
     _one_table(conn)
     axis, _ = _change(conn)
@@ -1820,3 +1825,275 @@ def test_an_unread_pair_on_the_split_tag_still_makes_members_not_read(conn, peri
     (note,) = _split_notes(axis)
     assert note["params"]["reason"] == "members_not_read"
     assert note["params"]["unread_members"] == ["Upstream"]
+
+
+# -- the year-earlier change of reconciling items (#703 item 9) ---------------------------------
+
+
+def _ko_year(acc, end, filed, *, corporate, filed_corporate=None, elim=-8, extra=None):
+    """A Coca-Cola-like year: gross segments A and B, an elimination and a corporate item.
+    `filed_corporate` files a corporate item that does not match the gap (`items_do_not_match`);
+    `extra` adds one more item."""
+    kw = {"end": end, "filed": filed, "tag": REV}
+    rows = [
+        row(acc, "", 100 + 60 + elim + corporate, **kw),
+        row(acc, f"BusinessSegments=A;{GROSS}", 100, **kw),
+        row(acc, f"BusinessSegments=B;{GROSS}", 60, **kw),
+        row(acc, "ConsolidationItems=ConsolidationEliminations;", elim, **kw),
+        row(
+            acc,
+            "ConsolidationItems=CorporateNonSegment;",
+            corporate if filed_corporate is None else filed_corporate,
+            **kw,
+        ),
+    ]
+    if extra:
+        rows.append(row(acc, f"ConsolidationItems={extra[0]};", extra[1], **kw))
+    return rows
+
+
+def _items(axis):
+    return {i["item"]: i["change"] for i in axis["reconciling_items"]}
+
+
+def test_items_are_compared_with_the_same_items_a_year_earlier(conn, two_years):
+    _store(conn, [
+        *_ko_year("k18", Y18, "2018-10-31", corporate=3, extra=("MaterialReconcilingItems", 9)),
+        *_ko_year("k19", Y19, "2019-10-31", corporate=2, elim=-10),
+    ])  # fmt: skip
+    axis, _ = _change(conn)
+    change = axis["change"]
+    assert axis["reconciled"] is True and change["previous_reconciled"] is True
+    assert _items(axis) == {
+        "ConsolidationEliminations": {
+            "previous_value": -8 * M,
+            "amount": -2 * M,
+            "previous_in_reconciliation": True,
+            "previous_role": "reconciling",
+            "notes": [],
+        },
+        "CorporateNonSegment": {
+            "previous_value": 3 * M,
+            "amount": -1 * M,
+            "previous_in_reconciliation": True,
+            "previous_role": "reconciling",
+            "notes": [],
+        },
+    }
+    # the gap is the items' sum in both years, so its change is theirs
+    assert change["previous_gap"] == -5 * M and axis["gap"] == -8 * M
+    assert change["gap_change"] == -3 * M
+    # the bridge (professor): members' amounts plus reconciled items' amounts = total change
+    members = sum(m["change"]["amount"] for m in axis["members"])
+    items = sum(c["amount"] for c in _items(axis).values())
+    assert members + items == change["total_change"] == -3 * M
+    assert change["removed_items"] == [
+        {"item": "MaterialReconcilingItems", "previous_value": 9 * M}
+    ]
+    assert "reconciled_in_one_year" not in _codes(change)
+    # members untouched: gross segments that do not add up, so no shares that add to one
+    assert not change["parts_add_up"] and "split_not_in_both" in _codes(change)
+
+
+def test_an_item_filed_only_this_year_has_no_change(conn, two_years):
+    _store(conn, [
+        *_ko_year("k18", Y18, "2018-10-31", corporate=3),
+        *_ko_year("k19", Y19, "2019-10-31", corporate=2, extra=("MaterialReconcilingItems", 9)),
+    ])  # fmt: skip
+    axis, _ = _change(conn)
+    items = _items(axis)
+    assert items["MaterialReconcilingItems"] is None
+    assert items["CorporateNonSegment"]["amount"] == -1 * M
+    assert axis["change"]["removed_items"] == []
+
+
+@pytest.mark.parametrize("off_year", ["previous", "current"])
+def test_a_gap_reconciled_in_one_year_only_gets_a_code(conn, two_years, off_year):
+    off = {"filed_corporate": 20}  # the corporate item filed does not close the gap
+    _store(conn, [
+        *_ko_year("k18", Y18, "2018-10-31", corporate=3, **(off if off_year == "previous" else {})),
+        *_ko_year("k19", Y19, "2019-10-31", corporate=6, **(off if off_year == "current" else {})),
+    ])  # fmt: skip
+    axis, _ = _change(conn)
+    change = axis["change"]
+    current = off_year != "current"
+    assert axis["reconciled"] is current and change["previous_reconciled"] is not current
+    (note,) = [n for n in change["notes"] if n["code"] == "reconciled_in_one_year"]
+    assert note["params"] == {
+        "reconciled": current,
+        "previous_reconciled": not current,
+        "reason": "items_do_not_match",
+    }
+    # the items' amounts are still given: they are filed figures on one basis
+    assert _items(axis)["CorporateNonSegment"]["previous_in_reconciliation"] is not current
+
+
+def test_one_year_adding_up_gives_no_reconciled_code(conn, two_years):
+    _store(conn, [
+        *_split("k18", Y18, "2018-10-31", 150, A=80, B=70),
+        *_ko_year("k19", Y19, "2019-10-31", corporate=2),
+    ])  # fmt: skip
+    axis, _ = _change(conn)
+    change = axis["change"]
+    assert change["previous_reconciled"] is None and change["previous_gap"] == 0
+    assert change["gap_change"] == -6 * M
+    assert "reconciled_in_one_year" not in _codes(change)
+    assert "split_not_in_both" in _codes(change)
+    assert all(c is None for c in _items(axis).values())  # no item filed a year earlier
+
+
+def test_a_recast_between_gives_items_their_previous_value_but_no_amount(conn, two_years):
+    q1 = "2018-12-31"
+    _store(conn, [
+        *_ko_year("k18", Y18, "2018-10-31", corporate=3),
+        *_split("q1", q1, "2019-01-30", 40, form="10-Q", quarters=1, A=30, B=10),
+        *_split("q1b", q1, "2019-05-01", 40, form="10-Q", quarters=1, A=20, B=20),
+        *_ko_year("k19", Y19, "2019-10-31", corporate=2),
+    ])  # fmt: skip
+    axis, _ = _change(conn)
+    change = axis["change"]
+    assert "previous_basis_differs" in _codes(change)
+    assert change["previous_gap"] == -5 * M and change["gap_change"] is None
+    assert _items(axis)["CorporateNonSegment"] == {
+        "previous_value": 3 * M,
+        "amount": None,
+        "previous_in_reconciliation": True,
+        "previous_role": "reconciling",
+        "notes": [],
+    }
+
+
+def test_no_year_earlier_leaves_the_items_change_empty(conn, periods):
+    _store(conn, _ko_rows())
+    axis = revenue_parts(conn, "AAPL", 2019, "FY", "2019-12-31")["axes"][0]
+    change = axis["change"]
+    assert _codes(change) == ["no_previous_period"]
+    assert (change["previous_gap"], change["gap_change"], change["previous_reconciled"]) == (
+        None,
+        None,
+        None,
+    )
+    assert change["removed_items"] == [] and all(c is None for c in _items(axis).values())
+
+
+def test_a_sum_or_netted_item_gets_no_amount(conn, two_years):
+    # Caterpillar-like: the intersegment elimination is netted out of outside sales and
+    # EliminationsAndReconcilingItems is the sum of two items; only the corporate item explains
+    # the gap in its own right, so only it gets an amount (analyst)
+    _store(conn, [*_cat_rows("k18", end=Y18, filed="2018-11-05", corporate=-3),
+                  *_cat_rows("k19", end=Y19, filed="2019-11-05")])  # fmt: skip
+    (axis,) = [a for a in revenue_parts(conn, "AAPL", 2019, "FY", "2019-12-31")["axes"]]
+    items = _items(axis)
+    assert items["CorporateNonSegment"]["amount"] == -2 * M
+    for name in ("IntersegmentElimination", "EliminationsAndReconcilingItems"):
+        assert items[name]["amount"] is None
+        assert [n["code"] for n in items[name]["notes"]] == ["item_not_reconciling"]
+    assert items["IntersegmentElimination"]["notes"][0]["params"] == {
+        "role": "netted_in_outside_sales",
+        "previous_role": "netted_in_outside_sales",
+    }
+
+
+def test_a_comparative_item_that_differs_from_its_own_filing_gets_no_amount(conn, two_years):
+    # the year earlier's comparative column in k19 says the corporate item was 3; the year
+    # earlier's own filing said -3 (a sign flipped, as Caterpillar's eliminations once did)
+    k19_prior = _ko_year("k19", Y18, "2019-10-31", corporate=3)
+    _store(conn, [
+        *_ko_year("k18", Y18, "2018-10-31", corporate=3, filed_corporate=-3),
+        *k19_prior,
+        *_ko_year("k19", Y19, "2019-10-31", corporate=2),
+    ])  # fmt: skip
+    axis, _ = _change(conn)
+    assert axis["change"]["same_filing"]
+    corp = _items(axis)["CorporateNonSegment"]
+    assert corp["previous_value"] == 3 * M and corp["amount"] is None
+    (note,) = corp["notes"]
+    assert note["code"] == "previous_item_differs"
+    assert (note["params"]["previous_value"], note["params"]["own_value"]) == (3 * M, -3 * M)
+    assert _items(axis)["ConsolidationEliminations"]["amount"] == 0
+
+
+def test_a_member_that_became_an_item_gives_no_gap_change(conn, two_years):
+    kw = {"end": Y18, "filed": "2018-10-31", "tag": REV}
+    _store(conn, [
+        row("k18", "", 152, **kw),
+        row("k18", f"BusinessSegments=A;{GROSS}", 100, **kw),
+        row("k18", f"BusinessSegments=B;{GROSS}", 60, **kw),
+        row("k18", f"BusinessSegments=Eliminations;{GROSS}", -8, **kw),
+        *_ko_year("k19", Y19, "2019-10-31", corporate=0),
+    ])  # fmt: skip
+    axis, _ = _change(conn)
+    change = axis["change"]
+    assert change["removed"] == ["Eliminations"] and "members_change" in _codes(change)
+    assert change["previous_gap"] == 0 and change["gap_change"] is None
+
+
+def test_the_new_change_codes_are_catalogued():
+    assert "reconciled_in_one_year" in rp.CHANGE_NOTE_CODES
+    assert rp.ITEM_CHANGE_NOTE_CODES == ("item_not_reconciling", "previous_item_differs")
+
+
+# -- #700 item 2: renames folded in filing order ---------------------------------------------------
+
+
+def _relabel(filed: str, before: dict, after: dict, acc: str | None = None) -> rp.Step:
+    """One relabel step: a filing whose split renames members of `before` to `after`."""
+    from types import SimpleNamespace
+
+    filing = SimpleNamespace(filed_at=date.fromisoformat(filed), accession_no=acc or filed)
+    view = SimpleNamespace(members=after, decimals=0)
+    was = SimpleNamespace(members=before, decimals=0)
+    return rp.Step(filing, view, True, False, was)
+
+
+def test_a_reverted_rename_leaves_the_newest_name():
+    # gatekeeper 1 on PR #699: A -> B, then a later filing renames B back to A
+    history = [
+        _relabel("2024-02-01", {"A": 100.0, "C": 50.0}, {"B": 100.0, "C": 50.0}),
+        _relabel("2025-02-01", {"B": 100.0, "C": 50.0}, {"A": 100.0, "C": 50.0}),
+    ]
+    renames = rp._renames([history])
+    assert renames == {"B": "A"}
+    # the year earlier filed as B and today's A are compared under one name, A
+    assert rp._newest_names(["A", "C"], renames) == {"A": "A", "C": "C"}
+    assert rp._newest_names(["B", "C"], renames) == {"B": "A", "C": "C"}
+    # the order of the parts' histories does not matter, only the filing dates
+    assert rp._renames([history[1:], history[:1]]) == {"B": "A"}
+
+
+def test_a_chain_of_renames_ends_at_the_newest_name():
+    history = [
+        _relabel("2024-02-01", {"A": 100.0, "C": 50.0}, {"B": 100.0, "C": 50.0}),
+        _relabel("2025-02-01", {"B": 100.0, "C": 50.0}, {"D": 100.0, "C": 50.0}),
+    ]
+    assert rp._renames([history]) == {"A": "D", "B": "D"}
+
+
+def test_two_parts_that_disagree_in_one_filing_give_no_rename():
+    # analyst 2, design review of #700
+    one = [_relabel("2024-02-01", {"A": 100.0, "C": 50.0}, {"B": 100.0, "C": 50.0}, "k24")]
+    two = [_relabel("2024-02-01", {"A": 100.0, "C": 50.0}, {"X": 100.0, "C": 50.0}, "k24")]
+    assert rp._renames([one, two]) == {}
+    assert rp._renames([one, one]) == {"A": "B"}  # two parts that agree are one rename
+
+
+_NAMES = st.sampled_from(["A", "B", "C", "D", "E"])
+
+
+@given(
+    relabels=st.lists(st.tuples(_NAMES, _NAMES), max_size=8),
+    names=st.lists(_NAMES, unique=True, max_size=5),
+)
+def test_renames_hold_no_cycle_and_every_rename_kept_back_is_a_clash(relabels, names):
+    # each relabel in its own filing, a year apart; the split keeps one other member, Z
+    history = [
+        _relabel(f"{2010 + i}-02-01", {old: 100.0, "Z": 1.0}, {new: 100.0, "Z": 1.0})
+        for i, (old, new) in enumerate(relabels)
+        if old != new
+    ]
+    renames = rp._renames([history])
+    assert not set(renames.values()) & set(renames)  # no chain, no cycle
+    kept = rp._newest_names(names, renames)
+    in_clash = {n for g in rp._rename_clashes(names, renames).values() for n in g}
+    # every name that keeps its own despite a rename is in a clash note (#696 agreement)
+    assert {n for n in names if renames.get(n, n) != kept[n]} <= in_clash
