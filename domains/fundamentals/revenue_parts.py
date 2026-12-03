@@ -749,8 +749,12 @@ def _history(rows: list[Row], axis: str) -> list[Step]:
 def _renames(histories: list[list[Step]]) -> dict[str, str]:
     """Members renamed in a relabel: in one part, a member dropped and one added with the same
     value within rounding, the only such pair for both (Caterpillar's Machinery, Energy and
-    Transportation became Machinery, Power and Energy in 2026). Old name -> newest name."""
-    found: dict[str, str] = {}
+    Transportation became Machinery, Power and Energy in 2026). Old name -> newest name.
+
+    Relabels are folded in filing order (#700), so a rename a later filing reverts (A -> B,
+    then B -> A) leaves {B: A}: the map never holds a cycle or a chain, and no newest name is
+    itself renamed. Two parts that relabel one name differently in one filing are no evidence."""
+    by_filing: dict[tuple, dict[str, set[str]]] = defaultdict(lambda: defaultdict(set))
     for h in histories:
         for step in h:
             if not step.changed or step.moved:
@@ -758,6 +762,7 @@ def _renames(histories: list[list[Step]]) -> dict[str, str]:
             old, new = step.before.members, step.view.members
             half = max(_unit(step.before.decimals), _unit(step.view.decimals))
             removed, added = set(old) - set(new), set(new) - set(old)
+            key = (step.filing.filed_at, step.filing.accession_no)
             for r in removed:
                 if abs(old[r]) <= half:
                     continue  # a zero is no evidence of a rename
@@ -765,15 +770,17 @@ def _renames(histories: list[list[Step]]) -> dict[str, str]:
                 if len(match) == 1 and [
                     x for x in removed if abs(old[x] - new[match[0]]) <= half
                 ] == [r]:
-                    found[r] = match[0]
-    out = {}
-    for r in found:
-        name, seen = r, {r}
-        while name in found and found[name] not in seen:
-            name = found[name]
-            seen.add(name)
-        out[r] = name
-    return out
+                    by_filing[key][r].add(match[0])
+    newest: dict[str, str] = {}
+    for key in sorted(by_filing):
+        relabels = {r: next(iter(n)) for r, n in sorted(by_filing[key].items()) if len(n) == 1}
+        for r, n in relabels.items():
+            for name, now in list(newest.items()):
+                if now == r:
+                    newest[name] = n
+            newest[r] = n
+            newest.pop(n, None)  # the newest name is its own
+    return {r: n for r, n in newest.items() if r != n}
 
 
 def _renamed(view: AxisView, renames: dict[str, str]) -> AxisView:

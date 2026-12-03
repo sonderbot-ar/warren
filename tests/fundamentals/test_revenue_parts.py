@@ -2031,3 +2031,69 @@ def test_a_member_that_became_an_item_gives_no_gap_change(conn, two_years):
 def test_the_new_change_codes_are_catalogued():
     assert "reconciled_in_one_year" in rp.CHANGE_NOTE_CODES
     assert rp.ITEM_CHANGE_NOTE_CODES == ("item_not_reconciling", "previous_item_differs")
+
+
+# -- #700 item 2: renames folded in filing order ---------------------------------------------------
+
+
+def _relabel(filed: str, before: dict, after: dict, acc: str | None = None) -> rp.Step:
+    """One relabel step: a filing whose split renames members of `before` to `after`."""
+    from types import SimpleNamespace
+
+    filing = SimpleNamespace(filed_at=date.fromisoformat(filed), accession_no=acc or filed)
+    view = SimpleNamespace(members=after, decimals=0)
+    was = SimpleNamespace(members=before, decimals=0)
+    return rp.Step(filing, view, True, False, was)
+
+
+def test_a_reverted_rename_leaves_the_newest_name():
+    # gatekeeper 1 on PR #699: A -> B, then a later filing renames B back to A
+    history = [
+        _relabel("2024-02-01", {"A": 100.0, "C": 50.0}, {"B": 100.0, "C": 50.0}),
+        _relabel("2025-02-01", {"B": 100.0, "C": 50.0}, {"A": 100.0, "C": 50.0}),
+    ]
+    renames = rp._renames([history])
+    assert renames == {"B": "A"}
+    # the year earlier filed as B and today's A are compared under one name, A
+    assert rp._newest_names(["A", "C"], renames) == {"A": "A", "C": "C"}
+    assert rp._newest_names(["B", "C"], renames) == {"B": "A", "C": "C"}
+    # the order of the parts' histories does not matter, only the filing dates
+    assert rp._renames([history[1:], history[:1]]) == {"B": "A"}
+
+
+def test_a_chain_of_renames_ends_at_the_newest_name():
+    history = [
+        _relabel("2024-02-01", {"A": 100.0, "C": 50.0}, {"B": 100.0, "C": 50.0}),
+        _relabel("2025-02-01", {"B": 100.0, "C": 50.0}, {"D": 100.0, "C": 50.0}),
+    ]
+    assert rp._renames([history]) == {"A": "D", "B": "D"}
+
+
+def test_two_parts_that_disagree_in_one_filing_give_no_rename():
+    # analyst 2, design review of #700
+    one = [_relabel("2024-02-01", {"A": 100.0, "C": 50.0}, {"B": 100.0, "C": 50.0}, "k24")]
+    two = [_relabel("2024-02-01", {"A": 100.0, "C": 50.0}, {"X": 100.0, "C": 50.0}, "k24")]
+    assert rp._renames([one, two]) == {}
+    assert rp._renames([one, one]) == {"A": "B"}  # two parts that agree are one rename
+
+
+_NAMES = st.sampled_from(["A", "B", "C", "D", "E"])
+
+
+@given(
+    relabels=st.lists(st.tuples(_NAMES, _NAMES), max_size=8),
+    names=st.lists(_NAMES, unique=True, max_size=5),
+)
+def test_renames_hold_no_cycle_and_every_rename_kept_back_is_a_clash(relabels, names):
+    # each relabel in its own filing, a year apart; the split keeps one other member, Z
+    history = [
+        _relabel(f"{2010 + i}-02-01", {old: 100.0, "Z": 1.0}, {new: 100.0, "Z": 1.0})
+        for i, (old, new) in enumerate(relabels)
+        if old != new
+    ]
+    renames = rp._renames([history])
+    assert not set(renames.values()) & set(renames)  # no chain, no cycle
+    kept = rp._newest_names(names, renames)
+    in_clash = {n for g in rp._rename_clashes(names, renames).values() for n in g}
+    # every name that keeps its own despite a rename is in a clash note (#696 agreement)
+    assert {n for n in names if renames.get(n, n) != kept[n]} <= in_clash
