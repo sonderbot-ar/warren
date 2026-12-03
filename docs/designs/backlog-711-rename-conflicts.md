@@ -2,7 +2,7 @@
 
 Issue: https://github.com/sonderbot-ar/warren/issues/711 (gatekeeper notes on PR #710, backlog #700, `docs/designs/backlog-700-length-rule.md`) · Branch `backlog-711-rename-conflicts` · Version v0.10.87 when merged.
 
-Status: In progress (dec.03.2026).
+Status: Done (dec.03.2026). Merged as v0.10.87 (PR #713, merge `3ff8770`); gatekeeper GO; CI green. Follow-ups #714 (a `rename_conflict` note, a same-day 10-K/A ordered by form, the SEC's acceptance time).
 
 ## Problem
 
