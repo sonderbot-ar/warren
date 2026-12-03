@@ -2,7 +2,7 @@
 
 Issue: https://github.com/sonderbot-ar/warren/issues/700 (review of PR #699, backlog #696, `docs/designs/backlog-696-change-follow-ups.md`) · Branch `backlog-700-length-rule` · Version v0.10.86 when merged.
 
-Status: In progress (dec.03.2026).
+Status: In progress (dec.03.2026). Steps 0–3 done; PR open.
 
 ## Problem
 
@@ -57,7 +57,12 @@ Brief Q1 and Q2 (reported growth), Q5 (card C, the input charts' growth points) 
 
 ## Results
 
-(Step 3.)
+All eight companies as of 2026-11-30, on the restored snapshot of dec.01.2026, `main` against this branch (script outside the repo): the reported figures' revenue growth for every fiscal year and quarter FY2016–FY2026 (428 periods) and `revenue_parts_series` for the last five years (364 axes).
+
+- **Three Coca-Cola quarters gain `period_length_differs`**, and nothing else changes: FY2021 Q1 (92 days against 87), FY2021 Q4 (91 against 97, the start moved) and FY2026 Q1 (93 against 87). On the revenue-part changes, FY2026 Q1 gains it on all three axes (segments, products, regions); FY2021 is outside the five years.
+- **The 14 notes already given stay** (Apple FY2017, FY2018, FY2023, FY2024 and their first quarters; J&J FY2016, FY2020, FY2021 and their fourth quarters), and Apple's ten revenue-part notes too.
+- **No years change**: every company's fiscal years differ by 1 day at most or by a week, so the input charts' annual growth points are unchanged.
+- **No rename, clash or `members_change` note changes** on any axis; no growth value changes anywhere.
 
 ## Review notes
 
