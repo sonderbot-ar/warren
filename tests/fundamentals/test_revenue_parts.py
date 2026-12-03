@@ -2166,3 +2166,127 @@ def test_renames_do_not_depend_on_name_or_part_order(filings, order):
     sigma = dict(zip("ABCDE", order, strict=True))
     assert rp._renames(histories(sigma)) == {sigma[r]: sigma[n] for r, n in plain.items()}
     assert not set(plain.values()) & set(plain)  # no chain, no cycle
+
+
+# -- #714 item 1: a note when a contradictory rename is not applied --------------------------------
+
+
+def _conflict_rows(day_two="2019-01-30"):
+    # X -> Y in one quarter and Y -> X in another: a swap, filed on 2019-01-30 (and `day_two`)
+    return [
+        *_split("q", "2017-12-31", "2018-01-30", 30, form="10-Q", quarters=1, A=20, X=10),
+        *_split("qb", "2017-12-31", "2019-01-30", 30, form="10-Q", quarters=1, A=20, Y=10),
+        *_split("r", "2018-03-31", "2018-04-30", 25, form="10-Q", quarters=1, A=20, Y=5),
+        *_split("rb", "2018-03-31", day_two, 25, form="10-Q", quarters=1, A=20, X=5),
+        *_split("k18", Y18, "2018-10-31", 150, A=80, X=70),
+        *_split("k19", Y19, "2019-10-31", 160, A=100, Y=60),
+    ]  # fmt: skip
+
+
+def test_a_swap_on_one_day_is_named_in_a_conflict_note(conn, two_years):
+    _store(conn, _conflict_rows())
+    axis, members = _change(conn)
+    change = axis["change"]
+    assert [n for n in change["notes"] if n["code"] == "rename_conflict"] == [
+        {"code": "rename_conflict", "params": {"members": ["X", "Y"], "filed_at": "2019-01-30"}}
+    ]
+    # the note changes nothing else: both kept as filed, as members_change says
+    assert change["added"] == ["Y"] and change["removed"] == ["X"] and members["Y"] is None
+    assert "members_change" in _codes(change) and "member_renamed" not in _codes(change)
+    assert "rename_conflict" in rp.CHANGE_NOTE_CODES
+
+
+def test_relabels_on_different_days_are_no_conflict(conn, two_years):
+    # the same two relabels on two days fold in date order (#700): Y -> X wins, no note
+    _store(conn, _conflict_rows(day_two="2019-02-28"))
+    axis, _ = _change(conn)
+    assert "rename_conflict" not in _codes(axis["change"])
+
+
+def test_a_later_rename_that_settles_the_names_leaves_no_note(conn, two_years):
+    # a later 10-Q relabels X -> Y on its own: the two years are matched, nothing is removed
+    _store(conn, [
+        *_conflict_rows(),
+        *_split("s", "2018-06-30", "2018-07-30", 25, form="10-Q", quarters=1, A=20, X=5),
+        *_split("sb", "2018-06-30", "2019-07-30", 25, form="10-Q", quarters=1, A=20, Y=5),
+    ])  # fmt: skip
+    axis, _ = _change(conn)
+    assert "rename_conflict" not in _codes(axis["change"])
+    assert axis["change"]["added"] == axis["change"]["removed"] == []
+
+
+def test_no_conflict_note_without_a_name_on_each_side(conn, two_years):
+    # Y is filed on both sides, so only X is removed: nothing new to be the same line
+    _store(conn, [*_conflict_rows(), *_split("k18b", Y18, "2018-11-30", 150, A=80, X=40, Y=30)])
+    axis, _ = _change(conn)
+    assert "X" in axis["change"]["removed"] and not axis["change"]["added"]
+    assert "rename_conflict" not in _codes(axis["change"])
+
+
+def test_rename_conflicts_group_the_dropped_relabels_by_day():
+    swap = [
+        [_relabel("2024-02-01", {"A": 100.0, "E": 9.0}, {"B": 100.0, "F": 9.0}, "k24")],
+        [_relabel("2024-02-01", {"B": 70.0, "C": 50.0}, {"A": 70.0, "C": 50.0}, "k24")],
+    ]
+    assert rp._rename_conflicts(swap) == [(date(2024, 2, 1), ["A", "B"])]  # E -> F applies
+    chain = [
+        [_relabel("2024-02-01", {"X": 100.0, "C": 50.0}, {"Y": 100.0, "C": 50.0}, "k24")],
+        [_relabel("2024-02-01", {"Y": 70.0, "C": 50.0}, {"Z": 70.0, "C": 50.0}, "k24")],
+    ]
+    assert rp._rename_conflicts(chain) == [(date(2024, 2, 1), ["X", "Y", "Z"])]
+    two_ways = [
+        [_relabel("2024-02-01", {"A": 100.0, "C": 50.0}, {"B": 100.0, "C": 50.0}, "k24")],
+        [_relabel("2024-02-01", {"A": 100.0, "C": 50.0}, {"X": 100.0, "C": 50.0}, "k24")],
+    ]
+    assert rp._rename_conflicts(two_ways) == [(date(2024, 2, 1), ["A", "B", "X"])]
+    agree = [two_ways[0], two_ways[0]]
+    assert rp._rename_conflicts(agree) == [] and rp._renames(agree) == {"A": "B"}
+    # a name relabelled two ways is contested: a relabel to it the same day is dropped too
+    back = [_relabel("2024-02-01", {"B": 7.0, "C": 5.0}, {"A": 7.0, "C": 5.0}, "k24")]
+    assert rp._renames([*two_ways, back]) == {}
+    assert rp._rename_conflicts([*two_ways, back]) == [(date(2024, 2, 1), ["A", "B", "X"])]
+
+
+@given(
+    filings=st.lists(
+        st.tuples(st.integers(0, 3), st.lists(st.tuples(_NAMES, _NAMES), min_size=1, max_size=4)),
+        max_size=5,
+    ),
+    order=_PERMUTATIONS,
+)
+def test_rename_conflicts_are_exactly_the_dropped_relabels(filings, order):
+    # the #711 generator: relabels per filing, each in its own part, on four possible days
+    def histories(names: dict[str, str]) -> list[list[rp.Step]]:
+        return [
+            [
+                _relabel(
+                    f"{2010 + day}-02-01",
+                    {names[old]: 100.0 + k, "Z": 1.0},
+                    {names[new]: 100.0 + k, "Z": 1.0},
+                    f"acc-{i}",
+                )
+            ]
+            for i, (day, relabels) in enumerate(filings)
+            for k, (old, new) in enumerate(relabels)
+            if old != new
+        ]
+
+    plain = histories({n: n for n in "ABCDE"})
+    conflicts = rp._rename_conflicts(plain)
+    # the part order and the spelling of names change nothing
+    assert rp._rename_conflicts(plain[::-1]) == conflicts
+    sigma = dict(zip("ABCDE", order, strict=True))
+    renamed = sorted((d, sorted(sigma[n] for n in g)) for d, g in conflicts)
+    assert sorted(rp._rename_conflicts(histories(sigma))) == renamed
+    for day, relabels in rp._relabels(plain).items():
+        groups = [set(g) for d, g in conflicts if d == day]
+        names = [n for g in groups for n in g]
+        assert len(names) == len(set(names))  # groups are disjoint
+        kept, _ = rp._day_relabels(relabels)
+        touched = {r for r in relabels} | {n for ns in relabels.values() for n in ns}
+        applied = set(kept) | set(kept.values())
+        # every name is in an applied relabel, in a conflict group, or both: none goes missing
+        assert touched == applied | set(names)
+        # no name an applied relabel renames is in a conflict (#711's one-pass rule); its new
+        # name may be, as two old names relabelled to one are kept
+        assert not set(kept) & set(names)

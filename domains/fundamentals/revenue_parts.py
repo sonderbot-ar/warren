@@ -746,23 +746,12 @@ def _history(rows: list[Row], axis: str) -> list[Step]:
     return out
 
 
-def _renames(histories: list[list[Step]]) -> dict[str, str]:
-    """Members renamed in a relabel: in one part, a member dropped and one added with the same
-    value within rounding, the only such pair for both (Caterpillar's Machinery, Energy and
-    Transportation became Machinery, Power and Energy in 2026). Old name -> newest name.
-
-    Relabels are folded in filing order (#700), so a rename a later filing reverts (A -> B,
-    then B -> A) leaves {B: A}: the map never holds a cycle or a chain, and no newest name is
-    itself renamed. Relabels filed on one day are one group (#711): Warren stores no filing
-    time, and accession numbers need not follow it, so filings on one day are not ordered
-    against each other. Within a day, two parts that relabel one name differently are no
-    evidence, and neither is a name both renamed and a rename target (X -> Y beside Y -> Z,
-    or a swap A -> B beside B -> A): the result would depend on which relabel is read first,
-    so every relabel that touches such a name is dropped. The rule is one pass over the day's
-    relabels left after the two-ways drop, each judged against all of them. Two old names
-    relabelled to one new name on one day are kept (the result does not depend on order); a
-    view that files both shows them as filed, with `rename_clash`."""
-    by_filing: dict[date, dict[str, set[str]]] = defaultdict(lambda: defaultdict(set))
+def _relabels(histories: list[list[Step]]) -> dict[date, dict[str, set[str]]]:
+    """The relabels in the parts' histories, by filing day: old name -> the new names it was
+    relabelled to that day. A relabel is, in one part, a member dropped and one added with the
+    same value within rounding, the only such pair for both, never a zero, and never inside a
+    recast (a change that moved a value)."""
+    by_day: dict[date, dict[str, set[str]]] = defaultdict(lambda: defaultdict(set))
     for h in histories:
         for step in h:
             if not step.changed or step.moved:
@@ -778,12 +767,41 @@ def _renames(histories: list[list[Step]]) -> dict[str, str]:
                 if len(match) == 1 and [
                     x for x in removed if abs(old[x] - new[match[0]]) <= half
                 ] == [r]:
-                    by_filing[key][r].add(match[0])
+                    by_day[key][r].add(match[0])
+    return by_day
+
+
+def _day_relabels(day: dict[str, set[str]]) -> tuple[dict[str, str], list[tuple[str, str]]]:
+    """One day's relabels split into those `_renames` applies and those it drops (#711): a name
+    relabelled two ways, and every relabel touching a name both renamed and a rename target.
+    Each relabel is judged against all the day's relabels, the two-ways ones included (#714:
+    A -> B and A -> C beside B -> A leave no rename, not B -> A)."""
+    targets = {n for ns in day.values() for n in ns}
+    pairs = [(r, n) for r, ns in sorted(day.items()) for n in sorted(ns)]
+    kept = {r: n for r, n in pairs if len(day[r]) == 1 and r not in targets and n not in day}
+    return kept, [(r, n) for r, n in pairs if kept.get(r) != n]
+
+
+def _renames(histories: list[list[Step]]) -> dict[str, str]:
+    """Members renamed in a relabel (`_relabels`; Caterpillar's Machinery, Energy and
+    Transportation became Machinery, Power and Energy in 2026). Old name -> newest name.
+
+    Relabels are folded in filing order (#700), so a rename a later filing reverts (A -> B,
+    then B -> A) leaves {B: A}: the map never holds a cycle or a chain, and no newest name is
+    itself renamed. Relabels filed on one day are one group (#711): Warren stores no filing
+    time, and accession numbers need not follow it, so filings on one day are not ordered
+    against each other. Within a day, two parts that relabel one name differently are no
+    evidence, and neither is a name both renamed and a rename target (X -> Y beside Y -> Z,
+    or a swap A -> B beside B -> A): the result would depend on which relabel is read first,
+    so every relabel that touches such a name is dropped (`_rename_conflicts` names them).
+    The rule is one pass over all the day's relabels, each judged against all of them, the
+    ones relabelled two ways included (#714). Two old names relabelled to one new name on one
+    day are kept (the result does not depend on order); a view that files both shows them as
+    filed, with `rename_clash`."""
+    by_day = _relabels(histories)
     newest: dict[str, str] = {}
-    for key in sorted(by_filing):
-        relabels = {r: next(iter(n)) for r, n in sorted(by_filing[key].items()) if len(n) == 1}
-        targets = set(relabels.values())
-        relabels = {r: n for r, n in relabels.items() if r not in targets and n not in relabels}
+    for key in sorted(by_day):
+        relabels, _ = _day_relabels(by_day[key])
         for r, n in relabels.items():
             for name, now in list(newest.items()):
                 if now == r:
@@ -791,6 +809,23 @@ def _renames(histories: list[list[Step]]) -> dict[str, str]:
             newest[r] = n
             newest.pop(n, None)  # the newest name is its own
     return {r: n for r, n in newest.items() if r != n}
+
+
+def _rename_conflicts(histories: list[list[Step]]) -> list[tuple[date, list[str]]]:
+    """The relabels `_renames` drops as contradictory (#714), as groups of the names they
+    connect, per filing day: a swap A <-> B is one group, a chain X -> Y -> Z one group, an
+    unrelated swap the same day another. Oldest day first, each group's names sorted."""
+    out: list[tuple[date, list[str]]] = []
+    by_day = _relabels(histories)
+    for key in sorted(by_day):
+        _, dropped = _day_relabels(by_day[key])
+        groups: list[set[str]] = []
+        for pair in dropped:
+            touching = [g for g in groups if g & set(pair)]
+            merged = set(pair).union(*touching)
+            groups = [g for g in groups if g not in touching] + [merged]
+        out.extend((key, sorted(g)) for g in sorted(groups, key=sorted))
+    return out
 
 
 def _renamed(view: AxisView, renames: dict[str, str]) -> AxisView:
@@ -1444,10 +1479,13 @@ CHANGE_NOTE_CODES = (  # #683: why a change figure is missing or must be read wi
     "offsetting_changes",  # change note: a part moved against the total, or more than all of it
     "previous_not_positive",  # member change note: no growth over a zero or negative base
     "rename_clash",  # change note: two filed names share one newest name: each kept as filed
+    "rename_conflict",  # change note: a contradictory relabel was not applied: each kept as filed
     "period_length_differs",  # change note: lengths 3+ days apart (a 14-week quarter, a moved end)
     "reconciled_in_one_year",  # change note: the filing's items close the gap in one year only
 )
 # rename_clash params {newest, members (the filed names, sorted), side ("current"|"previous")};
+# rename_conflict params {members (the removed and added names a dropped relabel connects,
+# sorted), filed_at (the day of the contradictory relabels, ISO)} (#714)
 # period_length_differs is the reported figures' note (`domains.analysis.reported`), same rule
 # and params: {days, prior_days} (both ends counted), when they differ by LENGTH_NOTE_DAYS or more
 # reconciled_in_one_year params {reconciled, previous_reconciled, reason (the split_not_reconciled
@@ -1461,16 +1499,27 @@ class _Context:
 
     def __init__(self, rows: list[Row], cik: str, history: dict[str, list[FiledPeriod]]):
         self.rows, self.cik, self.history = rows, cik, history
-        self._axes: dict[str, tuple[list[date], dict[str, str]]] = {}
+        self._axes: dict[str, tuple] = {}
 
-    def recasts_and_renames(self, axis: str) -> tuple[list[date], dict[str, str]]:
+    def _read(self, axis: str) -> tuple:
         if axis not in self._axes:
             groups: dict[tuple[date, int], list[Row]] = defaultdict(list)
             for r in self.rows:
                 groups[(r.period_end, r.quarters)].append(r)
             histories = [h for g in groups.values() if (h := _history(g, axis))]
-            self._axes[axis] = (_recasts(histories), _renames(histories))
+            self._axes[axis] = (
+                _recasts(histories),
+                _renames(histories),
+                _rename_conflicts(histories),
+            )
         return self._axes[axis]
+
+    def recasts_and_renames(self, axis: str) -> tuple[list[date], dict[str, str]]:
+        recasts, renames, _ = self._read(axis)
+        return recasts, renames
+
+    def rename_conflicts(self, axis: str) -> list[tuple[date, list[str]]]:
+        return self._read(axis)[2]
 
 
 def _comparative(axis: dict, period: Period, earlier: Period, ctx: _Context) -> dict | None:
@@ -1639,6 +1688,16 @@ def add_changes(
             shares_change = total_change
     if added or removed:
         notes.append({"code": "members_change", "params": {"added": added, "removed": removed}})
+    for day, names in ctx.rename_conflicts(axis["axis"]):
+        # a possible rename left out as contradictory, with a name on each side (#714)
+        gone, new = [n for n in names if n in removed], [n for n in names if n in added]
+        if gone and new:
+            notes.append(
+                {
+                    "code": "rename_conflict",
+                    "params": {"members": sorted(gone + new), "filed_at": day.isoformat()},
+                }
+            )
     if not (axis["adds_up"] and previous["adds_up"]):
         notes.append(
             {

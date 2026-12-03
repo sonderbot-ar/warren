@@ -1,0 +1,53 @@
+# Backlog #714 item 1: a note when a rename is dropped
+
+Issue: https://github.com/sonderbot-ar/warren/issues/714 (design review of PR #713, backlog #711, `docs/designs/backlog-711-rename-conflicts.md`) · Branch `backlog-714-rename-conflict-note` · Version v0.10.88 when merged.
+
+Status: In progress (dec.03.2026).
+
+## Problem
+
+Since v0.10.87 (`_renames` in `domains/fundamentals/revenue_parts.py`), relabels of revenue parts that contradict each other on one filing day are not applied: one name relabelled two ways, a chain (X → Y beside Y → Z) or a swap (A → B beside B → A). Both names are then compared as filed, so the year earlier's name shows as removed and the new one as added, with `members_change` and no reason. A student sees a segment vanish and another appear with the same size, and nothing says the filing itself was contradictory, so it may be the same line of business under another name.
+
+Items 2 (order a same-day 10-K/A after its original by form) and 3 (store the SEC's acceptance time) of #714 stay open in the issue: each changes which rename wins, not what the student is told, and neither case occurs on the eight companies.
+
+## Plan
+
+**Step 0. This doc.**
+
+**Step 1. The dropped relabels, and a change note for them** (`domains/fundamentals/revenue_parts.py`, `tests/fundamentals/test_revenue_parts.py`).
+
+- `_relabels(histories)`: the relabels found per filing day, as `_renames` finds them today (same definition: in one part, a member dropped and one added with the same value within rounding, the only such pair for both, never a zero, never inside a recast). `_renames` keeps its rule and result, reading from it.
+- One rule change in what is dropped, found while writing the property: #711 judged each relabel only against the day's relabels left after the two-ways drop, so A → B and A → C beside B → A, all on one day, applied B → A although A was contested that day (checked on `main`: `_renames` gives `{B: A}`). Each relabel is now judged against all the day's relabels, the two-ways ones included, so that day gives no rename. This is the #711 rule's stated intent (a name both renamed and a rename target), and none of the eight companies has such a day (#711 Results).
+- `_rename_conflicts(histories)`: for each day, the relabels `_renames` drops that day (one name relabelled two ways, and every relabel touching a name that is both renamed and a rename target), grouped into the sets of names they connect (a swap A ↔ B is one group, a chain X → Y → Z one group, an unrelated swap on the same day another). Returns `[(day, names)]`, oldest day first, names sorted.
+- In `add_changes`, after `members_change`: for each group, the names that are `removed` (filed a year earlier, not matched) or `added` (filed now, not matched) in this comparison. When that holds at least one removed and one added name, the axis change gets `rename_conflict` with params `{members` (those names, sorted)`, filed_at` (the day, ISO)}. One note per group. The note never changes a figure, a match, `added` or `removed`: it only says why a possible rename was not applied.
+- The rule does not look at when the conflict was filed against the two periods compared: a relabel is evidence about two names whenever it was filed, and a later day that renames them consistently already matches them (then neither is added or removed, and no note appears).
+- `CHANGE_NOTE_CODES` gains `rename_conflict`, with its params documented beside the others.
+- Tests: a swap inside one filing gives the note with both names and the day, beside an unrelated relabel the same day that still applies (no note for it); a chain gives one note with the names of the chain that are added or removed; one name relabelled two ways gives the note; two filings on one day that disagree give it; a later day that settles the rename gives no note; a dropped relabel whose names are not both sides of the comparison (only removed, nothing added) gives no note; the contested-name example above gives no rename and one group; `_rename_conflicts` against a Hypothesis property (the #711 generator): the groups of a day are disjoint, every name a day relabels is in an applied relabel or a group, no name an applied relabel renames is in a group (its new name may be: two old names relabelled to one are kept), and the result does not depend on the part order or the spelling of names (the #711 metamorphic relation).
+
+Exit: tests green; `ruff check .`, `ruff format --check .`.
+
+**Step 2. Results on the eight companies.** On the restored snapshot, `main` against this branch, as of 2026-11-30: `revenue-parts show --years 10 --json` for every company, compared. Expected: no `rename_conflict` and byte for byte the same output (no day holds a contradictory relabel; #711 Results).
+
+## Alternatives considered
+
+- **A note on every period whose axis touches a conflict name, without needing both sides.** Then a segment simply discontinued after a contradictory filing would carry "puede ser la misma línea de negocio con otro nombre" with nothing on the other side to be it. Requiring a removed and an added name keeps the sentence true.
+- **Note the conflict on the member changes too.** Removed members have no member change, and added ones have `change: null`; the axis note with the names is where `members_change` already sits.
+- **Only conflicts filed between the two periods' filings.** A rename evidenced before both periods still tells the student the names may be one line; a time window would hide it when the year earlier was read from an older filing.
+
+## Files to change
+
+- `domains/fundamentals/revenue_parts.py`: `_relabels`, `_day_relabels`, `_renames` (reads both), `_rename_conflicts`, `_Context`, `add_changes`, `CHANGE_NOTE_CODES`.
+- `tests/fundamentals/test_revenue_parts.py`: examples and one property.
+- `docs/team-sync.md`, `docs/versions.md` on merge.
+
+## Product impact
+
+The revenue-parts views (`revenue_parts`, `revenue_parts_series`, the revenue-parts box planned for the first screen) and the part-change card of #698. **Adds** one axis change note code, `rename_conflict` `{members, filed_at}`, to `CHANGE_NOTE_CODES`; nothing renamed or removed. The note changes no figure, match, `added` or `removed`; the rule change drops one more kind of same-day relabel (a relabel to a name relabelled two ways that day), which then shows as removed and added with this note. The front-end lead's sentence from the #711 review fits it: "El reporte de ese día usa los dos nombres de forma contradictoria, así que Warren compara cada parte con el nombre con que se presentó; puede ser la misma línea de negocio con otro nombre." (the day is `filed_at`; the names are `members`). It appears on none of the eight companies today (Step 2), so the app can add the sentence to its catalogue without a screen change. No stored number or valuation changes.
+
+## Results
+
+(Step 2, to fill.)
+
+## Review notes
+
+(Design review, to fill.)
