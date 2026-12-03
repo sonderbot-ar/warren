@@ -1330,13 +1330,18 @@ def test_a_53_week_year_against_52_says_so(conn, monkeypatch):
     ("previous_start", "noted"),
     [
         ("2017-10-01", False),  # 364 days, as FY2019
-        ("2017-09-25", False),  # 6 days longer: Coca-Cola's Friday quarter ends move this much
+        ("2017-09-30", False),  # 1 day longer: a leap day
+        ("2017-09-29", False),  # 2 days longer
+        ("2017-09-28", True),  # 3 days longer: the edge (#700)
+        ("2017-09-25", True),  # 6 days longer: Coca-Cola's Friday quarter ends move this much
         ("2017-09-24", True),  # 7 days longer: a 53-week year
         ("2017-10-08", True),  # 7 days shorter
     ],
 )
 def test_the_length_rule_is_the_reported_figures_rule(conn, monkeypatch, previous_start, noted):
-    assert LENGTH_NOTE_DAYS == 7
+    # 3 days since #700 (it was 7, which missed Coca-Cola's moved quarter ends): one constant for
+    # the reported figures, the input charts and the revenue-part changes
+    assert LENGTH_NOTE_DAYS == 3
     _years_with_starts(monkeypatch, previous_start)
     _one_table(conn)
     axis, _ = _change(conn)

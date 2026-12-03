@@ -1427,7 +1427,7 @@ CHANGE_NOTE_CODES = (  # #683: why a change figure is missing or must be read wi
     "offsetting_changes",  # change note: a part moved against the total, or more than all of it
     "previous_not_positive",  # member change note: no growth over a zero or negative base
     "rename_clash",  # change note: two filed names share one newest name: each kept as filed
-    "period_length_differs",  # change note: a 14-week quarter or 53-week year against 13 or 52
+    "period_length_differs",  # change note: lengths 3+ days apart (a 14-week quarter, a moved end)
     "reconciled_in_one_year",  # change note: the filing's items close the gap in one year only
 )
 # rename_clash params {newest, members (the filed names, sorted), side ("current"|"previous")};
@@ -1793,9 +1793,9 @@ def _items_change(
 
 def _period_length_note(period: Period, earlier: Period | None) -> dict | None:
     """`period_length_differs` when the two periods' lengths differ by LENGTH_NOTE_DAYS or more
-    (a 14-week quarter against 13, a 53-week year against 52), with the reported figures' rule
-    and params, so every view of one quarter agrees (#696, analyst). The change is still given,
-    as reported. None when a start is unknown."""
+    (a 14-week quarter against 13, a 53-week year against 52, an end moved by half a week,
+    #700), with the reported figures' rule and params, so every view of one quarter agrees
+    (#696, analyst). The change is still given, as reported. None when a start is unknown."""
     if earlier is None or period.days is None or earlier.days is None:
         return None
     if abs(period.days - earlier.days) < LENGTH_NOTE_DAYS:
