@@ -76,7 +76,11 @@ from domains.fundamentals.universe import PHASE1_UNIVERSE, warn_if_beyond_histor
 LATEST_QUARTER, LATEST_YEAR = "latest-quarter", "latest-year"
 PERIOD_FORMS = f"FY2025, FY2025Q4, {LATEST_QUARTER} or {LATEST_YEAR}"
 _PERIOD = re.compile(r"FY(?P<year>\d{4})(?:Q(?P<quarter>[1-4]))?")
-LENGTH_NOTE_DAYS = 7  # a 14-week quarter or 53-week year is 7 days longer: flagged (analyst)
+# a period and its year-earlier twin differing by this many days or more are flagged: a 14-week
+# quarter or 53-week year (7 days), and an end that moved by half a week (Coca-Cola's Friday
+# quarter ends, 4 to 6 days); a calendar quarter or year differs by 1 at most (#700)
+LENGTH_NOTE_DAYS = 3
+EXTRA_WEEK_DAYS = 7
 EDGAR_ARCHIVE = "https://www.sec.gov/Archives/edgar/data/{cik}/{accession}/"
 
 AS_REPORTED = {
@@ -1211,6 +1215,24 @@ def _net_margin(get, revenue: Fact, period: Period, lines: list[Line]) -> Ratio:
     )
 
 
+def period_length_note(days: int, prior_days: int) -> Coded | None:
+    """`period_length_differs` when a period and the one a year earlier differ by
+    LENGTH_NOTE_DAYS or more (both ends counted), with the likely cause by size (#700); one
+    rule for the reported figures and the input charts."""
+    if abs(days - prior_days) < LENGTH_NOTE_DAYS:
+        return None
+    cause = (
+        "likely a 53-week year or a 14-week quarter"
+        if abs(days - prior_days) >= EXTRA_WEEK_DAYS
+        else "the period's start or end moved by a few days"
+    )
+    return Coded(
+        "period_length_differs",
+        {"days": days, "prior_days": prior_days},
+        f"the periods differ in length ({days} days against {prior_days}): {cause}",
+    )
+
+
 def _growth(views, period, revenue, lines, prior_lines, changes=(), filed_at=None) -> Ratio:
     prior_period = period.year_earlier()
     formula = f"revenue {period.label} ÷ revenue {prior_period.label} − 1"
@@ -1228,15 +1250,9 @@ def _growth(views, period, revenue, lines, prior_lines, changes=(), filed_at=Non
     notes = []
     days = (revenue.period_end - revenue.period_start).days + 1
     prior_days = (prior.period_end - prior.period_start).days + 1
-    if abs(days - prior_days) >= LENGTH_NOTE_DAYS:
-        notes.append(
-            Coded(
-                "period_length_differs",
-                {"days": days, "prior_days": prior_days},
-                f"the periods differ in length ({days} days against {prior_days}): a 53-week "
-                "year or a 14-week quarter",
-            )
-        )
+    length = period_length_note(days, prior_days)
+    if length is not None:
+        notes.append(length)
     if revenue.xbrl_concept != prior.xbrl_concept:
         notes.append(
             Coded(

@@ -23,13 +23,13 @@ from domains.analysis.coded import Coded
 from domains.analysis.reported import (
     LATEST_QUARTER,
     LATEST_YEAR,
-    LENGTH_NOTE_DAYS,
     Line,
     Period,
     ReportedError,
     ReportedPeriod,
     _Filings,
     _plain,
+    period_length_note,
     reported_period,
 )
 from domains.analysis.schemas import SINGLE, Assumption
@@ -569,15 +569,9 @@ def _same_filing_growth(
         notes = []
         days = (c.current.period_end - c.current.period_start).days + 1
         prior_days = (c.prior.period_end - c.prior.period_start).days + 1
-        if abs(days - prior_days) >= LENGTH_NOTE_DAYS:
-            notes.append(
-                Coded(
-                    "period_length_differs",
-                    {"days": days, "prior_days": prior_days},
-                    f"the periods differ in length ({days} days against {prior_days}): a 53-week "
-                    "year or a 14-week quarter",
-                )
-            )
+        length = period_length_note(days, prior_days)
+        if length is not None:
+            notes.append(length)
         parts = [
             Part(
                 "revenue",
