@@ -2,7 +2,7 @@
 
 Issue: https://github.com/sonderbot-ar/warren/issues/703 (item 9, front-end lead 6 on the #680 item 6 design review; engine need 4 in `docs/designs/f2-revenue-parts.md` on the front-end branch) · Branch `backlog-703-item-changes` · Version v0.10.85 when merged.
 
-Status: Steps 0–2 done dec.03.2026; design review below (analyst's two blockers taken); PR open.
+Status: Done (dec.03.2026). Merged as v0.10.85 (PR #707, merge `754dec8`); gatekeeper GO; CI green. Gatekeeper note for later: `previous_item_differs` is not checked when the first filing has no item of that name (name-only matching, stated as a limit; #708 item 4).
 
 ## Problem
 
