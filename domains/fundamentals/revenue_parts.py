@@ -1484,8 +1484,8 @@ CHANGE_NOTE_CODES = (  # #683: why a change figure is missing or must be read wi
     "reconciled_in_one_year",  # change note: the filing's items close the gap in one year only
 )
 # rename_clash params {newest, members (the filed names, sorted), side ("current"|"previous")};
-# rename_conflict params {members (the removed and added names a dropped relabel connects,
-# sorted), filed_at (the day of the contradictory relabels, ISO)} (#714)
+# rename_conflict params {members (the removed and added filed names a contradictory relabel
+# connects, sorted; two or more), filed_at (the newest day that relabelled them so, ISO)} (#714)
 # period_length_differs is the reported figures' note (`domains.analysis.reported`), same rule
 # and params: {days, prior_days} (both ends counted), when they differ by LENGTH_NOTE_DAYS or more
 # reconciled_in_one_year params {reconciled, previous_reconciled, reason (the split_not_reconciled
@@ -1614,6 +1614,32 @@ def _newest_names(names: list[str], renames: dict[str, str]) -> dict[str, str]:
     return {n: t if t == n or (t not in names and t not in clash) else n for n, t in target.items()}
 
 
+def _conflict_notes(
+    conflicts: list[tuple[date, list[str]]],
+    removed: list[str],
+    added: list[str],
+    was_key: dict[str, str],
+    now_key: dict[str, str],
+) -> list[dict]:
+    """`rename_conflict` notes (#714): for each group of names a contradictory relabel left
+    unrenamed (`_rename_conflicts`), the removed and added names it touches, filed or under
+    their newest name (a consistent rename Z -> A before a swap A <-> B leaves Z filed), when it
+    touches both sides. One note per set of names, dated by the newest day that holds it: each
+    later filing repeats last year's comparatives, so one contradiction recurs on several days."""
+    newest: dict[tuple[str, ...], date] = {}
+    for day, names in conflicts:
+        group = set(names)
+        gone = [n for n in removed if n in group or was_key.get(n) in group]
+        new = [n for n in added if n in group or now_key.get(n) in group]
+        if gone and new:
+            key = tuple(sorted(set(gone + new)))
+            newest[key] = max(day, newest.get(key, day))
+    return [
+        {"code": "rename_conflict", "params": {"members": list(k), "filed_at": d.isoformat()}}
+        for k, d in sorted(newest.items())
+    ]
+
+
 def add_changes(
     axis: dict,
     previous: dict,
@@ -1688,16 +1714,9 @@ def add_changes(
             shares_change = total_change
     if added or removed:
         notes.append({"code": "members_change", "params": {"added": added, "removed": removed}})
-    for day, names in ctx.rename_conflicts(axis["axis"]):
-        # a possible rename left out as contradictory, with a name on each side (#714)
-        gone, new = [n for n in names if n in removed], [n for n in names if n in added]
-        if gone and new:
-            notes.append(
-                {
-                    "code": "rename_conflict",
-                    "params": {"members": sorted(gone + new), "filed_at": day.isoformat()},
-                }
-            )
+    notes.extend(
+        _conflict_notes(ctx.rename_conflicts(axis["axis"]), removed, added, was_key, now_key)
+    )
     if not (axis["adds_up"] and previous["adds_up"]):
         notes.append(
             {

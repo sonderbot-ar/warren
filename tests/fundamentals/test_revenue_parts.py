@@ -2196,6 +2196,33 @@ def test_a_swap_on_one_day_is_named_in_a_conflict_note(conn, two_years):
     assert "rename_conflict" in rp.CHANGE_NOTE_CODES
 
 
+def test_one_contradiction_repeated_on_two_days_is_one_note(conn, two_years):
+    # analyst 1: later filings repeat the comparatives, so the swap recurs; the newest day names it
+    _store(conn, [
+        *_conflict_rows(),
+        *_split("qc", "2017-12-31", "2019-04-30", 30, form="10-Q", quarters=1, A=20, X=10),
+        *_split("rc", "2018-03-31", "2019-04-30", 25, form="10-Q", quarters=1, A=20, Y=5),
+    ])  # fmt: skip
+    axis, _ = _change(conn)
+    conflict = [n["params"] for n in axis["change"]["notes"] if n["code"] == "rename_conflict"]
+    assert conflict == [{"members": ["X", "Y"], "filed_at": "2019-04-30"}]
+
+
+def test_a_conflict_is_found_under_a_name_renamed_before_it(conn, two_years):
+    # analyst 2: W -> X on its own, then the X <-> Y swap; the year earlier files W
+    rows = [r for r in _conflict_rows() if r.accession_no != "k18"]
+    _store(conn, [
+        *rows,
+        *_split("k18", Y18, "2018-10-31", 150, A=80, W=70),
+        *_split("p", "2017-09-30", "2017-10-30", 30, form="10-Q", quarters=1, A=20, W=10),
+        *_split("pb", "2017-09-30", "2018-02-28", 30, form="10-Q", quarters=1, A=20, X=10),
+    ])  # fmt: skip
+    axis, _ = _change(conn)
+    assert axis["change"]["removed"] == ["W"] and axis["change"]["added"] == ["Y"]
+    conflict = [n["params"] for n in axis["change"]["notes"] if n["code"] == "rename_conflict"]
+    assert conflict == [{"members": ["W", "Y"], "filed_at": "2019-01-30"}]
+
+
 def test_relabels_on_different_days_are_no_conflict(conn, two_years):
     # the same two relabels on two days fold in date order (#700): Y -> X wins, no note
     _store(conn, _conflict_rows(day_two="2019-02-28"))
@@ -2239,6 +2266,21 @@ def test_rename_conflicts_group_the_dropped_relabels_by_day():
         [_relabel("2024-02-01", {"A": 100.0, "C": 50.0}, {"X": 100.0, "C": 50.0}, "k24")],
     ]
     assert rp._rename_conflicts(two_ways) == [(date(2024, 2, 1), ["A", "B", "X"])]
+    # two unrelated swaps on one day are two groups (professor 1)
+    other = [
+        [_relabel("2024-02-01", {"C": 30.0, "Q": 1.0}, {"D": 30.0, "Q": 1.0}, "k24")],
+        [_relabel("2024-02-01", {"D": 20.0, "Q": 1.0}, {"C": 20.0, "Q": 1.0}, "k24")],
+    ]
+    assert rp._rename_conflicts(
+        [
+            *swap[1:],
+            *other,
+            [_relabel("2024-02-01", {"A": 100.0, "E": 9.0}, {"B": 100.0, "E": 9.0}, "k24")],
+        ]
+    ) == [
+        (date(2024, 2, 1), ["A", "B"]),
+        (date(2024, 2, 1), ["C", "D"]),
+    ]
     agree = [two_ways[0], two_ways[0]]
     assert rp._rename_conflicts(agree) == [] and rp._renames(agree) == {"A": "B"}
     # a name relabelled two ways is contested: a relabel to it the same day is dropped too
@@ -2282,11 +2324,21 @@ def test_rename_conflicts_are_exactly_the_dropped_relabels(filings, order):
         groups = [set(g) for d, g in conflicts if d == day]
         names = [n for g in groups for n in g]
         assert len(names) == len(set(names))  # groups are disjoint
-        kept, _ = rp._day_relabels(relabels)
-        touched = {r for r in relabels} | {n for ns in relabels.values() for n in ns}
-        applied = set(kept) | set(kept.values())
-        # every name is in an applied relabel, in a conflict group, or both: none goes missing
-        assert touched == applied | set(names)
+        # the rule written out apart from the code (professor 2): a relabel applies when its
+        # old name is relabelled one way only and is no target, and its new name is not renamed
+        pairs = {(r, n) for r, ns in relabels.items() for n in ns}
+        targets = {n for _, n in pairs}
+        kept = {r: n for r, n in pairs if len(relabels[r]) == 1 and r not in targets}
+        kept = {r: n for r, n in kept.items() if n not in relabels}
+        assert rp._day_relabels(relabels)[0] == kept
+        dropped = pairs - set(kept.items())
+        # every dropped pair sits inside one group, and every group is joined by dropped pairs
+        assert all(any({r, n} <= g for g in groups) for r, n in dropped)
+        for g in groups:
+            seen, edges = {min(g)}, [p for p in dropped if set(p) <= g]
+            while grow := {x for p in edges if set(p) & seen for x in p} - seen:
+                seen |= grow
+            assert seen == g
         # no name an applied relabel renames is in a conflict (#711's one-pass rule); its new
         # name may be, as two old names relabelled to one are kept
         assert not set(kept) & set(names)
