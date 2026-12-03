@@ -753,8 +753,16 @@ def _renames(histories: list[list[Step]]) -> dict[str, str]:
 
     Relabels are folded in filing order (#700), so a rename a later filing reverts (A -> B,
     then B -> A) leaves {B: A}: the map never holds a cycle or a chain, and no newest name is
-    itself renamed. Two parts that relabel one name differently in one filing are no evidence."""
-    by_filing: dict[tuple, dict[str, set[str]]] = defaultdict(lambda: defaultdict(set))
+    itself renamed. Relabels filed on one day are one group (#711): Warren stores no filing
+    time, and accession numbers need not follow it, so filings on one day are not ordered
+    against each other. Within a day, two parts that relabel one name differently are no
+    evidence, and neither is a name both renamed and a rename target (X -> Y beside Y -> Z,
+    or a swap A -> B beside B -> A): the result would depend on which relabel is read first,
+    so every relabel that touches such a name is dropped. The rule is one pass over the day's
+    relabels left after the two-ways drop, each judged against all of them. Two old names
+    relabelled to one new name on one day are kept (the result does not depend on order); a
+    view that files both shows them as filed, with `rename_clash`."""
+    by_filing: dict[date, dict[str, set[str]]] = defaultdict(lambda: defaultdict(set))
     for h in histories:
         for step in h:
             if not step.changed or step.moved:
@@ -762,7 +770,7 @@ def _renames(histories: list[list[Step]]) -> dict[str, str]:
             old, new = step.before.members, step.view.members
             half = max(_unit(step.before.decimals), _unit(step.view.decimals))
             removed, added = set(old) - set(new), set(new) - set(old)
-            key = (step.filing.filed_at, step.filing.accession_no)
+            key = step.filing.filed_at
             for r in removed:
                 if abs(old[r]) <= half:
                     continue  # a zero is no evidence of a rename
@@ -774,6 +782,8 @@ def _renames(histories: list[list[Step]]) -> dict[str, str]:
     newest: dict[str, str] = {}
     for key in sorted(by_filing):
         relabels = {r: next(iter(n)) for r, n in sorted(by_filing[key].items()) if len(n) == 1}
+        targets = set(relabels.values())
+        relabels = {r: n for r, n in relabels.items() if r not in targets and n not in relabels}
         for r, n in relabels.items():
             for name, now in list(newest.items()):
                 if now == r:
