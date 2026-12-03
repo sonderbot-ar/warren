@@ -2097,3 +2097,72 @@ def test_renames_hold_no_cycle_and_every_rename_kept_back_is_a_clash(relabels, n
     in_clash = {n for g in rp._rename_clashes(names, renames).values() for n in g}
     # every name that keeps its own despite a rename is in a clash note (#696 agreement)
     assert {n for n in names if renames.get(n, n) != kept[n]} <= in_clash
+
+
+# -- #711 item 1: relabels in one filing that touch one name both ways -----------------------------
+
+
+def test_a_chain_inside_one_filing_gives_no_rename():
+    # gatekeeper 1 on PR #710: X -> Y in one part, Y -> Z in another, same filing
+    one = [_relabel("2024-02-01", {"X": 100.0, "C": 50.0}, {"Y": 100.0, "C": 50.0}, "k24")]
+    two = [_relabel("2024-02-01", {"Y": 70.0, "C": 50.0}, {"Z": 70.0, "C": 50.0}, "k24")]
+    assert rp._renames([one, two]) == {}
+    # the same shape with the names in the other order (Z -> Y, Y -> X) gives the same
+    three = [_relabel("2024-02-01", {"Z": 100.0, "C": 50.0}, {"Y": 100.0, "C": 50.0}, "k24")]
+    four = [_relabel("2024-02-01", {"Y": 70.0, "C": 50.0}, {"X": 70.0, "C": 50.0}, "k24")]
+    assert rp._renames([three, four]) == {}
+
+
+def test_a_swap_inside_one_filing_gives_no_rename_and_keeps_the_others():
+    one = [_relabel("2024-02-01", {"A": 100.0, "E": 9.0}, {"B": 100.0, "F": 9.0}, "k24")]
+    two = [_relabel("2024-02-01", {"B": 70.0, "C": 50.0}, {"A": 70.0, "C": 50.0}, "k24")]
+    assert rp._renames([one, two]) == {"E": "F"}  # E -> F touches neither A nor B
+
+
+def test_relabels_filed_on_one_day_are_one_group():
+    # #711 item 2: a 10-K and a 10-K/A filed the same day are not ordered by accession number
+    first = [_relabel("2024-02-01", {"A": 100.0, "C": 50.0}, {"B": 100.0, "C": 50.0}, "0001-24-9")]
+    then = [_relabel("2024-02-01", {"B": 100.0, "C": 50.0}, {"A": 100.0, "C": 50.0}, "0001-24-1")]
+    assert rp._renames([first + then]) == {}
+    # filings that agree on one day are one rename; a later day still reverts it
+    agree = [_relabel("2024-02-01", {"A": 100.0, "C": 50.0}, {"B": 100.0, "C": 50.0}, "0001-24-1")]
+    later = [_relabel("2025-02-01", {"B": 100.0, "C": 50.0}, {"A": 100.0, "C": 50.0})]
+    assert rp._renames([first, agree]) == {"A": "B"}
+    assert rp._renames([first, agree, later]) == {"B": "A"}
+
+
+_PERMUTATIONS = st.permutations(["A", "B", "C", "D", "E"])
+
+
+@given(
+    filings=st.lists(
+        st.tuples(st.integers(0, 3), st.lists(st.tuples(_NAMES, _NAMES), min_size=1, max_size=4)),
+        max_size=5,
+    ),
+    order=_PERMUTATIONS,
+)
+def test_renames_do_not_depend_on_name_or_part_order(filings, order):
+    # several relabels per filing, each in its own part; filings fall on four possible days, so
+    # two filings often share a day with different accession numbers (#711 item 2)
+    def histories(names: dict[str, str]) -> list[list[rp.Step]]:
+        return [
+            [
+                _relabel(
+                    f"{2010 + day}-02-01",
+                    {names[old]: 100.0 + k, "Z": 1.0},
+                    {names[new]: 100.0 + k, "Z": 1.0},
+                    f"acc-{i}",
+                )
+            ]
+            for i, (day, relabels) in enumerate(filings)
+            for k, (old, new) in enumerate(relabels)
+            if old != new
+        ]
+
+    plain = rp._renames(histories({n: n for n in "ABCDE"}))
+    # the order of the parts (and so of a day's filings) changes nothing
+    assert rp._renames(histories({n: n for n in "ABCDE"})[::-1]) == plain
+    # renaming every name renames the result the same way: spelling never matters
+    sigma = dict(zip("ABCDE", order, strict=True))
+    assert rp._renames(histories(sigma)) == {sigma[r]: sigma[n] for r, n in plain.items()}
+    assert not set(plain.values()) & set(plain)  # no chain, no cycle
