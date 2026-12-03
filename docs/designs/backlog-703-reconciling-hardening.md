@@ -2,7 +2,7 @@
 
 Issue: https://github.com/sonderbot-ar/warren/issues/703 (gatekeeper notes 1–4 and 6 on PR #702, backlog #680 item 6, `docs/designs/backlog-680-reconciling-items.md`) · Branch `backlog-703-reconciling-hardening` · Version v0.10.84 when merged.
 
-Status: In progress (dec.03.2026).
+Status: Done (dec.03.2026). Merged as v0.10.84 (PR #705, merge `3585895`); gatekeeper GO; CI green. Gatekeeper notes for later: the twelve-item test could assert the expected code, not only that the reason is not `too_many_items`; a large axis with unread pairs reports only `too_many_members`; `gap_within_rounding` counts the members and the total, not items, since no item set matched.
 
 ## Problem
 
