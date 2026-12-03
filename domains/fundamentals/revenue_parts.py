@@ -42,7 +42,9 @@ filed in `revenue_part_facts`. Reading them (design: docs/designs/backlog-472-se
    An item repeating the segments' sum or other items' sum, or eliminations already netted out
    of outside-sales members (rule 1), is not matched; the largest set of the rest equal to the
    gap reconciles it. Every axis that does not add up gets `split_reconciled` or
-   `split_not_reconciled` with a reason.
+   `split_not_reconciled` with a reason. A derived quarter's match allows four roundings per
+   figure, as its total check does, while the roles keep one, so an item is not called a sum by
+   chance (#703). Over 20 members or 12 items, no match is tried and the reason says so.
 
 The arithmetic here is adding and subtracting filed figures, as the facts layer derives its own
 Q4 (`facts._derive`); no model or valuation number is computed.
@@ -77,6 +79,8 @@ OUTSIDE_SALES = ("ConsolidationItems", "OperatingSegmentsExcludingIntersegmentEl
 SEGMENT_SUMS = {OPERATING_SEGMENTS[1], OUTSIDE_SALES[1]}  # not reconciling items
 LABEL_DAYS = 7  # FSN dates are rounded to the nearest month end
 MAX_MEMBERS = 20  # the split search tries every subset: 2^20 sums at most
+MAX_ITEMS = 12  # item roles try every subset per item: 12 x 2^11 sums at most (#703 item 5)
+DERIVED_PER_FIGURE = 4  # a derived Q4 figure is FY - Q1 - Q2 - Q3: four roundings (#680, #703)
 TAG_PRIORITY = {  # concept_map.csv, canonical_name revenue
     "us-gaap:Revenues": 1,
     "us-gaap:RevenueFromContractWithCustomerExcludingAssessedTax": 2,
@@ -264,14 +268,19 @@ def subtotal_of(value: float, parts: dict[str, float], decimals: int | None) -> 
 
 
 def reconcile(
-    gap: float, items: dict[str, float], counted: int, decimals: int | None
+    gap: float,
+    items: dict[str, float],
+    counted: int,
+    decimals: int | None,
+    per_figure: int = 1,
 ) -> list[str] | None:
     """The largest set of reconciling items whose sum is `gap` (total minus the `counted`
     members), within half a rounding unit per figure: each member, each item and the total
-    (#680 item 6); ties go to the set first in name order. None when no set does."""
+    (#680 item 6), times `per_figure` (4 for a derived quarter, #703 item 1); ties go to the
+    set first in name order. None when no set does."""
     names = sorted(items)
     for size in range(len(names), 0, -1):
-        allowed = split_tolerance(counted + size, decimals)
+        allowed = split_tolerance(counted + size, decimals) * per_figure
         for subset in combinations(names, size):
             if abs(sum(items[i] for i in subset) - gap) <= allowed:
                 return list(subset)
@@ -593,7 +602,10 @@ def _filing_view(rows: list[Row], axis: str, accession: str) -> AxisView:
             {
                 m
                 for r in rows
-                if r.accession_no == accession and r.segments and shown_axis(r.segments) is None
+                if r.accession_no == accession
+                and r.xbrl_concept == tag  # the split's tag only (#703 item 4)
+                and r.segments
+                and shown_axis(r.segments) is None
                 for a, m in parse_segments(r.segments)
                 if a == axis
             }
@@ -989,18 +1001,28 @@ def _item_parts(view: AxisView, item: str, fiscal_year: int, company_cik: str) -
 
 
 UNRECONCILED_REASONS = (  # #680 item 6: why an axis's gap is not explained, most specific first
+    "too_many_members",  # over MAX_MEMBERS: the split was not searched (#703 item 2)
     "members_not_read",  # the filing gives members of this axis only on pairs Warren skips
+    "gap_within_rounding",  # a derived Q4 whose gap is inside its four roundings (#703)
     "q4_item_missing",  # a derived Q4: an item one of its four parts does not give
+    "too_many_items",  # over MAX_ITEMS items filed: no match was tried (#703 item 5)
     "items_do_not_match",  # items are filed, and no set of them is the gap
     "no_items_filed",  # the filing states no reconciling item on the split's tag
 )
 
 
-def _unreconciled_reason(view: AxisView) -> str:
+def _unreconciled_reason(view: AxisView, gap: float, counted: int, precision: int | None) -> str:
+    if len(view.members) > MAX_MEMBERS:
+        return "too_many_members"
     if view.unread_members:
         return "members_not_read"
+    # the split search allows one rounding per figure; a derived figure carries four (#703)
+    if view.derived and abs(gap) <= split_tolerance(counted, precision) * DERIVED_PER_FIGURE:
+        return "gap_within_rounding"
     if view.items_dropped:
         return "q4_item_missing"
+    if len(view.items) > MAX_ITEMS:
+        return "too_many_items"
     return "items_do_not_match" if view.items else "no_items_filed"
 
 
@@ -1120,30 +1142,37 @@ def _axis_dict(
             else view.total - sum(v for m, v in view.members.items() if m not in subtotals)
         )
     reconciled, chosen, roles = None, [], {}
-    if view.total is not None and split is None and len(view.members) <= MAX_MEMBERS:
+    if view.total is not None and split is None:
         counted = [m for m in view.members if m not in subtotals]
         known = [d for d in (view.decimals, view.items_decimals) if d is not None]
         precision = min(known) if known else None
-        roles = item_roles(
-            view.items, view.total - gap, len(counted), precision, view.outside_sales
-        )
-        usable = {i: v for i, v in view.items.items() if roles[i] == "reconciling"}
-        found = reconcile(gap, usable, len(counted), precision)
+        per_figure = DERIVED_PER_FIGURE if view.derived else 1
+        found = None
+        # no match over the caps: the subset searches grow as 2^n (#703 items 2 and 5)
+        if len(view.members) <= MAX_MEMBERS and len(view.items) <= MAX_ITEMS:
+            roles = item_roles(
+                view.items, view.total - gap, len(counted), precision, view.outside_sales
+            )
+            usable = {i: v for i, v in view.items.items() if roles[i] == "reconciling"}
+            found = reconcile(gap, usable, len(counted), precision, per_figure)
         reconciled, chosen = found is not None, found or []
         if reconciled:
             params = {
                 "axis": view.axis,
                 "gap": gap,
                 "members_sum": view.total - gap,
+                "allowance": split_tolerance(len(counted) + len(chosen), precision) * per_figure,
+                "allowance_per_figure": _unit(precision) * per_figure,
                 "items": [{"item": i, "value": view.items[i]} for i in chosen],
             }
             notes.append({"code": "split_reconciled", "params": params})
         else:
             params = {
                 "axis": view.axis,
-                "reason": _unreconciled_reason(view),
+                "reason": _unreconciled_reason(view, gap, len(counted), precision),
                 "gap": gap,
                 "members_sum": view.total - gap,
+                "allowance_per_figure": _unit(precision) * per_figure,
                 "total": view.total,
                 "gap_share": fm.ratio(gap, view.total) if view.total > 0 else None,
                 "items_filed": sorted(view.items),
@@ -1192,7 +1221,8 @@ def _axis_dict(
                     _item_parts(view, i, fiscal_year, company_cik) if view.sources else None
                 ),
             }
-            for i, v in sorted(view.items.items(), key=lambda kv: (-kv[1], kv[0]))
+            # largest first by size, so eliminations are not last (#703 item 3)
+            for i, v in sorted(view.items.items(), key=lambda kv: (-abs(kv[1]), kv[0]))
         ],
         "decimals": view.decimals,
         "derived": view.derived,
