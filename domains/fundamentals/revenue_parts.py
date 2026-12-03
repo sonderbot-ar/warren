@@ -5,8 +5,10 @@ filed in `revenue_part_facts`. Reading them (design: docs/designs/backlog-472-se
 
 1. Three axes are shown, each with a kind: segment, product, region. A two-axis row counts on
    the other axis only when one of its axes is ConsolidationItems=OperatingSegments (how most
-   filers tag segment revenue since ASU 2023-07); every other axis or pair is left out, and
-   listed.
+   filers tag segment revenue since ASU 2023-07) or OperatingSegmentsExcludingIntersegment-
+   Elimination (sales to outside customers, Caterpillar); a member filed in several forms is
+   read one-axis first, then outside sales, then OperatingSegments (#680 item 6). Every other
+   axis or pair is left out, and listed.
 2. For each axis and period, the newest filing as of `as_of` that reports any member on it wins,
    and all its members and its total come from that one filing (a recast replaces the split).
 3. In that filing, the split's tag is the revenue tag with the most members on the axis (ties:
@@ -35,6 +37,14 @@ filed in `revenue_part_facts`. Reading them (design: docs/designs/backlog-472-se
 8. Each axis and member is compared with the same fiscal period a year earlier, read by these same
    rules as of the same date (#683): the change, growth, contribution to the total's growth and
    share of its change, computed by `financial_math`; a code where a number would mislead.
+9. A segment axis that does not add up is checked against the filing's own reconciling items
+   (ASC 280-10-50-30; #680 item 6): its one-axis `ConsolidationItems` rows on the split's tag.
+   An item repeating the segments' sum or other items' sum, or eliminations already netted out
+   of outside-sales members (rule 1), is not matched; the largest set of the rest equal to the
+   gap reconciles it. Every axis that does not add up gets `split_reconciled` or
+   `split_not_reconciled` with a reason. A derived quarter's match allows four roundings per
+   figure, as its total check does, while the roles keep one, so an item is not called a sum by
+   chance (#703). Over 20 members or 12 items, no match is tried and the reason says so.
 
 The arithmetic here is adding and subtracting filed figures, as the facts layer derives its own
 Q4 (`facts._derive`); no model or valuation number is computed.
@@ -49,6 +59,7 @@ from itertools import combinations
 from typing import NamedTuple
 
 from domains.analysis import financial_math as fm
+from domains.analysis.reported import LENGTH_NOTE_DAYS
 from domains.fundamentals.facts import get_facts
 from domains.fundamentals.fsn_client import Filtered
 from domains.fundamentals.universe import PHASE1_UNIVERSE, get_universe_company
@@ -63,8 +74,13 @@ AXES = {
     "Geographical": ("region", "srt:StatementGeographicalAxis"),
 }
 OPERATING_SEGMENTS = ("ConsolidationItems", "OperatingSegments")
+# a segment's sales to outside customers, the figure that adds up to revenue (#680 item 6)
+OUTSIDE_SALES = ("ConsolidationItems", "OperatingSegmentsExcludingIntersegmentElimination")
+SEGMENT_SUMS = {OPERATING_SEGMENTS[1], OUTSIDE_SALES[1]}  # not reconciling items
 LABEL_DAYS = 7  # FSN dates are rounded to the nearest month end
 MAX_MEMBERS = 20  # the split search tries every subset: 2^20 sums at most
+MAX_ITEMS = 12  # item roles try every subset per item: 12 x 2^11 sums at most (#703 item 5)
+DERIVED_PER_FIGURE = 4  # a derived Q4 figure is FY - Q1 - Q2 - Q3: four roundings (#680, #703)
 TAG_PRIORITY = {  # concept_map.csv, canonical_name revenue
     "us-gaap:Revenues": 1,
     "us-gaap:RevenueFromContractWithCustomerExcludingAssessedTax": 2,
@@ -199,11 +215,23 @@ def shown_axis(text: str) -> tuple[str, str] | None:
     pairs = parse_segments(text)
     if len(pairs) == 1 and pairs[0][0] in AXES:
         return pairs[0]
-    if len(pairs) == 2 and OPERATING_SEGMENTS in pairs:
-        other = pairs[1] if pairs[0] == OPERATING_SEGMENTS else pairs[0]
-        if other[0] in AXES:
-            return other
+    if len(pairs) == 2:
+        for form in (OPERATING_SEGMENTS, OUTSIDE_SALES):
+            if form in pairs:
+                other = pairs[1] if pairs[0] == form else pairs[0]
+                if other[0] in AXES:
+                    return other
     return None
+
+
+def row_form(text: str) -> int:
+    """How a member's row is read when a filing gives it more than once (#680 item 6): 0 the
+    one-axis row, 1 the outside-sales pair, 2 the `OperatingSegments` pair (which may include
+    sales to other segments)."""
+    pairs = parse_segments(text)
+    if len(pairs) == 1:
+        return 0
+    return 1 if OUTSIDE_SALES in pairs else 2
 
 
 # -- the split ----------------------------------------------------------------------------------
@@ -239,6 +267,62 @@ def subtotal_of(value: float, parts: dict[str, float], decimals: int | None) -> 
     return found if found and len(found) >= 2 else []
 
 
+def reconcile(
+    gap: float,
+    items: dict[str, float],
+    counted: int,
+    decimals: int | None,
+    per_figure: int = 1,
+) -> list[str] | None:
+    """The largest set of reconciling items whose sum is `gap` (total minus the `counted`
+    members), within half a rounding unit per figure: each member, each item and the total
+    (#680 item 6), times `per_figure` (4 for a derived quarter, #703 item 1); ties go to the
+    set first in name order. None when no set does."""
+    names = sorted(items)
+    for size in range(len(names), 0, -1):
+        allowed = split_tolerance(counted + size, decimals) * per_figure
+        for subset in combinations(names, size):
+            if abs(sum(items[i] for i in subset) - gap) <= allowed:
+                return list(subset)
+    return None
+
+
+ITEM_ROLES = (  # #680 item 6: what a filed ConsolidationItems row is, for one segment axis
+    "reconciling",  # a reconciling item (corporate, eliminations): may explain the gap
+    "segments_sum",  # equals the segments' own sum (Coca-Cola's MaterialReconcilingItems row)
+    "sum_of_items",  # equals the sum of two or more other items (Caterpillar's total row)
+    "netted_in_outside_sales",  # the eliminations, already netted out of outside-sales members
+)
+INTERSEGMENT = "IntersegmentElimination"
+
+
+def item_roles(
+    items: dict[str, float],
+    members_sum: float,
+    counted: int,
+    decimals: int | None,
+    outside_sales: bool,
+) -> dict[str, str]:
+    """Each filed item's role. Only `reconciling` items can explain a gap: one that repeats
+    the segments' sum, or other items' sum, would count the same money twice."""
+    roles = {}
+    for name, value in items.items():
+        if abs(value - members_sum) <= split_tolerance(counted, decimals):
+            roles[name] = "segments_sum"
+        elif outside_sales and name == INTERSEGMENT:
+            roles[name] = "netted_in_outside_sales"
+    for name, value in items.items():
+        if name in roles:
+            continue
+        others = {i: v for i, v in items.items() if i != name and roles.get(i) != "segments_sum"}
+        parts = subtotal_of(value, others, decimals)
+        # a total is the largest of the figures it adds; a smaller match is chance (Caterpillar
+        # Q2 2025: corporate −192M = −1,671M + 1,479M, a mis-signed elimination)
+        larger = parts and all(abs(value) >= abs(items[p]) for p in parts)
+        roles[name] = "sum_of_items" if larger else "reconciling"
+    return roles
+
+
 # -- reading ------------------------------------------------------------------------------------
 
 
@@ -268,6 +352,15 @@ class Period:
     fiscal_period: str
     period_end: date
     revenue: float
+    # the first day of the period, from Warren's revenue fact; None when not known (#696)
+    period_start: date | None = None
+
+    @property
+    def days(self) -> int | None:
+        """The period's length in days, both ends counted; None without a start (#696)."""
+        if self.period_start is None:
+            return None
+        return (self.period_end - self.period_start).days + 1
 
     @property
     def quarters(self) -> int:
@@ -295,6 +388,16 @@ class AxisView:
     # A derived Q4: the presentation's cut-off date, and the parts a later filing changed (#680)
     cutoff: date | None = None
     changed_later: list[tuple[str, Row]] = field(default_factory=list)
+    # A segment axis: the filing's reconciling items on the split's tag (ConsolidationItems
+    # alone: corporate, eliminations), and their coarsest stated precision (#680 item 6)
+    items: dict[str, float] = field(default_factory=dict)
+    items_decimals: int | None = None
+    # members of this axis the filing gives only on pairs Warren does not read (Exxon's
+    # segment × region rows), and a derived Q4's items missing from one of its parts
+    unread_members: list[str] = field(default_factory=list)
+    items_dropped: list[str] = field(default_factory=list)
+    # some member was read from its outside-sales pair, net of sales to other segments
+    outside_sales: bool = False
 
 
 def _company_ciks(conn: sqlite3.Connection, ticker: str) -> tuple[str, list[str]]:
@@ -318,7 +421,9 @@ def warren_periods(conn: sqlite3.Connection, cik: str, as_of: date) -> list[Peri
         for f in get_facts(conn, cik, ["revenue"], as_of, frequency=frequency):
             if f.fiscal_year is None or f.fiscal_period not in ("Q1", "Q2", "Q3", "Q4", "FY"):
                 continue
-            out.append(Period(f.fiscal_year, f.fiscal_period, f.period_end, f.value))
+            out.append(
+                Period(f.fiscal_year, f.fiscal_period, f.period_end, f.value, f.period_start)
+            )
     return sorted(out, key=lambda p: (p.period_end, p.quarters))
 
 
@@ -428,9 +533,8 @@ def _in_period(rows: Iterable[Row], period: Period) -> list[Row]:
 
 def _filing_view(rows: list[Row], axis: str, accession: str) -> AxisView:
     """One filing's split on one axis: the tag with the most members, its members and total."""
-    by_tag: dict[str, dict[str, Row]] = defaultdict(dict)
+    forms: dict[str, dict[str, dict[int, Row]]] = defaultdict(lambda: defaultdict(dict))
     totals: dict[str, Row] = {}
-    notes = []
     for r in rows:
         if r.accession_no != accession:
             continue
@@ -440,28 +544,49 @@ def _filing_view(rows: list[Row], axis: str, accession: str) -> AxisView:
         shown = shown_axis(r.segments)
         if shown is None or shown[0] != axis:
             continue
-        member = shown[1]
-        current = by_tag[r.xbrl_concept].get(member)
-        one_axis = len(parse_segments(r.segments)) == 1
-        if current is None or one_axis:
-            if current is not None and abs(current.value - r.value) > _unit(r.decimals):
-                notes.append(
-                    {
-                        "code": "member_forms_disagree",
-                        "params": {
-                            "member": member,
-                            "one_axis": r.value,
-                            "two_axes": current.value,
-                        },
-                    }
-                )
-            by_tag[r.xbrl_concept][member] = r
+        forms[r.xbrl_concept][shown[1]][row_form(r.segments)] = r
+    eliminated = {  # a member's sales to other segments, filed as its own pair (negative)
+        (r.xbrl_concept, m): r.value
+        for r in rows
+        if r.accession_no == accession
+        and ("ConsolidationItems", "IntersegmentElimination") in parse_segments(r.segments)
+        and len(parse_segments(r.segments)) == 2
+        for a, m in parse_segments(r.segments)
+        if a == axis
+    }
+    # each member read from its best form: one-axis, then outside sales, then OperatingSegments
+    by_tag = {
+        tag: {member: got[min(got)] for member, got in found.items()}
+        for tag, found in forms.items()
+    }
     tag = min(by_tag, key=lambda t: (-len(by_tag[t]), TAG_PRIORITY.get(t, 99), t))
+    notes = []
+    for member, got in sorted(forms[tag].items()):
+        # the one-axis and the OperatingSegments forms differ; when the outside-sales pair
+        # equals the one-axis row the difference is sales to other segments, as filed
+        plain, outside, gross = got.get(0), got.get(1), got.get(2)
+        if plain is None or gross is None:
+            continue
+        if abs(plain.value - gross.value) <= _unit(gross.decimals):
+            continue
+        if outside is not None and abs(outside.value - plain.value) <= _unit(plain.decimals):
+            continue
+        less = eliminated.get((tag, member))
+        if less is not None and abs(gross.value + less - plain.value) <= 2 * _unit(gross.decimals):
+            continue
+        notes.append(
+            {
+                "code": "member_forms_disagree",
+                "params": {"member": member, "one_axis": plain.value, "two_axes": gross.value},
+            }
+        )
     members = by_tag[tag]
     total = totals.get(tag)
     decimals = [m.decimals for m in members.values()] + ([total.decimals] if total else [])
     known = [d for d in decimals if d is not None]
     filing = next(iter(members.values()))
+    items = _reconciling_items(rows, axis, accession, tag)
+    item_decimals = [r.decimals for r in items.values() if r.decimals is not None]
     return AxisView(
         axis=axis,
         tag=tag,
@@ -470,7 +595,40 @@ def _filing_view(rows: list[Row], axis: str, accession: str) -> AxisView:
         members={m: r.value for m, r in members.items()},
         filing=filing,
         notes=notes,
+        items={name: r.value for name, r in items.items()},
+        items_decimals=min(item_decimals) if item_decimals else None,
+        outside_sales=any(min(got) == 1 for got in forms[tag].values()),
+        unread_members=sorted(
+            {
+                m
+                for r in rows
+                if r.accession_no == accession
+                and r.xbrl_concept == tag  # the split's tag only (#703 item 4)
+                and r.segments
+                and shown_axis(r.segments) is None
+                for a, m in parse_segments(r.segments)
+                if a == axis
+            }
+            - set(members)
+        ),
     )
+
+
+def _reconciling_items(rows: list[Row], axis: str, accession: str, tag: str) -> dict[str, Row]:
+    """A segment axis's reconciling items in one filing (#680 item 6): the one-axis
+    `ConsolidationItems` rows on the split's tag, other than the segments' own sums. ASC 280
+    reconciles segments to revenue, so product and region axes have none."""
+    if AXES[axis][0] != "segment":
+        return {}
+    found = {}
+    for r in rows:
+        if r.accession_no != accession or r.xbrl_concept != tag:
+            continue
+        pairs = parse_segments(r.segments)
+        if len(pairs) == 1 and pairs[0][0] == "ConsolidationItems":
+            if pairs[0][1] not in SEGMENT_SUMS:
+                found[pairs[0][1]] = r
+    return found
 
 
 def _filings_on_axis(rows: list[Row], axis: str) -> list[Row]:
@@ -718,6 +876,13 @@ def derive_q4(
 def _subtract(views: list[AxisView], parts: list[list[Row]], axis: str, cutoff: date) -> AxisView:
     fy, *qs = views
     members = {m: fy.members[m] - sum(q.members[m] for q in qs) for m in fy.members}
+    # a reconciling item every part's filing gives, derived like a member (#680 item 6)
+    items = {
+        i: fy.items[i] - sum(q.items[i] for q in qs)
+        for i in fy.items
+        if all(i in q.items for q in qs)
+    }
+    item_decimals = [v.items_decimals for v in views if v.items_decimals is not None]
     total = None
     if fy.total is not None and all(q.total is not None for q in qs):
         total = fy.total - sum(q.total for q in qs)
@@ -753,6 +918,11 @@ def _subtract(views: list[AxisView], parts: list[list[Row]], axis: str, cutoff: 
         sources=list(zip(("FY", "Q1", "Q2", "Q3"), views, strict=True)),
         cutoff=cutoff,
         changed_later=changed_later,
+        items=items,
+        items_decimals=min(item_decimals) if item_decimals and items else None,
+        unread_members=sorted({m for v in views for m in v.unread_members}),
+        outside_sales=any(v.outside_sales for v in views),
+        items_dropped=sorted({i for v in views for i in v.items} - set(items)),
     )
 
 
@@ -812,6 +982,48 @@ def _member_parts(view: AxisView, member: str, fiscal_year: int, company_cik: st
         }
         for fp, source in view.sources
     ]
+
+
+def _item_parts(view: AxisView, item: str, fiscal_year: int, company_cik: str) -> list[dict]:
+    """A derived reconciling item's four values, as `_member_parts` gives a member's."""
+    return [
+        {
+            "fiscal_period": fp,
+            "period": _label(fiscal_year, fp),
+            "sign": 1 if fp == "FY" else -1,
+            "value": source.items[item],
+            "tag": source.tag,
+            "filing": _filing_dict(source.filing, company_cik),
+            "first_filing": _filing_dict(source.first_filing, company_cik),
+        }
+        for fp, source in view.sources
+    ]
+
+
+UNRECONCILED_REASONS = (  # #680 item 6: why an axis's gap is not explained, most specific first
+    "too_many_members",  # over MAX_MEMBERS: the split was not searched (#703 item 2)
+    "members_not_read",  # the filing gives members of this axis only on pairs Warren skips
+    "gap_within_rounding",  # a derived Q4 whose gap is inside its four roundings (#703)
+    "q4_item_missing",  # a derived Q4: an item one of its four parts does not give
+    "too_many_items",  # over MAX_ITEMS items filed: no match was tried (#703 item 5)
+    "items_do_not_match",  # items are filed, and no set of them is the gap
+    "no_items_filed",  # the filing states no reconciling item on the split's tag
+)
+
+
+def _unreconciled_reason(view: AxisView, gap: float, counted: int, precision: int | None) -> str:
+    if len(view.members) > MAX_MEMBERS:
+        return "too_many_members"
+    if view.unread_members:
+        return "members_not_read"
+    # the split search allows one rounding per figure; a derived figure carries four (#703)
+    if view.derived and abs(gap) <= split_tolerance(counted, precision) * DERIVED_PER_FIGURE:
+        return "gap_within_rounding"
+    if view.items_dropped:
+        return "q4_item_missing"
+    if len(view.items) > MAX_ITEMS:
+        return "too_many_items"
+    return "items_do_not_match" if view.items else "no_items_filed"
 
 
 def _presentation_dict(
@@ -929,6 +1141,45 @@ def _axis_dict(
             if split
             else view.total - sum(v for m, v in view.members.items() if m not in subtotals)
         )
+    reconciled, chosen, roles = None, [], {}
+    if view.total is not None and split is None:
+        counted = [m for m in view.members if m not in subtotals]
+        known = [d for d in (view.decimals, view.items_decimals) if d is not None]
+        precision = min(known) if known else None
+        per_figure = DERIVED_PER_FIGURE if view.derived else 1
+        found = None
+        # no match over the caps: the subset searches grow as 2^n (#703 items 2 and 5)
+        if len(view.members) <= MAX_MEMBERS and len(view.items) <= MAX_ITEMS:
+            roles = item_roles(
+                view.items, view.total - gap, len(counted), precision, view.outside_sales
+            )
+            usable = {i: v for i, v in view.items.items() if roles[i] == "reconciling"}
+            found = reconcile(gap, usable, len(counted), precision, per_figure)
+        reconciled, chosen = found is not None, found or []
+        if reconciled:
+            params = {
+                "axis": view.axis,
+                "gap": gap,
+                "members_sum": view.total - gap,
+                "allowance": split_tolerance(len(counted) + len(chosen), precision) * per_figure,
+                "allowance_per_figure": _unit(precision) * per_figure,
+                "items": [{"item": i, "value": view.items[i]} for i in chosen],
+            }
+            notes.append({"code": "split_reconciled", "params": params})
+        else:
+            params = {
+                "axis": view.axis,
+                "reason": _unreconciled_reason(view, gap, len(counted), precision),
+                "gap": gap,
+                "members_sum": view.total - gap,
+                "allowance_per_figure": _unit(precision) * per_figure,
+                "total": view.total,
+                "gap_share": fm.ratio(gap, view.total) if view.total > 0 else None,
+                "items_filed": sorted(view.items),
+                "unread_members": view.unread_members,
+                "items_dropped": view.items_dropped,
+            }
+            notes.append({"code": "split_not_reconciled", "params": params})
     # a derived total adds four rounded figures, so it can be off by four half-units (#680)
     within = _unit(view.decimals) * (4 if view.derived else 1)
     if view.total is not None and abs(view.total - revenue) > within:
@@ -952,6 +1203,27 @@ def _axis_dict(
             ("derived_one_unit_per_figure" if view.derived else "filed") if split else None
         ),
         "gap": gap,
+        "reconciled": reconciled,
+        "outside_sales": view.outside_sales,
+        "reconciling_items": [
+            {
+                "item": i,
+                "value": v,
+                "in_reconciliation": i in chosen,
+                "role": roles.get(i),
+                "derived": view.derived,
+                "filing": (
+                    _filing_dict(view.filing, company_cik)
+                    if view.filing and not view.sources
+                    else None
+                ),
+                "derived_from": (
+                    _item_parts(view, i, fiscal_year, company_cik) if view.sources else None
+                ),
+            }
+            # largest first by size, so eliminations are not last (#703 item 3)
+            for i, v in sorted(view.items.items(), key=lambda kv: (-abs(kv[1]), kv[0]))
+        ],
         "decimals": view.decimals,
         "derived": view.derived,
         "formula_id": Q4_FORMULA if view.sources else None,
@@ -1040,7 +1312,9 @@ def _period_dict(
         "fiscal_year": period.fiscal_year,
         "fiscal_period": period.fiscal_period,
         "period": period.label,
+        "period_start": period.period_start.isoformat() if period.period_start else None,
         "period_end": period.period_end.isoformat(),
+        "days": period.days,
         "as_of": as_of.isoformat(),
         "currency": "USD",
         "revenue": period.revenue,
@@ -1150,7 +1424,12 @@ CHANGE_NOTE_CODES = (  # #683: why a change figure is missing or must be read wi
     "split_not_in_both",  # change note: one period's parts do not add up to its total
     "offsetting_changes",  # change note: a part moved against the total, or more than all of it
     "previous_not_positive",  # member change note: no growth over a zero or negative base
+    "rename_clash",  # change note: two filed names share one newest name: each kept as filed
+    "period_length_differs",  # change note: a 14-week quarter or 53-week year against 13 or 52
 )
+# rename_clash params {newest, members (the filed names, sorted), side ("current"|"previous")};
+# period_length_differs is the reported figures' note (`domains.analysis.reported`), same rule
+# and params: {days, prior_days} (both ends counted), when they differ by LENGTH_NOTE_DAYS or more
 # member_renamed sits on the axis change and on the renamed member's change, with params
 # {member (the name now), filed_as (the name a year earlier)}
 
@@ -1233,6 +1512,16 @@ def _member_change(value: float, before: float, previous_total, total_change, ba
     }
 
 
+def _rename_clashes(names: list[str], renames: dict[str, str]) -> dict[str, list[str]]:
+    """Each newest name two or more filed names in one period map to (`_renames`), with those
+    names: the renames `_newest_names` cannot apply there, so each keeps its own (#696)."""
+    target = {n: renames.get(n, n) for n in names}
+    groups: dict[str, list[str]] = defaultdict(list)
+    for n, t in target.items():
+        groups[t].append(n)
+    return {t: sorted(g) for t, g in sorted(groups.items()) if len(g) > 1}
+
+
 def _newest_names(names: list[str], renames: dict[str, str]) -> dict[str, str]:
     """Each filed name under its newest name (`_renames`), unless that name is filed beside it
     or two names would share it: then it keeps its own."""
@@ -1281,6 +1570,12 @@ def add_changes(
         {"code": "member_renamed", "params": {"member": n, "filed_as": old}}
         for n, old in sorted(filed_as.items())
     )
+    for side, members in (("current", axis["members"]), ("previous", previous["members"])):
+        clashes = _rename_clashes([m["member"] for m in members], renames)
+        notes.extend(
+            {"code": "rename_clash", "params": {"newest": t, "members": g, "side": side}}
+            for t, g in clashes.items()
+        )
     total, previous_total = axis["total"], previous["total"]
     total_change = total_growth = None
     shares_change = None  # the total change shares are taken of; None when they mean nothing
@@ -1343,6 +1638,8 @@ def add_changes(
     axis["change"] = {
         "previous_period": previous_period["period"],
         "previous_period_end": previous_period["period_end"],
+        "previous_period_start": previous_period["period_start"],
+        "previous_days": previous_period["days"],
         "previous_filing": previous["filing"],
         "previous_derived_from": previous["derived_from"],
         "previous_presentation": previous["presentation"],
@@ -1362,6 +1659,21 @@ def add_changes(
     }
 
 
+def _period_length_note(period: Period, earlier: Period | None) -> dict | None:
+    """`period_length_differs` when the two periods' lengths differ by LENGTH_NOTE_DAYS or more
+    (a 14-week quarter against 13, a 53-week year against 52), with the reported figures' rule
+    and params, so every view of one quarter agrees (#696, analyst). The change is still given,
+    as reported. None when a start is unknown."""
+    if earlier is None or period.days is None or earlier.days is None:
+        return None
+    if abs(period.days - earlier.days) < LENGTH_NOTE_DAYS:
+        return None
+    return {
+        "code": "period_length_differs",
+        "params": {"days": period.days, "prior_days": earlier.days},
+    }
+
+
 def _with_changes(
     result: dict,
     period: Period,
@@ -1376,6 +1688,9 @@ def _with_changes(
         before = _comparative(axis, period, earlier, ctx) if earlier else None
         if before is not None or axis["axis"] in own:
             add_changes(axis, before or own[axis["axis"]], previous, ctx, before is not None)
+            note = _period_length_note(period, earlier)
+            if note is not None:
+                axis["change"]["notes"].append(note)
             continue
         for member in axis["members"]:
             member["change"] = None
@@ -1383,6 +1698,8 @@ def _with_changes(
         axis["change"] = {
             "previous_period": previous["period"] if previous else None,
             "previous_period_end": previous["period_end"] if previous else None,
+            "previous_period_start": previous["period_start"] if previous else None,
+            "previous_days": previous["days"] if previous else None,
             "previous_filing": None,
             "previous_derived_from": None,
             "previous_presentation": None,
