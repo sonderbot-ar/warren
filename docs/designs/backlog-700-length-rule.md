@@ -2,7 +2,7 @@
 
 Issue: https://github.com/sonderbot-ar/warren/issues/700 (review of PR #699, backlog #696, `docs/designs/backlog-696-change-follow-ups.md`) · Branch `backlog-700-length-rule` · Version v0.10.86 when merged.
 
-Status: In progress (dec.03.2026). Steps 0–3 done; PR open.
+Status: Done (dec.03.2026). Merged as v0.10.86 (PR #710, merge `f897340`); gatekeeper GO; CI green. Gatekeeper notes for later (#711): relabels in one filing across parts depend on name order (a name both renamed and a target there should be dropped); same-day filings are ordered by accession number.
 
 ## Problem
 
