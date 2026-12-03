@@ -2,7 +2,7 @@
 
 Issue: https://github.com/sonderbot-ar/warren/issues/714 (design review of PR #713, backlog #711, `docs/designs/backlog-711-rename-conflicts.md`) · Branch `backlog-714-rename-conflict-note` · Version v0.10.88 when merged.
 
-Status: In progress (dec.03.2026). Steps 1 and 2 done; design review done; PR next.
+Status: Done (dec.03.2026). Merged as v0.10.88 (PR #716, merge `08dd06c`); gatekeeper GO; CI green. Items 2 and 3 of #714 stay open.
 
 ## Problem
 
