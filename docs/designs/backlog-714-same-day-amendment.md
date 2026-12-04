@@ -52,7 +52,10 @@ The revenue-parts views (`revenue_parts`, `revenue_parts_series`, the revenue-pa
 
 ## Results
 
-(Step 2, to fill.)
+All eight companies as of 2026-11-30, on the snapshot of dec.01.2026 (restored this run), `main` against this branch: `python -m domains.fundamentals revenue-parts show --ticker T --as-of 2026-11-30 --years 10 --json`.
+
+- **The output is byte for byte the same on all eight companies** (278 KB for Walmart to 1.8 MB for Microsoft).
+- `revenue_part_facts` holds 285 filings on 285 company-days, counted across each company's CIKs (analyst idea 3): no day holds two filings, so no row is tiered. One filing of the 285 is an amendment (a 10-K/A), on a day of its own.
 
 ## Review notes
 
