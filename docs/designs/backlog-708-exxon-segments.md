@@ -61,7 +61,7 @@ Exit: tests green (pytest, `ruff check .`, `ruff format --check .`); on real dat
   - 14 periods that had no segment axis now have one, all `split_reconciled` by the filing's own `IntersegmentElimination` and `CorporateNonSegment`: fiscal years 2022–2025, the four quarters of 2024 and of 2025 (Q4 derived), Q1 and Q2 of 2026. FY2025: Upstream 107,151M (55,662 + 51,489), Energy Products 291,616M, Chemical Products 32,982M, Specialty Products 20,460M; their sum 452,209M equals the filing's own `OperatingSegments` row; less 121,005M of eliminations plus 1,034M corporate gives revenue, 332,238M (analyst, checked against 10-K 0000034088-26-000045).
   - 3 comparisons now carry `intersegment_basis_differs` and no part's change: FY2022 against FY2021 (Upstream would have read +494%), Q1 2024 against Q1 2023 (+187%) and Q2 2024 against Q2 2023.
 - The Q4 guard changes no real output.
-- Tests: 3,375 pass, 10 skipped; ruff clean.
+- Tests: 3,376 pass, 10 skipped; ruff clean.
 
 ## Design review (dec.04.2026)
 
@@ -96,6 +96,10 @@ Brief Q5, and Q3 through the DCF's cells: the revenue-parts box in card B (`reve
 - **New change note** `intersegment_basis_differs` `{gross: "current" | "previous"}` (in `CHANGE_NOTE_CODES`): no part's change is shown, like `previous_basis_differs`. Spanish (product lead, with the professor's why): "En {periodo} los segmentos incluyen sus ventas a otros segmentos y en {periodo_anterior} no (or the reverse, per `gross`). Como miden cosas distintas, Warren no calcula el cambio de cada segmento: compararlos inflaría el crecimiento. El ingreso total sí se compara." On today's data: Exxon FY2022 against FY2021, and Q1, Q2 2024 against Q1, Q2 2023. Card C (#698) must not name a part that moved revenue most when this note is present.
 - **New Q4 code** `q4_intersegment_differs` (a period note, like `q4_members_differ`): no derived fourth quarter on that axis. None on today's data.
 - No other company's output changes, apart from the two new fields (`summed_from` null; `members_include_intersegment` as computed).
+
+## Gatekeeper (PR #721)
+
+- **First pass, NO-GO, one blocker, fixed:** `_halves` paired a filing's halves across all its periods, so on a whole company's rows (a filing repeats last year's halves as comparatives) nothing paired, and a halves-only filing never counted as the newest filing on the axis. Exxon's derived Q4s of 2024 and 2025 said `presentation.members_match_newest` false; it is true. Halves are now paired within one period (the newest complete one kept), with a test that fails on the first version. Only those two Exxon Q4 presentations change. Ideas filed in the follow-up issue: `_filing_view` on several periods' rows keeps the last row read (older behaviour); a test that a non-segment "Elimination" name cannot flip the flag; say in team-sync that `null` against `false` gives no note; outside-customer comparisons; Exxon's flattened 10-Q members.
 
 ## Not done here (rest of #708)
 

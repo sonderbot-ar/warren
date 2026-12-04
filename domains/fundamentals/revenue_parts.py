@@ -374,17 +374,19 @@ AMENDS = {"10-K/A": "10-K", "10-Q/A": "10-Q"}
 
 
 def _halves(rows: Iterable[Row], axis: str, accession: str) -> dict[str, dict[str, tuple]]:
-    """Per tag, the segments one filing gives as both halves (#708 item 1): member -> (NonUs
-    row, US row). A segment with one half only, or a half filed twice, is not completed."""
-    found: dict[tuple[str, str], dict[str, list[Row]]] = defaultdict(lambda: defaultdict(list))
+    """Per tag, the segments one filing gives as both halves for one period (#708 item 1):
+    member -> (NonUs row, US row). A filing repeats last year's halves as comparatives, so the
+    halves are paired within a period; when `rows` hold several periods the newest complete one
+    is kept. A segment with one half only, or a half filed twice for a period, is not completed."""
+    found: dict[tuple, dict[str, list[Row]]] = defaultdict(lambda: defaultdict(list))
     for r in rows:
         if r.accession_no != accession or not r.segments:
             continue
         half = region_half(r.segments)
         if half is not None and half[0] == axis:
-            found[(r.xbrl_concept, half[1])][half[2]].append(r)
+            found[(r.xbrl_concept, half[1], r.period_end, r.quarters)][half[2]].append(r)
     out: dict[str, dict[str, tuple]] = defaultdict(dict)
-    for (tag, member), got in found.items():
+    for (tag, member, _end, _q), got in sorted(found.items(), key=lambda kv: kv[0][2]):
         if all(len(got.get(region, [])) == 1 for region in REGION_HALVES):
             out[tag][member] = tuple(got[region][0] for region in REGION_HALVES)
     return out

@@ -1698,6 +1698,15 @@ def test_no_q4_from_a_gross_year_less_net_quarters(conn, periods):
     assert {"code": "q4_intersegment_differs", "params": {"axis": "BusinessSegments"}} in r["notes"]
 
 
+def test_halves_are_paired_within_a_period_across_comparative_columns(conn, periods):
+    # #721 gatekeeper: a filing gives each half for its own period and the year earlier; on all
+    # periods' rows the halves must still pair, so the filing reports on the axis (rule 2)
+    rows = [*_xom_rows("k"), *_xom_rows("k", end="2018-09-30", up=(40, 90))]
+    assert [r.accession_no for r in rp._filings_on_axis(rows, "BusinessSegments")] == ["k"]
+    halves = rp._halves(rows, "BusinessSegments", "k")[REV]
+    assert [h.period_end for h in halves["Upstream"]] == [date(2019, 9, 30)] * 2  # the newest
+
+
 def test_a_derived_q4_from_halves_names_each_part_halves(conn, periods):
     rows = _xom_rows("k")
     for i, (end, filed, up, energy, elim) in enumerate(XOM_QUARTERS):
@@ -1715,6 +1724,8 @@ def test_a_derived_q4_from_halves_names_each_part_halves(conn, periods):
     fy, q1 = up["derived_from"][0], up["derived_from"][1]
     assert fy["value"] == 159 * M and [h["value"] for h in fy["summed_from"]] == [109 * M, 50 * M]
     assert q1["value"] == 35 * M and [h["value"] for h in q1["summed_from"]] == [25 * M, 10 * M]
+    # the newest filing on the axis gives the same segments only as halves (#721 gatekeeper)
+    assert axis["presentation"]["members_match_newest"] is True
     assert axis["reconciled"] is True and axis["members_include_intersegment"] is True
 
 
