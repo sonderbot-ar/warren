@@ -1518,6 +1518,7 @@ def test_coca_cola_like_eliminations_and_corporate_explain_the_gap(conn, periods
     # a custom elimination item, matched by name (#722 item 2)
     assert axis["members_include_intersegment"] is True
     assert axis["intersegment_evidence"] == "other_elimination_item"
+    assert axis["intersegment_evidence_name"] == "ConsolidationEliminations"
     (note,) = _split_notes(axis)
     assert note["params"]["items"] == [
         {"item": "ConsolidationEliminations", "value": -8 * M},
@@ -1546,6 +1547,7 @@ def test_the_standard_elimination_item_is_named_first(conn, periods):
     axis = revenue_parts(conn, "AAPL", 2019, "FY", "2019-12-31")["axes"][0]
     assert axis["reconciled"] is True and axis["members_include_intersegment"] is True
     assert axis["intersegment_evidence"] == "intersegment_elimination_item"
+    assert axis["intersegment_evidence_name"] == "IntersegmentElimination"
 
 
 def test_an_elimination_member_that_adds_up_makes_the_others_gross(conn, periods):
@@ -1558,6 +1560,21 @@ def test_an_elimination_member_that_adds_up_makes_the_others_gross(conn, periods
     (axis,) = revenue_parts(conn, "AAPL", 2019, "FY", "2019-12-31")["axes"]
     assert axis["adds_up"] and axis["members_include_intersegment"] is True
     assert axis["intersegment_evidence"] == "elimination_member"
+    assert axis["intersegment_evidence_name"] == "Eliminations"
+    # Coca-Cola also files the member IntersegmentElimination: named before any other
+    _store(
+        conn,
+        [
+            row("k2", "", 152, filed="2019-11-30"),
+            row("k2", "BusinessSegments=A;", 100, filed="2019-11-30"),
+            row("k2", "BusinessSegments=B;", 60, filed="2019-11-30"),
+            row("k2", "BusinessSegments=IntersegmentElimination;", -8, filed="2019-11-30"),
+        ],
+    )
+    (axis,) = revenue_parts(conn, "AAPL", 2019, "FY", "2019-12-31")["axes"]
+    assert axis["members_include_intersegment"] is True
+    assert axis["intersegment_evidence"] == "intersegment_elimination_member"
+    assert axis["intersegment_evidence_name"] == "IntersegmentElimination"
 
 
 def test_an_elimination_outside_the_segment_axis_cannot_set_the_flag(conn, periods):
@@ -1576,11 +1593,17 @@ def test_an_elimination_outside_the_segment_axis_cannot_set_the_flag(conn, perio
     assert product["members_include_intersegment"] is product["intersegment_evidence"] is None
     assert not segment["adds_up"] and not segment["reconciled"]
     assert segment["members_include_intersegment"] is segment["intersegment_evidence"] is None
+    assert segment["intersegment_evidence_name"] is None
     # an elimination-named item that is not a reconciling item (here a segments' sum) neither
     view = replace(rp.axis_view(_year(), "BusinessSegments"), items={"IntercompanyEliminations": 1})
     roles = {"IntercompanyEliminations": "segments_sum"}
     got = rp._include_intersegment(view, ["A", "B"], False, ["IntercompanyEliminations"], roles)
-    assert got == (None, None)
+    assert got == (None, None, None)
+    # a line mixing corporate items and eliminations (Caterpillar's name) counts as an
+    # elimination when it closes the gap on members that are not outside sales (pinned)
+    mixed = "CorporateReconcilingItemsAndEliminations"
+    got = rp._include_intersegment(view, ["A", "B"], False, [mixed], {mixed: "reconciling"})
+    assert got == (True, "other_elimination_item", mixed)
 
 
 def test_an_item_within_rounding_reconciles_and_one_dollar_past_does_not():
@@ -1697,6 +1720,7 @@ def test_exxon_like_segments_are_the_sum_of_their_us_and_non_us_halves(conn, per
     assert not axis["adds_up"] and axis["gap"] == -139 * M
     assert axis["reconciled"] is True and axis["members_include_intersegment"] is True
     assert axis["intersegment_evidence"] == "intersegment_elimination_item"
+    assert axis["intersegment_evidence_name"] == "IntersegmentElimination"
     (note,) = _split_notes(axis)
     assert [i["item"] for i in note["params"]["items"]] == [
         "CorporateNonSegment", "IntersegmentElimination",

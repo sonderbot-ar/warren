@@ -1431,6 +1431,7 @@ def _axis_dict(
         "outside_sales": view.outside_sales,
         "members_include_intersegment": intersegment[0],
         "intersegment_evidence": intersegment[1],
+        "intersegment_evidence_name": intersegment[2],
         "reconciling_items": [
             {
                 "item": i,
@@ -1468,39 +1469,48 @@ def _axis_dict(
 INTERSEGMENT_EVIDENCE = (  # #722 item 2: which test set `members_include_intersegment`
     "outside_sales",  # false: the members are sales to outside customers, as filed
     "no_elimination",  # false: the members add up to the total with no elimination among them
-    "elimination_member",  # true: they add up with an elimination filed as a member (Coca-Cola)
-    "intersegment_elimination_item",  # true: the standard IntersegmentElimination item closes it
-    "other_elimination_item",  # true: a filed item named "...Elimination..." closes the gap
+    "intersegment_elimination_member",  # true: they add up with an IntersegmentElimination member
+    "elimination_member",  # true: they add up with another "...Elimination..." member
+    "intersegment_elimination_item",  # true: an IntersegmentElimination item closes the gap
+    "other_elimination_item",  # true: another reconciling item named "...Elimination..." does
 )
 
 
 def _include_intersegment(
     view: AxisView, in_split: Iterable[str], adds_up: bool, chosen: list[str], roles: dict[str, str]
-) -> tuple[bool | None, str | None]:
-    """Whether a segment axis's members include sales to other segments (#708 item 1), and
-    which test said so (#722 item 2, `INTERSEGMENT_EVIDENCE`): true when the filing's own
-    elimination closes the gap, the standard `IntersegmentElimination` item first, then any
-    reconciling item whose filed name holds "Elimination" (Coca-Cola's custom
-    `ConsolidationEliminations`); false when the members are outside sales or add up to the
-    total with no elimination among them; (None, None) when not known, and for other axes.
-    Only the axis's own members and its one-axis `ConsolidationItems` items are looked at, so
-    an elimination filed on another axis cannot set it."""
+) -> tuple[bool | None, str | None, str | None]:
+    """Whether a segment axis's members include sales to other segments (#708 item 1), which
+    test said so and the filed name it rests on (#722 item 2, `INTERSEGMENT_EVIDENCE`).
+
+    True when the filing's own elimination closes the gap or sits in the split: a member or
+    item named `IntersegmentElimination` first (it names sales between segments), then any
+    whose filed name holds "Elimination" (eliminations of any kind, such as Coca-Cola's
+    `ConsolidationEliminations` item or `Eliminations` member, or a line mixing corporate items
+    and eliminations). Names are compared as filed, without a namespace: the FSN text carries
+    none. False when the members are outside sales or add up with no elimination among them;
+    (None, None, None) when not known, and for other axes. Only the axis's own members and its
+    one-axis `ConsolidationItems` items are looked at, so an elimination filed on another axis
+    cannot set it."""
     if AXES[view.axis][0] != "segment":
-        return None, None
+        return None, None, None
     if view.outside_sales:
-        return False, "outside_sales"
+        return False, "outside_sales", None
     if adds_up:
-        # an elimination filed as a member of the axis (Coca-Cola's) nets the others' sales
-        # to one another inside the split, so the other members are gross
-        if any(ELIMINATION in m for m in in_split):
-            return True, "elimination_member"
-        return False, "no_elimination"
-    reconciling = [i for i in chosen if roles.get(i) == "reconciling"]
+        # an elimination filed as a member of the axis nets the others' sales to one another
+        # inside the split, so the other members are gross
+        named = sorted(m for m in in_split if ELIMINATION in m)
+        if INTERSEGMENT in named:
+            return True, "intersegment_elimination_member", INTERSEGMENT
+        if named:
+            return True, "elimination_member", named[0]
+        return False, "no_elimination", None
+    reconciling = sorted(i for i in chosen if roles.get(i) == "reconciling")
     if INTERSEGMENT in reconciling:
-        return True, "intersegment_elimination_item"
-    if any(ELIMINATION in i for i in reconciling):
-        return True, "other_elimination_item"
-    return None, None
+        return True, "intersegment_elimination_item", INTERSEGMENT
+    named = [i for i in reconciling if ELIMINATION in i]
+    if named:
+        return True, "other_elimination_item", named[0]
+    return None, None, None
 
 
 def _left_out(rows: list[Row], used: set[tuple[str, str]] = frozenset()) -> list[str]:
