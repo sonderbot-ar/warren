@@ -2,7 +2,7 @@
 
 Issue: https://github.com/sonderbot-ar/warren/issues/727 (items 1–3, from the review of PR #726) · Branch `backlog-727-member-spellings` · Version v0.10.93 when merged.
 
-Status: In progress (dec.04.2026).
+Status: In progress (dec.04.2026). Steps 0–3 built; PR next.
 
 ## Problem
 
@@ -15,13 +15,14 @@ Store-wide (the dec.01 snapshot, every company, every axis), names that are equa
 ## The rule
 
 - `spelling_key(member)`: the name case-folded, without a trailing "member". `Corporateandfinancingmember`, `CorporateAndFinancingMember` and `CorporateAndFinancing` share `corporateandfinancing`.
-- On one axis, over the filings that history reads (the four parts of a derived quarter, or a company's periods for the year-on-year comparison), names with one key are one member, written as the spelling of the newest filing that uses one (`_spellings`). Two guards:
-  - **A filing that gives two of the spellings side by side** makes them two members as filed: no fold for that key.
-  - **The newest filing day that uses the key gives two spellings** (filings on one day are not ordered, #711): no fold.
-- The folds join the relabels already found (`_renames`, #700, #711, #714): one map, old name → newest name. A name is relabelled as filed or under its newest spelling, then respelled, until nothing changes; a name the two maps would send round a loop keeps its own. Every place that reads renames (a derived quarter's presentation, the year-on-year match, rename clashes) reads the folds the same way.
+- On one axis, over the filings that history reads (the four parts of a derived quarter; for the year-on-year comparison, every period of the company as of `as_of`), names with one key are one member, written as the spelling of the newest filing that uses one (`_spellings`), by filing day then tier (a same-day amendment after its original, #714). Only filings on or before `as_of` are read. Two guards, each blocking the whole key on that axis:
+  - **A filing whose split (on the split's tag) gives two of the spellings side by side** makes them two members as filed.
+  - **The newest filing day and tier that uses the key gives two spellings** (filings on one day are not ordered, #711).
+- The folds join the relabels already found (`_renames`, #700, #711, #714): one map, old name → newest name. A name is relabelled as filed or under its newest spelling, then respelled, until nothing changes; a name the two maps would send round a loop keeps its own. Every place that reads renames (a derived quarter's presentation, the year-on-year match and its `rename_clash`) reads the folds the same way. `rename_conflict` stays about relabels only: a respelling is never contradictory.
+- **A series gives each member one name** (product lead): every member of `revenue_parts_series` (and of `revenue_parts`, where it equals `member`) **adds** `series_member`, its filed name, or for a member the series' periods spell differently, the spelling of the newest period that uses one. `member_order` and the series' `members_change` note use `series_member`, so a respelling is no members change and one member keeps one place and colour. A key that one period gives twice on one axis stays two members.
 - Every `member_renamed` note **adds** `respelled` (bool): true when the two names differ only in spelling (`spelling_key` equal), so the app can say "written differently" instead of "renamed".
 
-Why a spelling rule and not a list of Exxon's names: companies are data (Decision 11, guardrail 2), and the rule needs no name. Why so narrow (case and a trailing "Member" only): those are the two ways the SEC's own tools and taxonomies differ on a member's local name (the US GAAP taxonomy always ends members in `Member`, filers often drop it, and a custom element's case is the filer's choice). Anything wider (`Corporate` against `CorporateAndFinancing`, plural forms) could join two real members.
+Why a spelling rule and not a list of Exxon's names: companies are data (Decision 11, guardrail 2), and the rule needs no name. Why so narrow (case and a trailing "Member" only): XBRL itself compares names exactly (XML names are case-sensitive), so this fold is an analyst's normalisation, not something the standard grants. It is defensible because the SEC asks filers to keep custom concepts stable ("custom concepts should be re-used as much as possible", EDGAR XBRL Guide §5.6.2), so a change of letter case alone is not a new business line. The trailing "member": the SEC requires a custom member's name to end in `Member` (EDGAR XBRL Guide §5.7, EFM §6.7.27), and the SEC's notes data sets trim one trailing `Member` or `Domain` from each name (FSN readme, Figure 4). Exxon's element is `xom:CorporateandfinancingmemberMember` (label "Corporate And Financing [Member]", xom-20211231.xsd), so the stored name keeps a second, lower-case "member" that the trim does not catch. "Domain" is not dropped: a domain is an axis's whole, never one of its parts, and no stored name ends in it. Anything wider (`Corporate` against `CorporateAndFinancing`, plural forms) could join two real members.
 
 ## Plan
 
@@ -32,37 +33,52 @@ Why a spelling rule and not a list of Exxon's names: companies are data (Decisio
 - `spelling_key`, `_spellings`, `_with_spellings`, `_rename_note`; `_renames` returns relabels and folds together; module docstring rule 5.
 - Tests: `spelling_key` edge names (`Member` alone stays, `NonUsMember`); a year spelled `Corporateandfinancingmember` and three quarters spelled `CorporateAndFinancing` give a derived Q4 under the newest spelling, with `member_renamed` `respelled: true` on the view; one filing giving both spellings keeps two members and refuses Q4 (`q4_members_differ`); two spellings on the newest day fold nothing; a year-on-year change across spellings matches the member and its note says `respelled: true`; a relabel then a respelling (`A` → `Bee`, then `BEE`) and a respelling then a relabel resolve to one newest name; a relabel of different names keeps `respelled: false`; no loop.
 
-**Step 2. Tag choice after folding** (gatekeeper #726, test only): a filing where tag T1 has four members, two of them flat halves of one segment, and tag T2 has three plain members. After folding T1 has three; the tie goes to the concept map's priority. The test pins both cases: T1 wins on priority when tied, T2 wins when T1 falls below it.
+**Step 2. Tag choice after folding** (gatekeeper #726, test only): a filing where the contract-revenue tag has four members, two of them flat halves of one segment, and `us-gaap:Revenues` (first in the concept map) has three plain members. After folding the contract tag has three: a tie, which `Revenues` wins on priority. With `Revenues` at two members, the contract tag wins with its halves summed.
 
-**Step 3. Unpaired half names** (gatekeeper #726): `unpaired_flat_halves(conn)` lists, for every company, one-axis segment members whose name `flat_half` reads as a half and that no filing pairs with its partner (same filing, tag and period), with the filings that give them; command `python -m domains.fundamentals revenue-parts halves [--json]`. Today: Walmart's `WalmartUS` and `SamsClubUS`. A new spelling (`UpstreamNonus`) would not be read as a half at all, so the check also lists one-axis segment members that end, case-folded, in `nonus` or `us` without being a `flat_half` (`Nonus`, `NONUS`): a spelling the rule misses shows up here.
+**Step 3. Unpaired half names** (gatekeeper #726): `unpaired_flat_halves(conn)` lists, over every stored filing, one-axis members on a segment axis that look like a half and are never read as one: `no_partner`, a name `flat_half` reads that no filing gives beside its other half (same filing, tag, period and segment); `spelling_not_read`, a name ending, case-folded, in `nonus` or `unitedstates` that `flat_half` does not read (`UpstreamNonus`). Each entry: `ticker`, `cik`, `axis`, `member`, `reason`, `segment`, `region` (null for `spelling_not_read`), `filings`, `first_filed`, `last_filed`. Command `python -m domains.fundamentals revenue-parts halves [--json]`. A bare `us` ending is not listed (it would catch `Plus`, `Bonus`).
 
 **Step 4. Results on the eight companies.** On the restored snapshot (`warren-20261201T104217Z`), `main` against this branch, as of 2026-10-30, `revenue-parts show --years 9 --json` for every company, ignoring the new `respelled` field. Exit: only Exxon differs.
 
-## Results so far (dec.04.2026, Step 1 prototype)
+## Results (dec.04.2026)
 
-- Apple, Microsoft, Coca-Cola, J&J, P&G, Walmart, Caterpillar: byte for byte the same apart from `respelled` on existing `member_renamed` notes (all `false`).
-- Exxon: the fourth quarters of 2019, 2020 and 2021 are now derived by segment, each adding up to its total: FY2019 Q4 Downstream 51,268M, Chemical 6,412M, Upstream 5,333M, corporate 11M (total 63,024M); FY2020 Q4 35,574M, 6,489M, 3,665M, 10M (45,738M); FY2021 Q4 64,695M, 9,563M, 6,933M, 114M (81,305M; corporate is 30M for the year less −96M, 5M and 7M, as filed). The series' own `members_change` notes, which compare names as filed from one period to the next, now also list the corporate line's spelling at each derived quarter.
+On the restored snapshot `warren-20261201T104217Z`, as of 2026-10-30, `revenue-parts show --years 9 --json`, `main` against this branch:
+
+- **Apple, Microsoft, Coca-Cola, J&J, P&G, Walmart, Caterpillar:** byte for byte the same apart from the two added fields (`respelled` false on every existing `member_renamed`; `series_member` equal to `member` everywhere).
+- **Exxon, the fourth quarters of 2019, 2020 and 2021 are derived by segment**, each adding up to its total (checked by the analyst from the 10-K 0000034088-22-000011 less the three 10-Qs, to the million): FY2019 Q4 Downstream 51,268M, Chemical 6,412M, Upstream 5,333M, corporate 11M (total 63,024M); FY2020 Q4 35,574M, 6,489M, 3,665M, 10M (45,738M); FY2021 Q4 64,695M, 9,563M, 6,933M, 114M (81,305M; corporate is 30M for the year less −96M, 5M and 7M, as filed: the Q1 2021 10-Q reads "Corporate and financing (96)").
+- **Exxon's series:** the corporate line has one `series_member`, `CorporateAndFinancing`, in every period; `member_order` lists it once (7 segment members, was 9 names). The series' `members_change` notes for the spelling alone (FY2018 Q2, and what the new Q4s would have added) are gone.
+- **The 2021 flip-flop (analyst):** FY2021 Q4 is derived on Exxon's old segments (Downstream, Chemical), since the FY2021 10-K and all three 2021 10-Qs used them, while FY2021 Q2 and Q3 shown in the series are read from the recast 2022 10-Qs (Energy Products, Chemical Products, Specialty Products). So the series says `members_change` at FY2021 Q4 and again at FY2022 Q1. Each number is right on its own basis; the app should show these as a change of segments, which it is.
+- **Unpaired halves:** `revenue-parts halves` lists Walmart's `WalmartUS` (23 filings) and `SamsClubUS` (7), `no_partner`; no `spelling_not_read`.
+- Tests: 3,399 passed, 10 skipped; ruff clean.
 
 ## Alternatives considered
 
 - **Fold every name everywhere when reading a filing** (rename members in `_filing_view`). Simpler, but then no output shows the name as filed, and two members a filing gives side by side (`Oilandgas` and `OilAndGas` if a filer did that) would merge silently. Rejected: the fold applies only where two filings are compared, and the filed name stays visible (`filed_as`).
 - **A list of Exxon's spellings.** Breaks on the next spelling; companies are data (Decision 11). Rejected.
 - **A looser match** (edit distance, plurals, dropping "and"). Could join real members (`Product` and `Products` are different lines at some filers). Rejected.
-- **Fold the series' `members_change` and `member_order` too.** The series compares names as filed from one period to the next and already lists relabels there; changing that is a contract change for the chart's colours. Left as filed; a follow-up if the app wants one colour per member across spellings.
+- **Leave the series' `members_change` and `member_order` on filed names** (first draft). The product lead objected: the new derived quarters would then raise a false "the parts changed" note and give the corporate line two colours. Taken: `series_member`.
+- **Rename members in the output to one spelling.** Hides what was filed and breaks `member` meaning "as filed" in a single period's answer. Rejected for `series_member`, which adds a name without changing one.
 
 ## Files to change
 
-- `domains/fundamentals/revenue_parts.py`: `spelling_key`, `_spellings`, `_with_spellings`, `_rename_note`, `_renames`, `unpaired_flat_halves`; docstring.
+- `domains/fundamentals/revenue_parts.py`: `spelling_key`, `_spellings`, `_with_spellings`, `_rename_note`, `_renames`, `_series_names`, `_member_order`, `_members_change`, `unpaired_flat_halves`; docstring rule 5.
 - `domains/fundamentals/__main__.py`: `revenue-parts halves`.
-- `tests/fundamentals/test_revenue_parts.py`, `tests/fundamentals/test_main.py` (or the existing CLI test file).
+- `tests/fundamentals/test_revenue_parts.py`.
 - This doc; on merge `docs/versions.md`, `docs/team-sync.md`, `docs/build-plan.md` (no milestone row; backlog item).
 
 ## Product impact
 
-Brief Q5, Q10 and Q14 (Exxon and OPEC), through the revenue-parts box in card B (`docs/designs/f2-input-charts.md`).
+Brief Q5 and Q14 (Exxon and OPEC), through the revenue-parts box in card B (`docs/designs/f2-input-charts.md`). Not Q10: no Microsoft name is respelled.
 
 - **Exxon's fourth quarters of 2019, 2020 and 2021 now have a split by segment**, derived as the year less its three quarters, where the box showed an empty bar with `q4_members_differ`.
-- **Added param:** every `member_renamed` note (on a derived view, on an axis change and on a member's change) gains `respelled` (bool). When true, the two names are one name spelled differently; suggested Spanish: "{empresa} escribe el nombre de esta parte de otra forma en otros reportes; es la misma parte." When false, the existing renamed sentence. Nothing renamed or removed.
-- A derived quarter shows the corporate line under the newest spelling among its four parts' filings, so two of Exxon's derived quarters say `Corporateandfinancingmember` and one `CorporateAndFinancing`. Show a member's label, never its filed name, as today.
-- The series-level `members_change` note keeps comparing filed names, so it now also fires at Exxon's derived fourth quarters (corporate line respelled). The app should not show it as a business change when every added and removed name pairs by `spelling_key`; a follow-up can give that note a `respelled` list if the app wants it.
-- New command `revenue-parts halves` is for the engine team only; no app call.
+- **Added field `series_member`** on every member of `revenue_parts_series` and `revenue_parts` (equal to `member` in a single period's answer): key the chart's colours, legend and "Ver las cifras" rows on it. `member_order` lists `series_member` names, and the series' `members_change` compares them, so a respelling never shows as a change in the parts. `member` stays the filed name (or, on a derived quarter, the newest spelling among its four parts).
+- **Added param `respelled`** (bool) on every `member_renamed` note (on a derived quarter's source views, on an axis's `change` and on a member's `change`). When true, show no note in the box or on card B; in the *Fuente* panel only (product lead): "En los datos XBRL, {empresa} escribe la etiqueta de este {segmento|producto|región} de dos formas ({member} y {filed_as}). Es la misma parte; Warren las trata como una sola." `{empresa}` comes from the app's company name for the ticker; the noun from the axis's `kind`. When false, the renamed sentence (front-end catalogue, to come).
+- **Labels:** members carry no label field today; the app's label is built from `series_member`, so both spellings show as one name.
+- **Exxon 2021:** FY2021 Q4 is on the old segments and its neighbours on the new ones, so `members_change` fires at FY2021 Q4 and FY2022 Q1. That is a real change of segment basis, not a spelling.
+- New command `revenue-parts halves` is for the engine team only; no app call. Nothing renamed or removed.
+
+## Design review (dec.04.2026)
+
+- **Analyst: READY.** Recomputed the three Exxon Q4s from the stored rows, to the million; the Q1 2021 −96M corporate line is as filed (EDGAR R page of 0000034088-21-000024). Across every company and axis, four groups share a key (Exxon's corporate line, two Exxon flat halves already summed, Caterpillar's `Oilandgas`/`OilAndGas` on an axis Warren does not show), all truly one member each, none given twice in one filing. Year-on-year: seven companies identical with folds stubbed out. Taken: the reason for "Member" corrected (the element is `CorporateandfinancingmemberMember`); the 2021 flip-flop stated (Results, Product impact); one name per member across a series (with the product lead).
+- **Professor: SOUND.** Taken: XBRL compares names exactly, so the fold is a normalisation, cited to EDGAR XBRL Guide §5.6.2 (reuse custom concepts), §5.7 (members end in `Member`) and the FSN readme (one `Member` or `Domain` trimmed); why "Domain" is not dropped. DQC 0216 could not be opened (xbrl.us is outside this environment's network), so the lesson does not quote it. Not taken now: matching the filer's label (`tlabel`) before folding: Warren does not load the FSN TAG file; the side-by-side and newest-day guards cover the risk on today's data (analyst: no false join).
+- **Product lead: NOT READY, then taken.** (3) fold spellings in the series' `members_change`: done through `series_member`; (4) one id and one place per member in a series: `series_member`, tested; (5) one label: the app labels from `series_member`; (2) the Spanish sentence rewritten and moved to *Fuente* only; (7) Q10 dropped.
+- **Explainer** (16 guesses). Taken: which filings and `as_of` the fold reads; the guard on the split's tag; day and tier; a guard blocks the whole key; `rename_conflict` reads relabels only; the Step 2 and Step 3 details and the `halves` output; a bare `us` ending not listed. The derived quarter's spelling is the newest among its four parts (two say `Corporateandfinancingmember` because the FY2021 10-K, filed 2022-02-23, is their newest part; FY2021 Q4's newest part is the Q1 2022 10-Q); `series_member` gives the app one name regardless.

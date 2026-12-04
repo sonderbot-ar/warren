@@ -334,7 +334,9 @@ def test_q4_a_renamed_member_with_the_same_values_is_a_relabel_not_a_recast():
     assert code is None and view.members == {"A2": 25 * M, "B": 20 * M}
     assert view.cutoff == date(2020, 4, 30) and view.changed_later == []
     q3 = view.sources[3][1]
-    assert q3.notes == [{"code": "member_renamed", "params": {"member": "A2", "filed_as": "A"}}]
+    assert q3.notes == [
+        {"code": "member_renamed", "params": {"member": "A2", "filed_as": "A", "respelled": False}}
+    ]
     assert view.sources[1][1].notes == []  # Q1 is read under the new name as filed
     # a dropped member with the others unchanged is a relabel too; an ambiguous pair is not a
     # rename (two dropped members of the same value)
@@ -1118,13 +1120,13 @@ def test_a_renamed_member_is_compared_under_its_new_name(conn, two_years):
         *_split("k19", Y19, "2019-10-31", 160, A=100, B=60),
     ])  # fmt: skip
     axis, members = _change(conn)
-    assert {"code": "member_renamed", "params": {"member": "B", "filed_as": "Old"}} in axis[
-        "change"
-    ]["notes"]
+    renamed = {
+        "code": "member_renamed",
+        "params": {"member": "B", "filed_as": "Old", "respelled": False},
+    }
+    assert renamed in axis["change"]["notes"]
     assert members["B"]["amount"] == -10 * M and axis["change"]["added"] == []
-    assert members["B"]["notes"] == [
-        {"code": "member_renamed", "params": {"member": "B", "filed_as": "Old"}}
-    ]
+    assert members["B"]["notes"] == [renamed]
     assert members["A"]["notes"] == [] and axis["change"]["parts_add_up"]
 
 
@@ -2934,3 +2936,190 @@ def test_tiers_and_renames_do_not_depend_on_accession_numbers(accs, amend):
     assert {r.accession_no for r in tiered if r.tier} == ({ka} if amend else set())
     if amend:  # two same-day originals stay ordered by accession number, as before
         assert _renames_of(rows) == {"X": "A"}
+
+
+# -- one member across its spellings (#727) -----------------------------------------------------
+
+
+def _spelled(acc, end, a, corporate, filed, name, *, quarters=1, form="10-Q"):
+    kw = {"end": end, "quarters": quarters, "filed": filed, "form": form}
+    return [
+        row(acc, "", a + corporate, **kw),
+        row(acc, "BusinessSegments=Upstream;", a, **kw),
+        row(acc, f"BusinessSegments={name};", corporate, **kw),
+    ]
+
+
+# Exxon: its 10-Qs spell the corporate line CorporateAndFinancing, its 10-K
+# Corporateandfinancingmember (the element is CorporateandfinancingmemberMember; the SEC's
+# notes data trims one "Member")
+SPELLED_QUARTERS = [
+    _spelled("q1", "2018-12-31", 30, 1, "2019-01-30", "CorporateAndFinancing"),
+    _spelled("q2", "2019-03-31", 20, 2, "2019-05-01", "CorporateAndFinancing"),
+    _spelled("q3", "2019-06-30", 25, 3, "2019-07-31", "CorporateAndFinancing"),
+]
+SPELLED_YEAR = _spelled(
+    "k", "2019-09-30", 100, 10, "2019-10-31", "Corporateandfinancingmember", quarters=4,
+    form="10-K",
+)  # fmt: skip
+
+
+def test_spelling_key():
+    assert rp.spelling_key("Corporateandfinancingmember") == "corporateandfinancing"
+    assert rp.spelling_key("CorporateAndFinancingMember") == "corporateandfinancing"
+    assert rp.spelling_key("CorporateAndFinancing") == "corporateandfinancing"
+    assert rp.spelling_key("Member") == "member"  # a name is never folded to nothing
+    assert rp.spelling_key("NonUsMember") == "nonus"
+    assert rp.spelling_key("Oilandgas") == rp.spelling_key("OilAndGas")
+    assert rp.spelling_key("Product") != rp.spelling_key("Products")  # no plural folding
+    assert rp.spelling_key("SalesDomain") == "salesdomain"  # only "Member" is dropped
+
+
+def test_q4_a_member_spelled_two_ways_is_one_member():
+    # before #727 the year and the quarters named different members: q4_members_differ
+    view, code = derive_q4(SPELLED_YEAR, SPELLED_QUARTERS, "BusinessSegments")
+    assert code is None and view.derived
+    # the newest filing among the four parts is the 10-K: its spelling names the member
+    assert view.members == {"Upstream": 25 * M, "Corporateandfinancingmember": 4 * M}
+    for _fp, q in view.sources[1:]:
+        assert q.notes == [
+            {"code": "member_renamed", "params": {"member": "Corporateandfinancingmember",
+             "filed_as": "CorporateAndFinancing", "respelled": True}},
+        ]  # fmt: skip
+    assert view.sources[0][1].notes == []  # the year is read as filed
+
+
+def test_q4_two_spellings_one_filing_gives_side_by_side_are_two_members():
+    year = [*SPELLED_YEAR, row("k", "BusinessSegments=CorporateAndFinancing;", 0)]
+    assert rp._spellings([rp._history(year, "BusinessSegments")]) == {}
+    view, code = derive_q4(year, SPELLED_QUARTERS, "BusinessSegments")
+    assert view is None and code == "q4_members_differ"
+
+
+def test_two_spellings_on_the_newest_day_fold_nothing():
+    # filings on one day are not ordered (#711): which spelling is newest cannot be told
+    a = _spelled("a", "2019-03-31", 20, 2, "2019-05-01", "CorporateAndFinancing")
+    b = _spelled("b", "2018-03-31", 20, 2, "2019-05-01", "Corporateandfinancing")
+    histories = [rp._history(a, "BusinessSegments"), rp._history(b, "BusinessSegments")]
+    assert rp._spellings(histories) == {}
+    # one day later, the later filing's spelling wins
+    c = _spelled("c", "2018-06-30", 20, 2, "2019-05-02", "CORPORATEANDFINANCING")
+    assert rp._spellings([*histories, rp._history(c, "BusinessSegments")]) == {
+        "CorporateAndFinancing": "CORPORATEANDFINANCING",
+        "Corporateandfinancing": "CORPORATEANDFINANCING",
+    }
+
+
+def test_relabels_and_respellings_resolve_to_one_newest_name():
+    # a relabel A -> Bee, then a respelling of Bee to BEE: A ends at BEE
+    assert rp._with_spellings({"A": "Bee"}, {"Bee": "BEE"}) == {"A": "BEE", "Bee": "BEE"}
+    # a respelling, then a relabel of the newest spelling
+    assert rp._with_spellings({"BEE": "C"}, {"Bee": "BEE"}) == {"Bee": "C", "BEE": "C"}
+    # a relabel of an older spelling reaches the name's other spellings' target too
+    assert rp._with_spellings({"Bee": "C"}, {"BEE": "Bee"}) == {"Bee": "C", "BEE": "C"}
+    # the two maps disagree on which spelling is newest: the relabel wins, and nothing loops
+    assert rp._with_spellings({"ab": "AB"}, {"AB": "ab"}) == {"ab": "AB"}
+    assert rp._rename_note("C", "Bee")["params"]["respelled"] is False
+    assert rp._rename_note("BEE", "Bee")["params"]["respelled"] is True
+
+
+def test_a_year_on_year_change_across_spellings_matches_the_member(conn, two_years):
+    _store(conn, [
+        *_split("k18", Y18, "2018-10-31", 150, Upstream=140, CorporateAndFinancingMember=10),
+        *_split("k19", Y19, "2019-10-31", 160, Upstream=148, Corporateandfinancingmember=12),
+    ])  # fmt: skip
+    axis, members = _change(conn)
+    assert "members_change" not in _codes(axis["change"])
+    note = {"code": "member_renamed", "params": {"member": "Corporateandfinancingmember",
+            "filed_as": "CorporateAndFinancingMember", "respelled": True}}  # fmt: skip
+    assert note in axis["change"]["notes"]
+    corporate = members["Corporateandfinancingmember"]
+    assert corporate["previous_value"] == 10 * M and corporate["amount"] == 2 * M
+    assert note in corporate["notes"]
+
+
+def test_a_series_gives_a_member_one_name_across_its_spellings(conn, periods):
+    _store(conn, [r for q in SPELLED_QUARTERS for r in q] + SPELLED_YEAR)
+    series = revenue_parts_series(conn, "AAPL", "2019-12-31", years=1)
+    names = {
+        (p["period"], m["member"], m["series_member"])
+        for p in series["periods"]
+        for a in p["axes"]
+        for m in a["members"]
+        if m["member"] != "Upstream"
+    }
+    # the year (newest period) names it; the quarters keep their filed name in `member`
+    assert names == {
+        ("FY2019Q1", "CorporateAndFinancing", "Corporateandfinancingmember"),
+        ("FY2019Q2", "CorporateAndFinancing", "Corporateandfinancingmember"),
+        ("FY2019Q3", "CorporateAndFinancing", "Corporateandfinancingmember"),
+        ("FY2019Q4", "Corporateandfinancingmember", "Corporateandfinancingmember"),
+        ("FY2019", "Corporateandfinancingmember", "Corporateandfinancingmember"),
+    }
+    assert series["member_order"]["BusinessSegments"] == [
+        "Upstream", "Corporateandfinancingmember",
+    ]  # fmt: skip
+    assert not [n for n in series["notes"] if n["code"] == "members_change"]
+    # one period alone: series_member is the filed name
+    one = revenue_parts(conn, "AAPL", 2019, "Q1", "2019-12-31")
+    assert all(m["series_member"] == m["member"] for m in one["axes"][0]["members"])
+
+
+def test_a_series_keeps_two_spellings_one_period_gives_as_two_members():
+    results = [
+        {"axes": [{"axis": "BusinessSegments", "members": [{"member": "Ab"}, {"member": "AB"}]}]},
+        {"axes": [{"axis": "BusinessSegments", "members": [{"member": "ab"}]}]},
+    ]
+    rp._series_names(results)
+    assert [m["series_member"] for r in results for m in r["axes"][0]["members"]] == [
+        "Ab", "AB", "ab",
+    ]  # fmt: skip
+
+
+# -- tag choice after folding flat halves (#727 item 2) -----------------------------------------
+
+
+def test_folding_halves_can_change_which_tag_has_the_most_members():
+    kw = {"end": "2019-03-31", "quarters": 1, "filed": "2019-05-01", "form": "10-Q"}
+    # CONTRACT: four members, two of them halves of Upstream, so three after folding
+    contract = [
+        row("q", "BusinessSegments=UpstreamUnitedStates;", 20, tag=CONTRACT, **kw),
+        row("q", "BusinessSegments=UpstreamNonUs;", 30, tag=CONTRACT, **kw),
+        row("q", "BusinessSegments=Chemical;", 12, tag=CONTRACT, **kw),
+        row("q", "BusinessSegments=Downstream;", 40, tag=CONTRACT, **kw),
+    ]
+    revenues = [  # REV, ranked first by the concept map: three plain members
+        row("q", "BusinessSegments=Upstream;", 50, tag=REV, **kw),
+        row("q", "BusinessSegments=Chemical;", 12, tag=REV, **kw),
+        row("q", "BusinessSegments=Downstream;", 40, tag=REV, **kw),
+    ]
+    # a tie at three after folding: the concept map's priority picks REV
+    view = rp._filing_view([*contract, *revenues], "BusinessSegments", "q")
+    assert view.tag == REV and not view.summed
+    # REV with two members only: CONTRACT's three (after folding) win, its halves summed
+    view = rp._filing_view([*contract, *revenues[1:]], "BusinessSegments", "q")
+    assert view.tag == CONTRACT and set(view.summed) == {"Upstream"}
+    assert view.members == {"Upstream": 50 * M, "Chemical": 12 * M, "Downstream": 40 * M}
+
+
+# -- half-like names never read as a half (#727 item 3) -----------------------------------------
+
+
+def test_unpaired_flat_halves_lists_lone_halves_and_spellings_the_rule_misses(conn):
+    kw = {"end": "2019-03-31", "quarters": 1, "filed": "2019-05-01", "form": "10-Q"}
+    _store(conn, [
+        row("q", "BusinessSegments=UpstreamUnitedStates;", 20, **kw),  # paired below
+        row("q", "BusinessSegments=UpstreamNonUs;", 30, **kw),
+        row("q", "BusinessSegments=WalmartUS;", 60, **kw),  # no WalmartNonUs anywhere
+        row("q", "BusinessSegments=ChemicalNonus;", 7, **kw),  # a spelling flat_half misses
+        row("q", "Geographical=WesternHemisphereExcludingUS;", 9, **kw),  # a region axis
+        row("q", "BusinessSegments=Chemical;", 12, **kw),  # no half
+        row("q2", "BusinessSegments=WalmartUS;", 61, **{**kw, "filed": "2019-08-01"}),
+    ])  # fmt: skip
+    found = rp.unpaired_flat_halves(conn)
+    assert [(f["member"], f["reason"], f["segment"], f["region"], f["filings"]) for f in found] == [
+        ("ChemicalNonus", "spelling_not_read", None, None, 1),
+        ("WalmartUS", "no_partner", "Walmart", "US", 2),
+    ]  # fmt: skip
+    assert found[1]["ticker"] == "AAPL" and found[1]["first_filed"] == "2019-05-01"
+    assert found[1]["last_filed"] == "2019-08-01"
