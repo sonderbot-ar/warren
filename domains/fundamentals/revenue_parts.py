@@ -1011,7 +1011,8 @@ def _presentation(
 
 
 def _mismatch(views: list[AxisView], revenues: list[float] | None) -> str | None:
-    """Why four views cannot be subtracted: their tags or their members differ."""
+    """Why four views cannot be subtracted: their tags, their members, or whether they carry an
+    elimination item differ."""
     if len({v.tag for v in views}) != 1 and not (
         revenues is not None
         and all(
@@ -1022,6 +1023,10 @@ def _mismatch(views: list[AxisView], revenues: list[float] | None) -> str | None
         return "q4_tags_differ"
     if any(set(v.members) != set(views[0].members) for v in views):
         return "q4_members_differ"
+    # a year gross of sales between segments less quarters net of them mixes two bases (#708
+    # analyst): the four must agree on carrying the filing's elimination item
+    if len({any(ELIMINATION in i for i in v.items) for v in views}) != 1:
+        return "q4_intersegment_differs"
     return None
 
 

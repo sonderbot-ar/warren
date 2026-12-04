@@ -1590,6 +1590,8 @@ def test_region_half():
         "BusinessSegments", "Upstream", "NonUs",
     )  # fmt: skip
     assert rp.region_half("BusinessSegments=Upstream;Geographical=Europe;") is None
+    # only the member US closes NonUs: a custom "US and Canada" is not its complement
+    assert rp.region_half("BusinessSegments=Upstream;Geographical=UnitedStatesAndCanada;") is None
     assert rp.region_half("ProductOrService=Sales;Geographical=US;") is None  # segments only
     assert rp.region_half("BusinessSegments=Upstream;") is None
     assert rp.region_half("BusinessSegments=A;Geographical=US;ProductOrService=B;") is None
@@ -1679,6 +1681,21 @@ XOM_QUARTERS = [  # (FSN end, filed, Upstream halves, Energy halves, elimination
     ("2019-03-31", "2019-05-01", (12, 26), (28, 45), -35),
     ("2019-06-30", "2019-07-31", (14, 30), (32, 50), -38),
 ]
+
+
+def test_no_q4_from_a_gross_year_less_net_quarters(conn, periods):
+    # #708 analyst: the year's halves are gross with an elimination item; the quarters' halves
+    # are net (no item), on the same tag and members, so subtracting would mix two bases
+    rows = _xom_rows("k")
+    for i, (end, filed, up, energy, _) in enumerate(XOM_QUARTERS):
+        q = [r for r in _xom_rows(f"q{i}", end=end, filed=filed, form="10-Q", quarters=1,
+                                  up=up, energy=energy, elim=0, gross_sum=False)
+             if "ConsolidationItems" not in r.segments]  # fmt: skip
+        rows += q
+    _store(conn, rows)
+    r = revenue_parts(conn, "AAPL", 2019, "Q4", "2019-12-31")
+    assert not [a for a in r["axes"] if a["kind"] == "segment"]
+    assert {"code": "q4_intersegment_differs", "params": {"axis": "BusinessSegments"}} in r["notes"]
 
 
 def test_a_derived_q4_from_halves_names_each_part_halves(conn, periods):

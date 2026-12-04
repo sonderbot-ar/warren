@@ -2,7 +2,7 @@
 
 Issue: https://github.com/sonderbot-ar/warren/issues/708 (items 6–8 of #703, from the analyst on PR #702) · Branch `backlog-708-exxon-segments` · Version v0.10.90 when merged.
 
-Status: In progress (dec.04.2026).
+Status: In review (dec.04.2026): Steps 0–3 done, design review taken; PR next.
 
 ## Problem
 
@@ -40,16 +40,36 @@ Exit: tests green; `ruff check .`, `ruff format --check .`.
 
 **Step 2. Segments gross of sales to one another, against segments net of them** (same files).
 
-Reading the halves exposes a basis change inside Exxon's own filings. Its 10-Ks for 2018–2021 and its 10-Qs of 2022–2023 gave the halves as sales to outside customers (they add up to revenue with Corporate and Financing); its 10-Ks since fiscal 2022 and its filings since 2025 give them gross of sales to other segments (Upstream sells crude to Energy Products), with the elimination as a separate item. Compared year on year as filed, Upstream would "grow" 187% from Q1 2023 to Q1 2024 and 494% from 2021 to 2022. No recast is seen between the two, because no single period is filed both ways.
+Reading the halves exposes a basis change inside Exxon's own filings. Its 10-Ks for 2018–2021 and its 10-Qs of 2022–2023 gave the halves as sales to outside customers (on the revenue-from-customers tag; they add up to revenue with Corporate and Financing). Its filings from 2025 on (the FY2024 10-K, 0000034088-25-000010, first) give them gross of sales to other segments (Upstream sells crude to Energy Products) and with equity-affiliate and other income, on `Revenues`, with the elimination as a separate item; fiscal 2022 and 2023 are gross only as comparative years in those filings. Its 10-Ks and 10-Qs filed in 2023 and 2024 give no halves at all, so as of a date in 2023 or 2024 Exxon has no gross split (analyst). Compared year on year as filed, Upstream would "grow" 187% from Q1 2023 to Q1 2024 and 494% from 2021 to 2022. No recast is seen between the two, because no single period is filed both ways.
 
-- Every segment axis gets `members_include_intersegment`: `true` when the filing's own elimination item (a reconciling item whose name holds "Elimination") is among those that close the gap, or the split adds up with an elimination filed as a member (Coca-Cola's `Eliminations`); `false` when the members are outside sales (`outside_sales`) or add up with no elimination among them; `null` when it cannot be told, and on product and region axes.
-- In `add_changes`, when both years are known and differ, a change note `intersegment_basis_differs` `{gross: "current" | "previous"}` is added and no part's change is given (`amount`, `growth`, `contribution`, `share_of_change` null, as for `previous_basis_differs`); the totals are still compared. The gap change and item amounts are withheld too (the same `basis_ok`).
+- Every segment axis gets `members_include_intersegment`: `true` when the filing's own elimination item (a reconciling item whose filed name holds "Elimination", case as filed: the standard `IntersegmentElimination` and Coca-Cola's custom `ConsolidationEliminations` alike) is among those that close the gap (`split_reconciled`, within its stated rounding), or the split adds up with an elimination filed as a member (Coca-Cola's `Eliminations`); `false` when the members are outside sales (`outside_sales`) or add up with no elimination among them; `null` when it cannot be told, and on product and region axes.
+- In `add_changes`, when both years are `true` or `false` and differ (a `null` year gives no note), a change note `intersegment_basis_differs` `{gross: "current" | "previous"}` is added and no part's change is given (`amount`, `growth`, `contribution`, `share_of_change` null, as for `previous_basis_differs`); the totals are still compared. The gap change and item amounts are withheld too (the same `basis_ok`).
+
+- A derived Q4 is not subtracted when its four parts disagree on carrying an elimination item: code `q4_intersegment_differs` (analyst; no real period has it today, since Exxon's net quarters sit on another tag and already stop at `q4_tags_differ`).
 
 Tests: net against gross both ways gives the note and no part changes; net against net gives none; a year that adds up with an `Eliminations` member is gross (Coca-Cola-like); the existing one-year-adding-up test now also expects the note and no gap change.
 
-Exit: tests green; on real data only Exxon's output changes.
+Exit: tests green (pytest, `ruff check .`, `ruff format --check .`); on real data, with the two new fields set aside, only Exxon's output changes.
 
-**Step 3. Results on the eight companies.** On the restored snapshot, `main` against this branch, as of 2026-10-30: `revenue-parts show --years 9 --json` for every company, compared with the two new fields removed.
+**Step 3. Results on the eight companies.** On the restored snapshot (`warren-20261201T104217Z`), `main` against this branch, as of 2026-10-30: `revenue-parts show --years 9 --json` for every company, compared with the two new fields removed. Exit: only Exxon differs.
+
+## Results (dec.04.2026)
+
+- **Seven companies:** byte for byte the same apart from the two new fields. `summed_from` is filled nowhere outside Exxon. `members_include_intersegment` is `true` on Coca-Cola's 40 segment periods (its `Eliminations` member or item), `false` or `null` elsewhere; no `intersegment_basis_differs` note outside Exxon.
+- **Exxon, 22 periods change:**
+  - 8 periods that said `members_not_read` now add up to the total: fiscal years 2018–2021 (Downstream, Chemical, Upstream, Corporate and Financing) and Q1, Q2 of 2022 and 2023 (four segments and Corporate and Financing), all as sales to outside customers.
+  - 14 periods that had no segment axis now have one, all `split_reconciled` by the filing's own `IntersegmentElimination` and `CorporateNonSegment`: fiscal years 2022–2025, the four quarters of 2024 and of 2025 (Q4 derived), Q1 and Q2 of 2026. FY2025: Upstream 107,151M (55,662 + 51,489), Energy Products 291,616M, Chemical Products 32,982M, Specialty Products 20,460M; their sum 452,209M equals the filing's own `OperatingSegments` row; less 121,005M of eliminations plus 1,034M corporate gives revenue, 332,238M (analyst, checked against 10-K 0000034088-26-000045).
+  - 3 comparisons now carry `intersegment_basis_differs` and no part's change: FY2022 against FY2021 (Upstream would have read +494%), Q1 2024 against Q1 2023 (+187%) and Q2 2024 against Q2 2023.
+- The Q4 guard changes no real output.
+- Tests: 3,375 pass, 10 skipped; ruff clean.
+
+## Design review (dec.04.2026)
+
+- **Explainer** (23 guesses). Taken: where the gross halves first appear, what "elimination" matches, the `null` case of the change note, the exit criteria (pytest too; new fields set aside), the snapshot used. Not restated here: rules 1–9 and the Q4 derivation are the module docstring's (`domains/fundamentals/revenue_parts.py`), which every revenue-parts design doc cites by number.
+- **Analyst: READY**, no blockers. Figures checked against the FY2025 10-K; the flag right on all eight companies; the three notes all gross against net. Taken: the "since fiscal 2022" wording (the halves first appear in the 10-K filed in 2025); gross segments also hold equity-affiliate and other income (the Spanish now says so); a Q4 guard and its test (`q4_intersegment_differs`). Left open: the flattened 10-Q members and the missing Q3 2023 split (below); `null` against `false` gives no note (a `null` year does not reconcile anyway).
+- **Professor: SOUND.** US + NonUs is a partition by the srt definitions; ASC 280-10-50-22(a)–(b) and 50-30 make gross and outside-customer revenue different measures. Taken: a test that a custom "US and Canada" member is not a half (the rule accepts only the member `US`; other dimensions are excluded since a half must be a two-axis row). Not taken: matching the standard `IntersegmentElimination` member exactly before the substring. Coca-Cola's elimination is the custom `ConsolidationEliminations` and its member `Eliminations`, so the exact name alone would call its gross years net and withhold correct comparisons; on a segment axis every elimination item is between segments. Filed as an idea: compare on outside-customer sales when a gross filing also tags them (ASC 280-10-50-22(a)).
+- **Product lead: CHANGES NEEDED, all taken.** The brief questions are Q5 and Q3 (the revenue-parts box in card B, `docs/designs/f2-input-charts.md`), and Q14 (Exxon and OPEC); the app matches halves by `member`, never by position; the Spanish replaced with the lead's (below).
+
 
 ## Alternatives considered
 
@@ -67,13 +87,14 @@ Exit: tests green; on real data only Exxon's output changes.
 
 ## Product impact
 
-Brief Q2 (what a company sells, and how each part grew) and Q10 (the revenue-parts box beside card B, `docs/designs/f2-revenue-parts.md`).
+Brief Q5, and Q3 through the DCF's cells: the revenue-parts box in card B (`revenue_seed`, `docs/designs/f2-input-charts.md`, Step 0 and Engine needs #472). Q14 (Exxon and OPEC) gains too, since Upstream becomes visible.
 
 - **Exxon gets a segment split** in 22 more periods of the last nine years: Upstream, Energy Products, Chemical Products, Specialty Products (Downstream and Chemical before 2022). The empty, labelled bar for Exxon's segments can now be drawn.
 - **Added fields, nothing renamed or removed:**
-  - `members[].summed_from` (and in each part of a derived Q4's `derived_from`): `null`, or the two halves `{axis, member ("NonUs" then "US"), value, decimals}`. For *Fuente*: the figure is the sum of two filed figures. Suggested Spanish: "Exxon no publica esta cifra sola: Warren suma la de Estados Unidos (US$ {us}) y la del resto del mundo (US$ {non_us}), ambas del mismo reporte."
-  - `members_include_intersegment` on every axis (`true`, `false` or `null`; always `null` on product and region axes). When `true`, the bar's parts add to more than revenue by the sales between segments; the hatched gap (the filing's elimination and corporate items, `split_reconciled`) is how the app already draws that. Suggested Spanish under the bar: "Cada segmento incluye lo que vende a los otros segmentos de Exxon (por ejemplo, crudo de Upstream a Energy Products); esas ventas se restan para llegar al ingreso total."
-- **New change note** `intersegment_basis_differs` `{gross: "current" | "previous"}` (in `CHANGE_NOTE_CODES`): no part's change is shown, like `previous_basis_differs`. Suggested Spanish: "Un año incluye las ventas entre segmentos y el otro no, así que Warren no compara cada segmento." On today's data: Exxon FY2022 against FY2021, and Q1, Q2 2024 against Q1, Q2 2023. Card C (#698) must not name a part that moved revenue most when this note is present.
+  - `members[].summed_from` (and in each part of a derived Q4's `derived_from`): `null`, or the two halves `{axis, member ("NonUs" then "US"), value, decimals}`; the app matches them by `member`, never by position. For *Fuente*: the figure is the sum of two filed figures. Spanish (product lead): "{empresa} no reporta los ingresos de {segmento} en una sola cifra: los da separados para Estados Unidos (US$ {us} millones) y el resto del mundo (US$ {non_us} millones). Warren suma las dos, que vienen del mismo reporte. [Ver reporte]"
+  - `members_include_intersegment` on every axis (`true`, `false` or `null`; always `null` on product and region axes). When `true`, the bar's parts add to more than revenue by the sales between segments; the hatched gap (the filing's elimination and corporate items, `split_reconciled`) is how the app already draws that. Spanish under the bar (product lead, with the analyst's point that gross segments also hold equity-affiliate and other income): "Cada segmento incluye lo que vende a otros segmentos de {empresa} (por ejemplo, el crudo que Upstream, exploración y producción, vende a Energy Products, refinación y combustibles), además de otros ingresos. Por eso los segmentos suman más que el ingreso total; la franja rayada muestra esas ventas internas, que se descuentan, junto con las partidas corporativas."
+- **New change note** `intersegment_basis_differs` `{gross: "current" | "previous"}` (in `CHANGE_NOTE_CODES`): no part's change is shown, like `previous_basis_differs`. Spanish (product lead, with the professor's why): "En {periodo} los segmentos incluyen sus ventas a otros segmentos y en {periodo_anterior} no (or the reverse, per `gross`). Como miden cosas distintas, Warren no calcula el cambio de cada segmento: compararlos inflaría el crecimiento. El ingreso total sí se compara." On today's data: Exxon FY2022 against FY2021, and Q1, Q2 2024 against Q1, Q2 2023. Card C (#698) must not name a part that moved revenue most when this note is present.
+- **New Q4 code** `q4_intersegment_differs` (a period note, like `q4_members_differ`): no derived fourth quarter on that axis. None on today's data.
 - No other company's output changes, apart from the two new fields (`summed_from` null; `members_include_intersegment` as computed).
 
 ## Not done here (rest of #708)
