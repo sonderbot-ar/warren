@@ -1412,6 +1412,7 @@ def _axis_dict(
                 "params": {"tag": view.tag, "total": view.total, "revenue": revenue},
             }
         )
+    intersegment = _include_intersegment(view, inside, split is not None, chosen, roles)
     return {
         "axis": view.axis,
         "qualified_axis": qualified,
@@ -1428,9 +1429,8 @@ def _axis_dict(
         "gap": gap,
         "reconciled": reconciled,
         "outside_sales": view.outside_sales,
-        "members_include_intersegment": _include_intersegment(
-            view, inside, split is not None, chosen, roles
-        ),
+        "members_include_intersegment": intersegment[0],
+        "intersegment_evidence": intersegment[1],
         "reconciling_items": [
             {
                 "item": i,
@@ -1465,24 +1465,42 @@ def _axis_dict(
     }
 
 
+INTERSEGMENT_EVIDENCE = (  # #722 item 2: which test set `members_include_intersegment`
+    "outside_sales",  # false: the members are sales to outside customers, as filed
+    "no_elimination",  # false: the members add up to the total with no elimination among them
+    "elimination_member",  # true: they add up with an elimination filed as a member (Coca-Cola)
+    "intersegment_elimination_item",  # true: the standard IntersegmentElimination item closes it
+    "other_elimination_item",  # true: a filed item named "...Elimination..." closes the gap
+)
+
+
 def _include_intersegment(
     view: AxisView, in_split: Iterable[str], adds_up: bool, chosen: list[str], roles: dict[str, str]
-) -> bool | None:
-    """Whether a segment axis's members include sales to other segments (#708 item 1): true
-    when the filing's own elimination item closes the gap, false when the members are outside
-    sales or add up to the total with no elimination among them; None when not known, and for
-    other axes. An elimination is any item or member whose filed name holds "Elimination"."""
+) -> tuple[bool | None, str | None]:
+    """Whether a segment axis's members include sales to other segments (#708 item 1), and
+    which test said so (#722 item 2, `INTERSEGMENT_EVIDENCE`): true when the filing's own
+    elimination closes the gap, the standard `IntersegmentElimination` item first, then any
+    reconciling item whose filed name holds "Elimination" (Coca-Cola's custom
+    `ConsolidationEliminations`); false when the members are outside sales or add up to the
+    total with no elimination among them; (None, None) when not known, and for other axes.
+    Only the axis's own members and its one-axis `ConsolidationItems` items are looked at, so
+    an elimination filed on another axis cannot set it."""
     if AXES[view.axis][0] != "segment":
-        return None
+        return None, None
     if view.outside_sales:
-        return False
+        return False, "outside_sales"
     if adds_up:
         # an elimination filed as a member of the axis (Coca-Cola's) nets the others' sales
         # to one another inside the split, so the other members are gross
-        return any(ELIMINATION in m for m in in_split)
-    if any(ELIMINATION in i and roles.get(i) == "reconciling" for i in chosen):
-        return True
-    return None
+        if any(ELIMINATION in m for m in in_split):
+            return True, "elimination_member"
+        return False, "no_elimination"
+    reconciling = [i for i in chosen if roles.get(i) == "reconciling"]
+    if INTERSEGMENT in reconciling:
+        return True, "intersegment_elimination_item"
+    if any(ELIMINATION in i for i in reconciling):
+        return True, "other_elimination_item"
+    return None, None
 
 
 def _left_out(rows: list[Row], used: set[tuple[str, str]] = frozenset()) -> list[str]:
