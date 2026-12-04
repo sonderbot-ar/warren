@@ -344,6 +344,55 @@ class Row:
     segments: str
     value: float
     decimals: int | None
+    # 1: an amendment filed the same day as the one original it amends, so it comes after it
+    # that day (#714 item 2, `_tiered`); 0: every other row
+    tier: int = 0
+
+
+AMENDS = {"10-K/A": "10-K", "10-Q/A": "10-Q"}
+
+
+def _tiered(rows: list[Row]) -> list[Row]:
+    """The rows, with `tier` 1 on an amendment filed the same day as the original it amends
+    (#714 item 2). Warren keeps no filing time, and accession numbers need not follow it, so
+    filings on one day are not ordered (#711), except here: an amendment is always filed after
+    the filing it amends (Exchange Act Rule 12b-15). A filing date is ordered when it holds,
+    across all the company's CIKs, exactly one original (10-K or 10-Q) and every other filing
+    that day amends it: the same CIK, the same form, and the same own period (the latest
+    `period_end` among the filing's rows; the FSN rounds it to a month end alike in both). Any
+    other mix stays one unordered group; two amendments of one original are both tier 1,
+    unordered between them. A filing with no stored row (a 10-K/A adding only Part III) is not
+    seen, and does not stop the order."""
+    own: dict[str, date] = {}
+    form: dict[str, str] = {}
+    cik: dict[str, str] = {}
+    day: dict[date, set[str]] = defaultdict(set)
+    for r in rows:
+        own[r.accession_no] = max(own.get(r.accession_no, r.period_end), r.period_end)
+        form[r.accession_no] = r.form
+        cik[r.accession_no] = r.cik
+        day[r.filed_at].add(r.accession_no)
+    later: set[str] = set()
+    for filings in day.values():
+        originals = [a for a in filings if form[a] not in AMENDS]
+        if len(filings) < 2 or len(originals) != 1:
+            continue
+        (original,) = originals
+        others = filings - {original}
+        if all(
+            AMENDS[form[a]] == form[original]
+            and own[a] == own[original]
+            and cik[a] == cik[original]
+            for a in others
+        ):
+            later |= others
+    return [replace(r, tier=1) if r.accession_no in later else r for r in rows]
+
+
+def _order(r: Row) -> tuple[date, int, str]:
+    """Filing order: by day, then a same-day amendment after its original (`_tiered`); the
+    accession number only breaks a tie nothing else orders."""
+    return (r.filed_at, r.tier, r.accession_no)
 
 
 @dataclass(frozen=True)
@@ -430,27 +479,31 @@ def warren_periods(conn: sqlite3.Connection, cik: str, as_of: date) -> list[Peri
 
 
 def _rows(conn: sqlite3.Connection, ciks: list[str], as_of: date) -> list[Row]:
+    """The companies' revenue-part rows filed on or before `as_of`, tiered (`_tiered`). All of
+    a filing's rows share its date, so a row's tier does not depend on `as_of`."""
     marks = ",".join("?" * len(ciks))
-    return [
-        Row(
-            r[0],
-            r[1],
-            r[2],
-            date.fromisoformat(r[3]),
-            r[4],
-            date.fromisoformat(r[5]),
-            r[6],
-            r[7],
-            r[8],
-            r[9],
-        )
-        for r in conn.execute(
-            "SELECT cik, accession_no, form, filed_at, xbrl_concept, period_end, quarters, "
-            "segments, value, decimals FROM revenue_part_facts "
-            f"WHERE cik IN ({marks}) AND filed_at <= ?",
-            [*ciks, as_of.isoformat()],
-        )
-    ]
+    return _tiered(
+        [
+            Row(
+                r[0],
+                r[1],
+                r[2],
+                date.fromisoformat(r[3]),
+                r[4],
+                date.fromisoformat(r[5]),
+                r[6],
+                r[7],
+                r[8],
+                r[9],
+            )
+            for r in conn.execute(
+                "SELECT cik, accession_no, form, filed_at, xbrl_concept, period_end, quarters, "
+                "segments, value, decimals FROM revenue_part_facts "
+                f"WHERE cik IN ({marks}) AND filed_at <= ?",
+                [*ciks, as_of.isoformat()],
+            )
+        ]
+    )
 
 
 @dataclass(frozen=True)
@@ -482,17 +535,18 @@ def _skips(conn: sqlite3.Connection, ciks: list[str], as_of: date) -> list[Skip]
 
 def _not_read(mine: list[Row], skips: list[Skip], period: Period) -> dict:
     """Facts with unknown axes in the newest filing that reports the period, the filing
-    `left_out` reads (or the newest that gave only such facts)."""
+    `left_out` reads (or the newest that gave only such facts). Skipped facts carry no form,
+    so a skip-only day keeps the accession-number order (#714 item 2)."""
     window = timedelta(days=LABEL_DAYS)
     own = [
         k
         for k in skips
         if k.quarters == period.quarters and abs(k.period_end - period.period_end) <= window
     ]
-    filings = [(r.filed_at, r.accession_no) for r in mine] or [
-        (k.filed_at, k.accession_no) for k in own
+    filings = [(r.filed_at, r.tier, r.accession_no) for r in mine] or [
+        (k.filed_at, 0, k.accession_no) for k in own
     ]
-    newest = max(filings)[1] if filings else None
+    newest = max(filings)[2] if filings else None
     return {
         "unknown_dimension_rows": sum(
             k.rows for k in own if k.accession_no == newest and k.reason == "unknown_dimensions"
@@ -634,13 +688,13 @@ def _reconciling_items(rows: list[Row], axis: str, accession: str, tag: str) -> 
 
 
 def _filings_on_axis(rows: list[Row], axis: str) -> list[Row]:
-    """One row per filing that reports a member on `axis`, oldest first."""
+    """One row per filing that reports a member on `axis`, oldest first (`_order`)."""
     seen: dict[str, Row] = {}
     for r in rows:
         shown = shown_axis(r.segments) if r.segments else None
         if shown is not None and shown[0] == axis and r.accession_no not in seen:
             seen[r.accession_no] = r
-    return sorted(seen.values(), key=lambda r: (r.filed_at, r.accession_no))
+    return sorted(seen.values(), key=_order)
 
 
 def axis_view(rows: list[Row], axis: str) -> AxisView | None:
@@ -746,12 +800,13 @@ def _history(rows: list[Row], axis: str) -> list[Step]:
     return out
 
 
-def _relabels(histories: list[list[Step]]) -> dict[date, dict[str, set[str]]]:
-    """The relabels in the parts' histories, by filing day: old name -> the new names it was
-    relabelled to that day. A relabel is, in one part, a member dropped and one added with the
+def _relabels(histories: list[list[Step]]) -> dict[tuple[date, int], dict[str, set[str]]]:
+    """The relabels in the parts' histories, by filing day and tier (`_tiered`: a same-day
+    amendment's relabels come after its original's, #714 item 2): old name -> the new names it
+    was relabelled to then. A relabel is, in one part, a member dropped and one added with the
     same value within rounding, the only such pair for both, never a zero, and never inside a
     recast (a change that moved a value)."""
-    by_day: dict[date, dict[str, set[str]]] = defaultdict(lambda: defaultdict(set))
+    by_day: dict[tuple[date, int], dict[str, set[str]]] = defaultdict(lambda: defaultdict(set))
     for h in histories:
         for step in h:
             if not step.changed or step.moved:
@@ -759,7 +814,7 @@ def _relabels(histories: list[list[Step]]) -> dict[date, dict[str, set[str]]]:
             old, new = step.before.members, step.view.members
             half = max(_unit(step.before.decimals), _unit(step.view.decimals))
             removed, added = set(old) - set(new), set(new) - set(old)
-            key = step.filing.filed_at
+            key = (step.filing.filed_at, step.filing.tier)
             for r in removed:
                 if abs(old[r]) <= half:
                     continue  # a zero is no evidence of a rename
@@ -790,10 +845,12 @@ def _renames(histories: list[list[Step]]) -> dict[str, str]:
     then B -> A) leaves {B: A}: the map never holds a cycle or a chain, and no newest name is
     itself renamed. Relabels filed on one day are one group (#711): Warren stores no filing
     time, and accession numbers need not follow it, so filings on one day are not ordered
-    against each other. Within a day, two parts that relabel one name differently are no
-    evidence, and neither is a name both renamed and a rename target (X -> Y beside Y -> Z,
-    or a swap A -> B beside B -> A): the result would depend on which relabel is read first,
-    so every relabel that touches such a name is dropped (`_rename_conflicts` names them).
+    against each other, except that an amendment comes after the same-day original it amends
+    (#714 item 2, `_tiered`): its relabels are the next group. Within a group, two parts that
+    relabel one name differently are no evidence, and neither is a name both renamed and a
+    rename target (X -> Y beside Y -> Z, or a swap A -> B beside B -> A): the result would
+    depend on which relabel is read first, so every relabel that touches such a name is
+    dropped (`_rename_conflicts` names them).
     The rule is one pass over all the day's relabels, each judged against all of them, the
     ones relabelled two ways included (#714). Two old names relabelled to one new name on one
     day are kept (the result does not depend on order); a view that files both shows them as
@@ -813,8 +870,9 @@ def _renames(histories: list[list[Step]]) -> dict[str, str]:
 
 def _rename_conflicts(histories: list[list[Step]]) -> list[tuple[date, list[str]]]:
     """The relabels `_renames` drops as contradictory (#714), as groups of the names they
-    connect, per filing day: a swap A <-> B is one group, a chain X -> Y -> Z one group, an
-    unrelated swap the same day another. Oldest day first, each group's names sorted."""
+    connect, per filing day and tier (`_relabels`): a swap A <-> B is one group, a chain
+    X -> Y -> Z one group, an unrelated swap the same day another. Oldest first, each group's
+    names sorted; the date is the filing day."""
     out: list[tuple[date, list[str]]] = []
     by_day = _relabels(histories)
     for key in sorted(by_day):
@@ -824,7 +882,7 @@ def _rename_conflicts(histories: list[list[Step]]) -> list[tuple[date, list[str]
             touching = [g for g in groups if g & set(pair)]
             merged = set(pair).union(*touching)
             groups = [g for g in groups if g not in touching] + [merged]
-        out.extend((key, sorted(g)) for g in sorted(groups, key=sorted))
+        out.extend((key[0], sorted(g)) for g in sorted(groups, key=sorted))
     return out
 
 
@@ -1297,7 +1355,7 @@ def _left_out(rows: list[Row]) -> list[str]:
     """The axes and pairs not shown, in the newest filing that reports the period."""
     if not rows:
         return []
-    newest = max(rows, key=lambda r: (r.filed_at, r.accession_no)).accession_no
+    newest = max(rows, key=_order).accession_no
     return sorted(
         {
             r.segments
