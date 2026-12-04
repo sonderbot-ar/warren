@@ -2,7 +2,7 @@
 
 Issue: https://github.com/sonderbot-ar/warren/issues/722 (item 4, from the analyst on PR #721; and the two non-blocking tests from the gatekeeper on PR #724) · Branch `backlog-722-exxon-flat-members` · Version v0.10.92 when merged.
 
-Status: In progress (dec.04.2026).
+Status: Done (dec.04.2026). Merged as v0.10.92 (PR #726, merge `d1edd83`); gatekeeper GO; CI green. Follow-ups #727.
 
 ## Problem
 
