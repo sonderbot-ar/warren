@@ -9,7 +9,9 @@ filed in `revenue_part_facts`. Reading them (design: docs/designs/backlog-472-se
    Elimination (sales to outside customers, Caterpillar); a member filed in several forms is
    read one-axis first, then outside sales, then OperatingSegments (#680 item 6). Every other
    axis or pair is left out, and listed. A segment filed only as two pairs with the regions
-   US and NonUs, which split the world in two, is read as their sum (Exxon, #708 item 1).
+   US and NonUs, which split the world in two, is read as their sum (Exxon, #708 item 1), and
+   so is a segment filed only as two one-axis members named for it and those halves
+   (Exxon's 10-Qs of 2018-2022: UpstreamNonUs and UpstreamUnitedStates, #722 item 4).
 2. For each axis and period, the newest filing as of `as_of` that reports any member on it wins,
    and all its members and its total come from that one filing (a recast replaces the split).
 3. In that filing, the split's tag is the revenue tag with the most members on the axis (ties:
@@ -83,6 +85,10 @@ SEGMENT_SUMS = {OPERATING_SEGMENTS[1], OUTSIDE_SALES[1]}  # not reconciling item
 # two region members that together are the whole world by their definitions: srt:NonUsMember
 # is every country but the United States (#708 item 1)
 REGION_HALVES = ("NonUs", "US")
+# the endings a one-axis segment member names a half with, as Exxon's 10-Qs of 2018-2022 file
+# them (`UpstreamNonUs`, `ChemicalNonUS`, `UpstreamUnitedStates`); NonUs is checked first,
+# since "NonUS" also ends in "US" (#722 item 4)
+FLAT_HALF_ENDINGS = (("NonUs", ("NonUs", "NonUS")), ("US", ("UnitedStates", "US")))
 LABEL_DAYS = 7  # FSN dates are rounded to the nearest month end
 MAX_MEMBERS = 20  # the split search tries every subset: 2^20 sums at most
 MAX_ITEMS = 12  # item roles try every subset per item: 12 x 2^11 sums at most (#703 item 5)
@@ -243,6 +249,17 @@ def region_half(text: str) -> tuple[str, str, str] | None:
     return others[0][0], others[0][1], regions[0]
 
 
+def flat_half(member: str) -> tuple[str, str] | None:
+    """(segment, region) for a one-axis member whose name is a segment's name and one of the
+    halves' endings (#722 item 4): 'UpstreamNonUs' -> ('Upstream', 'NonUs'); None otherwise.
+    A name alone is never read: `_flat_halves` needs both halves of one segment in one filing."""
+    for region, endings in FLAT_HALF_ENDINGS:
+        for ending in endings:
+            if member.endswith(ending) and len(member) > len(ending):
+                return member[: -len(ending)], region
+    return None
+
+
 def row_form(text: str) -> int:
     """How a member's row is read when a filing gives it more than once (#680 item 6): 0 the
     one-axis row, 1 the outside-sales pair, 2 the `OperatingSegments` pair (which may include
@@ -389,6 +406,27 @@ def _halves(rows: Iterable[Row], axis: str, accession: str) -> dict[str, dict[st
     for (tag, member, _end, _q), got in sorted(found.items(), key=lambda kv: kv[0][2:]):
         if all(len(got.get(region, [])) == 1 for region in REGION_HALVES):
             out[tag][member] = tuple(got[region][0] for region in REGION_HALVES)
+    return out
+
+
+def _flat_halves(forms: dict[str, dict[int, Row]]) -> dict[str, tuple]:
+    """In one filing's members on one tag (`_filing_view`), the segments filed only as two
+    one-axis members named for their halves (#722 item 4): segment -> (NonUs row, US row).
+    Both halves must be one-axis rows of one period, and the segment's own name must not be
+    filed on the tag, so a member such as Walmart's `WalmartUS` (no `WalmartNonUs`) stays as
+    filed, and a segment filed whole is never summed again."""
+    found: dict[str, dict[str, list[str]]] = defaultdict(lambda: defaultdict(list))
+    for member, got in forms.items():
+        half = flat_half(member)
+        if half is not None and set(got) == {0}:
+            found[half[0]][half[1]].append(member)
+    out = {}
+    for segment, regions in sorted(found.items()):
+        if segment in forms or any(len(regions.get(r, [])) != 1 for r in REGION_HALVES):
+            continue
+        rows = tuple(forms[regions[r][0]][0] for r in REGION_HALVES)
+        if len({(h.period_end, h.quarters) for h in rows}) == 1:
+            out[segment] = rows
     return out
 
 
@@ -661,6 +699,14 @@ def _filing_view(rows: list[Row], axis: str, accession: str) -> AxisView:
             if not forms[tag].get(member):
                 forms[tag][member][SUMMED_FORM] = _sum_of_halves(halves, axis, member)
                 summed[tag][member] = halves
+    # a segment filed only as two one-axis members named for its halves (#722 item 4); a
+    # segment axis only, as for the pairs: a region named "...ExcludingUS" is no half
+    for tag, found in forms.items() if AXES[axis][0] == "segment" else ():
+        for segment, halves in _flat_halves(found).items():
+            for h in halves:
+                del found[parse_segments(h.segments)[0][1]]
+            found[segment][SUMMED_FORM] = _sum_of_halves(halves, axis, segment)
+            summed[tag][segment] = halves
     eliminated = {  # a member's sales to other segments, filed as its own pair (negative)
         (r.xbrl_concept, m): r.value
         for r in rows
@@ -1196,14 +1242,26 @@ def _member_parts(view: AxisView, member: str, fiscal_year: int, company_cik: st
 
 
 def _summed_from(view: AxisView, member: str) -> list[dict] | None:
-    """The two halves a segment was read from, NonUs then US (#708 item 1); None otherwise."""
+    """The two halves a segment was read from, NonUs then US (#708 item 1); None otherwise.
+    `member` is the half's region; `filed_as` is the filed member's own name when the half was
+    a one-axis member named for it (#722 item 4, `axis` then the segment axis), else None."""
     halves = view.summed.get(member)
     if halves is None:
         return None
-    return [
-        {"axis": "Geographical", "member": region, "value": h.value, "decimals": h.decimals}
-        for region, h in zip(REGION_HALVES, halves, strict=True)
-    ]
+    out = []
+    for region, h in zip(REGION_HALVES, halves, strict=True):
+        pairs = parse_segments(h.segments)
+        flat = len(pairs) == 1
+        out.append(
+            {
+                "axis": pairs[0][0] if flat else "Geographical",
+                "member": region,
+                "filed_as": pairs[0][1] if flat else None,
+                "value": h.value,
+                "decimals": h.decimals,
+            }
+        )
+    return out
 
 
 def _item_parts(view: AxisView, item: str, fiscal_year: int, company_cik: str) -> list[dict]:

@@ -1606,6 +1606,50 @@ def test_an_elimination_outside_the_segment_axis_cannot_set_the_flag(conn, perio
     assert got == (True, "other_elimination_item", mixed)
 
 
+def test_a_plural_intersegment_name_is_another_elimination_name():
+    # #724 gatekeeper: only the standard `IntersegmentElimination` is the first code; a plural
+    # custom name falls to the other-name codes, as an item and as a member
+    view = rp.axis_view(_year(), "BusinessSegments")
+    plural = "IntersegmentEliminations"
+    got = rp._include_intersegment(view, ["A", "B"], False, [plural], {plural: "reconciling"})
+    assert got == (True, "other_elimination_item", plural)
+    assert rp._include_intersegment(view, ["A", "B", plural], True, [], {}) == (
+        True, "elimination_member", plural,
+    )  # fmt: skip
+
+
+def test_an_axis_over_the_item_cap_gives_no_evidence(conn, periods):
+    # #724 gatekeeper: past MAX_ITEMS no match is tried, so nothing is known about the basis,
+    # even with an `IntersegmentElimination` item among the items
+    items = [("IntersegmentElimination", -8)] + [(f"Corp{i}", 0.5) for i in range(rp.MAX_ITEMS)]
+    _store(conn, [
+        row("k", "", 152 + rp.MAX_ITEMS * 0.5),
+        row("k", "BusinessSegments=A;", 100),
+        row("k", "BusinessSegments=B;", 60),
+        *[row("k", f"ConsolidationItems={name};", value) for name, value in items],
+    ])  # fmt: skip
+    (axis,) = revenue_parts(conn, "AAPL", 2019, "FY", "2019-12-31")["axes"]
+    (note,) = _split_notes(axis)
+    assert note["code"] == "split_not_reconciled"
+    assert note["params"]["reason"] == "too_many_items"
+    assert axis["members_include_intersegment"] is None
+    assert axis["intersegment_evidence"] is axis["intersegment_evidence_name"] is None
+
+
+def test_an_axis_over_the_member_cap_gives_no_evidence(conn, periods):
+    members = {f"S{i:02d}": 10 for i in range(rp.MAX_MEMBERS + 1)}
+    _store(conn, [
+        row("k", "", 10 * len(members) - 5),
+        *[row("k", f"BusinessSegments={m};", v) for m, v in members.items()],
+        row("k", "ConsolidationItems=IntersegmentElimination;", -5),
+    ])  # fmt: skip
+    (axis,) = revenue_parts(conn, "AAPL", 2019, "FY", "2019-12-31")["axes"]
+    (note,) = _split_notes(axis)
+    assert note["params"]["reason"] == "too_many_members"
+    assert axis["members_include_intersegment"] is None
+    assert axis["intersegment_evidence"] is axis["intersegment_evidence_name"] is None
+
+
 def test_an_item_within_rounding_reconciles_and_one_dollar_past_does_not():
     # two members, one item and the total at dcml -6: 4 half-millions of allowance
     assert rp.reconcile(5 * M + 2 * M, {"Corp": 5 * M}, 2, -6) == ["Corp"]
@@ -1712,9 +1756,11 @@ def test_exxon_like_segments_are_the_sum_of_their_us_and_non_us_halves(conn, per
         "EnergyProducts": 300 * M, "Upstream": 159 * M,
     }  # fmt: skip
     assert members["Upstream"]["summed_from"] == [
-        {"axis": "Geographical", "member": "NonUs", "value": 109 * M, "decimals": -6},
-        {"axis": "Geographical", "member": "US", "value": 50 * M, "decimals": -6},
-    ]
+        {"axis": "Geographical", "member": "NonUs", "filed_as": None, "value": 109 * M,
+         "decimals": -6},
+        {"axis": "Geographical", "member": "US", "filed_as": None, "value": 50 * M,
+         "decimals": -6},
+    ]  # fmt: skip
     assert axis["filing"]["accession_no"] == "k"
     # gross members: the filing's own elimination and corporate items close the gap
     assert not axis["adds_up"] and axis["gap"] == -139 * M
@@ -1783,6 +1829,125 @@ def test_a_filing_with_only_halves_reports_on_the_axis_and_wins_when_newest(conn
     # as of a day before the newer filing, the older one is read (point in time)
     older = revenue_parts(conn, "AAPL", 2019, "FY", "2020-02-19")["axes"][0]
     assert older["filing"]["accession_no"] == "old"
+
+
+# -- a segment filed as two one-axis members named for its halves (#722 item 4) -----------------
+
+
+def _flat_rows(acc="q", *, end="2019-03-31", filed="2019-05-01", form="10-Q", quarters=1,
+               up=(20, 30), chem=(5, 7), corporate=1, non_us="NonUs"):  # fmt: skip
+    """Exxon's 10-Qs of 2018-2022: each segment as UpstreamNonUs and UpstreamUnitedStates,
+    one-axis, outside sales, adding up to revenue with corporate and financing."""
+    kw = {"end": end, "filed": filed, "tag": CONTRACT, "form": form, "quarters": quarters}
+    return [
+        row(acc, "", sum(up) + sum(chem) + corporate, **kw),
+        row(acc, "BusinessSegments=UpstreamUnitedStates;", up[0], **kw),
+        row(acc, "BusinessSegments=UpstreamNonUs;", up[1], **kw),
+        row(acc, "BusinessSegments=ChemicalUnitedStates;", chem[0], **kw),
+        row(acc, f"BusinessSegments=Chemical{non_us};", chem[1], **kw),
+        row(acc, "BusinessSegments=CorporateAndFinancing;", corporate, **kw),
+    ]
+
+
+def test_flat_half():
+    assert rp.flat_half("UpstreamNonUs") == ("Upstream", "NonUs")
+    assert rp.flat_half("ChemicalNonUS") == ("Chemical", "NonUs")  # not ("ChemicalNon", "US")
+    assert rp.flat_half("EnergyProductsUnitedStates") == ("EnergyProducts", "US")
+    assert rp.flat_half("WalmartUS") == ("Walmart", "US")  # a candidate; never read alone
+    assert rp.flat_half("Upstream") is None
+    assert rp.flat_half("US") is None and rp.flat_half("NonUs") is None  # no segment name
+    assert rp.flat_half("UnitedStates") is None
+
+
+def test_flat_members_named_for_halves_are_read_as_their_segment(conn, periods):
+    _store(conn, _flat_rows(non_us="NonUS"))
+    r = revenue_parts(conn, "AAPL", 2019, "Q2", "2019-06-30")
+    (axis,) = [a for a in r["axes"] if a["kind"] == "segment"]
+    members = {m["member"]: m for m in axis["members"]}
+    assert {n: m["value"] for n, m in members.items()} == {
+        "Upstream": 50 * M, "Chemical": 12 * M, "CorporateAndFinancing": 1 * M,
+    }  # fmt: skip
+    assert axis["adds_up"] and axis["members_include_intersegment"] is False
+    assert members["Chemical"]["summed_from"] == [
+        {"axis": "BusinessSegments", "member": "NonUs", "filed_as": "ChemicalNonUS",
+         "value": 7 * M, "decimals": -6},
+        {"axis": "BusinessSegments", "member": "US", "filed_as": "ChemicalUnitedStates",
+         "value": 5 * M, "decimals": -6},
+    ]  # fmt: skip
+    assert members["CorporateAndFinancing"]["summed_from"] is None
+    assert not [x for x in r["left_out"] if x.startswith("BusinessSegments")]
+
+
+def test_a_lone_half_name_or_a_segment_filed_whole_is_read_as_filed(conn, periods):
+    # Walmart-like: WalmartUS has no NonUs partner; Chemical is filed whole beside its halves
+    kw = {"end": "2019-03-31", "filed": "2019-05-01", "form": "10-Q", "quarters": 1}
+    _store(conn, [
+        row("q", "", 112, **kw),
+        row("q", "BusinessSegments=WalmartUS;", 60, **kw),
+        row("q", "BusinessSegments=SamsClubUS;", 40, **kw),
+        row("q", "BusinessSegments=Chemical;", 12, **kw),
+        row("q", "BusinessSegments=ChemicalUnitedStates;", 5, **kw),
+        row("q", "BusinessSegments=ChemicalNonUs;", 7, **kw),
+    ])  # fmt: skip
+    (axis,) = revenue_parts(conn, "AAPL", 2019, "Q2", "2019-06-30")["axes"]
+    assert sorted(m["member"] for m in axis["members"]) == [
+        "Chemical", "ChemicalNonUs", "ChemicalUnitedStates", "SamsClubUS", "WalmartUS",
+    ]  # fmt: skip
+    assert all(m["summed_from"] is None for m in axis["members"])
+
+
+def test_flat_halves_are_read_on_a_segment_axis_only():
+    # #722 analyst: J&J files Geographical=WesternHemisphereExcludingUS, whose name ends in "US"
+    # but means the opposite; on a region axis no name is ever paired, even with a partner
+    kw = {
+        "tag": CONTRACT,
+        "form": "10-Q",
+        "quarters": 1,
+        "filed": "2019-05-01",
+        "end": "2019-03-31",
+    }
+    rows = [
+        row("q", "Geographical=WesternHemisphereExcludingUS;", 20, **kw),
+        row("q", "Geographical=WesternHemisphereExcludingNonUs;", 30, **kw),
+    ]
+    view = rp._filing_view(rows, "Geographical", "q")
+    assert sorted(view.members) == [
+        "WesternHemisphereExcludingNonUs", "WesternHemisphereExcludingUS",
+    ] and not view.summed  # fmt: skip
+
+
+def test_flat_halves_of_two_periods_or_one_half_twice_are_not_summed():
+    kw = {"tag": CONTRACT, "form": "10-Q", "quarters": 1, "filed": "2019-05-01"}
+    rows = [
+        row("q", "BusinessSegments=UpstreamUnitedStates;", 20, end="2019-03-31", **kw),
+        row("q", "BusinessSegments=UpstreamNonUs;", 30, end="2018-03-31", **kw),
+    ]
+    view = rp._filing_view(rows, "BusinessSegments", "q")
+    assert sorted(view.members) == ["UpstreamNonUs", "UpstreamUnitedStates"] and not view.summed
+    rows = [
+        row("q", "BusinessSegments=UpstreamUnitedStates;", 20, end="2019-03-31", **kw),
+        row("q", "BusinessSegments=UpstreamNonUs;", 30, end="2019-03-31", **kw),
+        row("q", "BusinessSegments=UpstreamNonUS;", 30, end="2019-03-31", **kw),
+    ]
+    view = rp._filing_view(rows, "BusinessSegments", "q")
+    assert "Upstream" not in view.members and not view.summed
+
+
+def test_flat_members_compare_with_the_year_earlier_as_segments(conn, two_years):
+    # one filing gives the period and the year earlier, both as flat halves (one table)
+    kw = {"filed": "2019-10-31", "form": "10-K", "quarters": 4}
+    _store(conn, [
+        *_flat_rows("k", end="2019-09-30", **kw),
+        *_flat_rows("k", end="2018-09-30", up=(10, 30), chem=(5, 5), **kw),
+    ])  # fmt: skip
+    (axis,) = [
+        a
+        for a in revenue_parts(conn, "AAPL", 2019, "FY", "2019-12-31")["axes"]
+        if a["kind"] == "segment"
+    ]
+    up = next(m for m in axis["members"] if m["member"] == "Upstream")
+    assert up["change"]["previous_value"] == 40 * M and up["change"]["amount"] == 10 * M
+    assert axis["change"]["same_filing"] is True
 
 
 XOM_QUARTERS = [  # (FSN end, filed, Upstream halves, Energy halves, elimination)
