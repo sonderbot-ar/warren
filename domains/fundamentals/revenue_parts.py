@@ -386,7 +386,7 @@ def _halves(rows: Iterable[Row], axis: str, accession: str) -> dict[str, dict[st
         if half is not None and half[0] == axis:
             found[(r.xbrl_concept, half[1], r.period_end, r.quarters)][half[2]].append(r)
     out: dict[str, dict[str, tuple]] = defaultdict(dict)
-    for (tag, member, _end, _q), got in sorted(found.items(), key=lambda kv: kv[0][2]):
+    for (tag, member, _end, _q), got in sorted(found.items(), key=lambda kv: kv[0][2:]):
         if all(len(got.get(region, [])) == 1 for region in REGION_HALVES):
             out[tag][member] = tuple(got[region][0] for region in REGION_HALVES)
     return out
