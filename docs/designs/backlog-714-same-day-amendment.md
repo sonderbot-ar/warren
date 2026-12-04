@@ -2,7 +2,7 @@
 
 Issue: https://github.com/sonderbot-ar/warren/issues/714 (design review of PR #713, backlog #711) · Branch `backlog-714-same-day-amendment` · Version v0.10.89 when merged.
 
-Status: In progress (dec.04.2026).
+Status: Done (dec.04.2026). Merged as v0.10.89 (PR #718, merge `e236956`); gatekeeper GO; CI green. Follow-ups #719; #714 item 3 stays open.
 
 ## Problem
 
@@ -65,3 +65,4 @@ All eight companies as of 2026-11-30, on the snapshot of dec.01.2026 (restored t
 - **Analyst**, READY. Taken: objection 1, the day is keyed across all the company's CIKs and an amendment must share its original's CIK (test with Exxon's successor CIK); objection 2, the cost of the SEC `period` field corrected in *Alternatives*. Checked on paper: a Part III-only 10-K/A has no rows, so it does not count; month-end rounding is alike in both filings; every failure falls back to today's group. Ideas: store `sub.period`; check a joint filing under two CIKs is listed once; Step 2 counts same-day pairs across CIKs.
 - **Professor**, GO. Taken: Rule 12b-15 cited here and in `_tiered`; the `period` field and `prevrpt` in *Alternatives*; the skip-only fallback stated; `_recasts` explained (a repeated day is harmless); the converse property (no amendment, every row tier 0). Idea for the app: a lesson on how EDGAR dates filings (date, acceptance time, the 5:30 pm cut-off, amendments).
 - **Front-end lead**, CHANGES, taken: the wrong brief citation replaced (no brief question covers revenue parts yet); `rename_conflict` now covers fewer cases, said here and to go in the team-sync entry; the filing panel names the 10-K/A on such a day. No app change needed.
+- **Gatekeeper**, GO, no blockers (3,365 passed, 10 skipped; ruff clean): the code matches the doc, the tier is computed after the `as_of` filter so it cannot see a later filing, and nothing is weakened. Ideas filed as #719: the facts layer's same-day order (`facts.py`), the SEC's `period` as the own period, joint filings under two CIKs, and the professor's lesson on how EDGAR dates filings.
