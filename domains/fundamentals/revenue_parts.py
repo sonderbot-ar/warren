@@ -8,7 +8,8 @@ filed in `revenue_part_facts`. Reading them (design: docs/designs/backlog-472-se
    filers tag segment revenue since ASU 2023-07) or OperatingSegmentsExcludingIntersegment-
    Elimination (sales to outside customers, Caterpillar); a member filed in several forms is
    read one-axis first, then outside sales, then OperatingSegments (#680 item 6). Every other
-   axis or pair is left out, and listed.
+   axis or pair is left out, and listed. A segment filed only as two pairs with the regions
+   US and NonUs, which split the world in two, is read as their sum (Exxon, #708 item 1).
 2. For each axis and period, the newest filing as of `as_of` that reports any member on it wins,
    and all its members and its total come from that one filing (a recast replaces the split).
 3. In that filing, the split's tag is the revenue tag with the most members on the axis (ties:
@@ -79,6 +80,9 @@ OPERATING_SEGMENTS = ("ConsolidationItems", "OperatingSegments")
 # a segment's sales to outside customers, the figure that adds up to revenue (#680 item 6)
 OUTSIDE_SALES = ("ConsolidationItems", "OperatingSegmentsExcludingIntersegmentElimination")
 SEGMENT_SUMS = {OPERATING_SEGMENTS[1], OUTSIDE_SALES[1]}  # not reconciling items
+# two region members that together are the whole world by their definitions: srt:NonUsMember
+# is every country but the United States (#708 item 1)
+REGION_HALVES = ("NonUs", "US")
 LABEL_DAYS = 7  # FSN dates are rounded to the nearest month end
 MAX_MEMBERS = 20  # the split search tries every subset: 2^20 sums at most
 MAX_ITEMS = 12  # item roles try every subset per item: 12 x 2^11 sums at most (#703 item 5)
@@ -226,6 +230,19 @@ def shown_axis(text: str) -> tuple[str, str] | None:
     return None
 
 
+def region_half(text: str) -> tuple[str, str, str] | None:
+    """(axis, member, region) for a segment × region row whose region is US or NonUs (#708
+    item 1); None for any other row. Such a row can complete its segment with the other half."""
+    pairs = parse_segments(text)
+    if len(pairs) != 2:
+        return None
+    regions = [m for a, m in pairs if a == "Geographical" and m in REGION_HALVES]
+    others = [(a, m) for a, m in pairs if a != "Geographical"]
+    if len(regions) != 1 or len(others) != 1 or AXES.get(others[0][0], ("",))[0] != "segment":
+        return None
+    return others[0][0], others[0][1], regions[0]
+
+
 def row_form(text: str) -> int:
     """How a member's row is read when a filing gives it more than once (#680 item 6): 0 the
     one-axis row, 1 the outside-sales pair, 2 the `OperatingSegments` pair (which may include
@@ -234,6 +251,9 @@ def row_form(text: str) -> int:
     if len(pairs) == 1:
         return 0
     return 1 if OUTSIDE_SALES in pairs else 2
+
+
+SUMMED_FORM = 3  # a segment read as the sum of its NonUs and US pairs, last of all (#708 item 1)
 
 
 # -- the split ----------------------------------------------------------------------------------
@@ -296,6 +316,7 @@ ITEM_ROLES = (  # #680 item 6: what a filed ConsolidationItems row is, for one s
     "netted_in_outside_sales",  # the eliminations, already netted out of outside-sales members
 )
 INTERSEGMENT = "IntersegmentElimination"
+ELIMINATION = "Elimination"  # in a filed item or member name: sales between segments (#708)
 
 
 def item_roles(
@@ -350,6 +371,36 @@ class Row:
 
 
 AMENDS = {"10-K/A": "10-K", "10-Q/A": "10-Q"}
+
+
+def _halves(rows: Iterable[Row], axis: str, accession: str) -> dict[str, dict[str, tuple]]:
+    """Per tag, the segments one filing gives as both halves for one period (#708 item 1):
+    member -> (NonUs row, US row). A filing repeats last year's halves as comparatives, so the
+    halves are paired within a period; when `rows` hold several periods the newest complete one
+    is kept. A segment with one half only, or a half filed twice for a period, is not completed."""
+    found: dict[tuple, dict[str, list[Row]]] = defaultdict(lambda: defaultdict(list))
+    for r in rows:
+        if r.accession_no != accession or not r.segments:
+            continue
+        half = region_half(r.segments)
+        if half is not None and half[0] == axis:
+            found[(r.xbrl_concept, half[1], r.period_end, r.quarters)][half[2]].append(r)
+    out: dict[str, dict[str, tuple]] = defaultdict(dict)
+    for (tag, member, _end, _q), got in sorted(found.items(), key=lambda kv: kv[0][2:]):
+        if all(len(got.get(region, [])) == 1 for region in REGION_HALVES):
+            out[tag][member] = tuple(got[region][0] for region in REGION_HALVES)
+    return out
+
+
+def _sum_of_halves(halves: tuple, axis: str, member: str) -> Row:
+    """One row for a segment read as the sum of its two halves, in the halves' filing."""
+    known = [h.decimals for h in halves if h.decimals is not None]
+    return replace(
+        halves[0],
+        segments=f"{axis}={member};",
+        value=sum(h.value for h in halves),
+        decimals=min(known) if known else None,
+    )
 
 
 def _tiered(rows: list[Row]) -> list[Row]:
@@ -449,6 +500,8 @@ class AxisView:
     items_dropped: list[str] = field(default_factory=list)
     # some member was read from its outside-sales pair, net of sales to other segments
     outside_sales: bool = False
+    # members read as the sum of their two halves: member -> (NonUs row, US row) (#708 item 1)
+    summed: dict[str, tuple] = field(default_factory=dict)
 
 
 def _company_ciks(conn: sqlite3.Connection, ticker: str) -> tuple[str, list[str]]:
@@ -601,6 +654,13 @@ def _filing_view(rows: list[Row], axis: str, accession: str) -> AxisView:
         if shown is None or shown[0] != axis:
             continue
         forms[r.xbrl_concept][shown[1]][row_form(r.segments)] = r
+    # a segment the filing gives in no other form, only as NonUs plus US (#708 item 1)
+    summed: dict[str, dict[str, tuple]] = defaultdict(dict)
+    for tag, halves_of in _halves(rows, axis, accession).items():
+        for member, halves in halves_of.items():
+            if not forms[tag].get(member):
+                forms[tag][member][SUMMED_FORM] = _sum_of_halves(halves, axis, member)
+                summed[tag][member] = halves
     eliminated = {  # a member's sales to other segments, filed as its own pair (negative)
         (r.xbrl_concept, m): r.value
         for r in rows
@@ -654,6 +714,7 @@ def _filing_view(rows: list[Row], axis: str, accession: str) -> AxisView:
         items={name: r.value for name, r in items.items()},
         items_decimals=min(item_decimals) if item_decimals else None,
         outside_sales=any(min(got) == 1 for got in forms[tag].values()),
+        summed=dict(summed[tag]),
         unread_members=sorted(
             {
                 m
@@ -690,10 +751,18 @@ def _reconciling_items(rows: list[Row], axis: str, accession: str, tag: str) -> 
 def _filings_on_axis(rows: list[Row], axis: str) -> list[Row]:
     """One row per filing that reports a member on `axis`, oldest first (`_order`)."""
     seen: dict[str, Row] = {}
+    halves: dict[str, Row] = {}
     for r in rows:
         shown = shown_axis(r.segments) if r.segments else None
         if shown is not None and shown[0] == axis and r.accession_no not in seen:
             seen[r.accession_no] = r
+        half = region_half(r.segments) if r.segments else None
+        if half is not None and half[0] == axis and r.accession_no not in halves:
+            halves[r.accession_no] = r
+    # a filing that gives a segment only as both halves reports on the axis too (#708 item 1)
+    for accession, r in halves.items():
+        if accession not in seen and _halves(rows, axis, accession):
+            seen[accession] = r
     return sorted(seen.values(), key=_order)
 
 
@@ -944,7 +1013,8 @@ def _presentation(
 
 
 def _mismatch(views: list[AxisView], revenues: list[float] | None) -> str | None:
-    """Why four views cannot be subtracted: their tags or their members differ."""
+    """Why four views cannot be subtracted: their tags, their members, or whether they carry an
+    elimination item differ."""
     if len({v.tag for v in views}) != 1 and not (
         revenues is not None
         and all(
@@ -955,6 +1025,10 @@ def _mismatch(views: list[AxisView], revenues: list[float] | None) -> str | None
         return "q4_tags_differ"
     if any(set(v.members) != set(views[0].members) for v in views):
         return "q4_members_differ"
+    # a year gross of sales between segments less quarters net of them mixes two bases (#708
+    # analyst): the four must agree on carrying the filing's elimination item
+    if len({any(ELIMINATION in i for i in v.items) for v in views}) != 1:
+        return "q4_intersegment_differs"
     return None
 
 
@@ -1088,11 +1162,23 @@ def _member_parts(view: AxisView, member: str, fiscal_year: int, company_cik: st
             "period": _label(fiscal_year, fp),
             "sign": 1 if fp == "FY" else -1,
             "value": source.members[member],
+            "summed_from": _summed_from(source, member),
             "tag": source.tag,
             "filing": _filing_dict(source.filing, company_cik),
             "first_filing": _filing_dict(source.first_filing, company_cik),
         }
         for fp, source in view.sources
+    ]
+
+
+def _summed_from(view: AxisView, member: str) -> list[dict] | None:
+    """The two halves a segment was read from, NonUs then US (#708 item 1); None otherwise."""
+    halves = view.summed.get(member)
+    if halves is None:
+        return None
+    return [
+        {"axis": "Geographical", "member": region, "value": h.value, "decimals": h.decimals}
+        for region, h in zip(REGION_HALVES, halves, strict=True)
     ]
 
 
@@ -1237,6 +1323,7 @@ def _axis_dict(
                 "derived_from": (
                     _member_parts(view, name, fiscal_year, company_cik) if view.sources else None
                 ),
+                "summed_from": _summed_from(view, name),
                 "in_split": name in inside,
                 "subtotal_of": subtotal,
                 "subtotal_check": (
@@ -1317,6 +1404,9 @@ def _axis_dict(
         "gap": gap,
         "reconciled": reconciled,
         "outside_sales": view.outside_sales,
+        "members_include_intersegment": _include_intersegment(
+            view, inside, split is not None, chosen, roles
+        ),
         "reconciling_items": [
             {
                 "item": i,
@@ -1351,8 +1441,29 @@ def _axis_dict(
     }
 
 
-def _left_out(rows: list[Row]) -> list[str]:
-    """The axes and pairs not shown, in the newest filing that reports the period."""
+def _include_intersegment(
+    view: AxisView, in_split: Iterable[str], adds_up: bool, chosen: list[str], roles: dict[str, str]
+) -> bool | None:
+    """Whether a segment axis's members include sales to other segments (#708 item 1): true
+    when the filing's own elimination item closes the gap, false when the members are outside
+    sales or add up to the total with no elimination among them; None when not known, and for
+    other axes. An elimination is any item or member whose filed name holds "Elimination"."""
+    if AXES[view.axis][0] != "segment":
+        return None
+    if view.outside_sales:
+        return False
+    if adds_up:
+        # an elimination filed as a member of the axis (Coca-Cola's) nets the others' sales
+        # to one another inside the split, so the other members are gross
+        return any(ELIMINATION in m for m in in_split)
+    if any(ELIMINATION in i and roles.get(i) == "reconciling" for i in chosen):
+        return True
+    return None
+
+
+def _left_out(rows: list[Row], used: set[tuple[str, str]] = frozenset()) -> list[str]:
+    """The axes and pairs not shown, in the newest filing that reports the period. `used`:
+    (accession, segments) of the halves a shown segment was summed from (#708 item 1)."""
     if not rows:
         return []
     newest = max(rows, key=_order).accession_no
@@ -1360,7 +1471,10 @@ def _left_out(rows: list[Row]) -> list[str]:
         {
             r.segments
             for r in rows
-            if r.accession_no == newest and r.segments and shown_axis(r.segments) is None
+            if r.accession_no == newest
+            and r.segments
+            and shown_axis(r.segments) is None
+            and (r.accession_no, r.segments) not in used
         }
     )
 
@@ -1391,6 +1505,7 @@ def _period_dict(
 ) -> dict:
     mine = _in_period(rows, period)
     axes, notes = [], []
+    used: set[tuple[str, str]] = set()
     history = {} if history is None else history
     for axis in AXES:
         view = axis_view(mine, axis)
@@ -1412,6 +1527,7 @@ def _period_dict(
                 notes.append({"code": code, "params": {"axis": axis}})
                 continue
         if view is not None:
+            used |= {(h.accession_no, h.segments) for hs in view.summed.values() for h in hs}
             newest = None
             if view.derived:
                 on_axis = _filings_on_axis(rows, axis)
@@ -1431,7 +1547,7 @@ def _period_dict(
         "currency": "USD",
         "revenue": period.revenue,
         "axes": axes,
-        "left_out": _left_out(mine),
+        "left_out": _left_out(mine, used),
         "not_read": _not_read(mine, list(skips), period),
         "notes": notes,
     }
@@ -1540,6 +1656,7 @@ CHANGE_NOTE_CODES = (  # #683: why a change figure is missing or must be read wi
     "rename_conflict",  # change note: a contradictory relabel was not applied: each kept as filed
     "period_length_differs",  # change note: lengths 3+ days apart (a 14-week quarter, a moved end)
     "reconciled_in_one_year",  # change note: the filing's items close the gap in one year only
+    "intersegment_basis_differs",  # change note: one year's segments include intersegment sales
 )
 # rename_clash params {newest, members (the filed names, sorted), side ("current"|"previous")};
 # rename_conflict params {members (the removed and added filed names a contradictory relabel
@@ -1548,6 +1665,8 @@ CHANGE_NOTE_CODES = (  # #683: why a change figure is missing or must be read wi
 # and params: {days, prior_days} (both ends counted), when they differ by LENGTH_NOTE_DAYS or more
 # reconciled_in_one_year params {reconciled, previous_reconciled, reason (the split_not_reconciled
 # reason of the side that does not reconcile)}, when neither side adds up (#703 item 9)
+# intersegment_basis_differs params {gross ("current"|"previous": the side whose members include
+# sales to other segments)}; no part's change is given, as for previous_basis_differs (#708)
 # member_renamed sits on the axis change and on the renamed member's change, with params
 # {member (the name now), filed_as (the name a year earlier)}
 
@@ -1725,7 +1844,19 @@ def add_changes(
         if between:
             params["recasts"] = between
         notes.append({"code": code, "params": params})
-    basis_ok = not between
+    # one year's segments include sales to other segments and the other's do not (#708 item 1:
+    # Exxon's 10-Qs of 2022-23 gave outside sales, its filings since 2025 gross revenue)
+    gross = axis.get("members_include_intersegment")
+    previous_gross = previous.get("members_include_intersegment")
+    mixed = gross is not None and previous_gross is not None and gross != previous_gross
+    if mixed:
+        notes.append(
+            {
+                "code": "intersegment_basis_differs",
+                "params": {"gross": "current" if gross else "previous"},
+            }
+        )
+    basis_ok = not between and not mixed
     # both sides under their newest names, so a relabel on either side matches (gatekeeper)
     now_key = _newest_names([m["member"] for m in axis["members"]], renames)
     was_key = _newest_names([m["member"] for m in previous["members"]], renames)
