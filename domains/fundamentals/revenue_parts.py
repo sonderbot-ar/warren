@@ -316,6 +316,7 @@ ITEM_ROLES = (  # #680 item 6: what a filed ConsolidationItems row is, for one s
     "netted_in_outside_sales",  # the eliminations, already netted out of outside-sales members
 )
 INTERSEGMENT = "IntersegmentElimination"
+ELIMINATION = "Elimination"  # in a filed item or member name: sales between segments (#708)
 
 
 def item_roles(
@@ -1396,6 +1397,9 @@ def _axis_dict(
         "gap": gap,
         "reconciled": reconciled,
         "outside_sales": view.outside_sales,
+        "members_include_intersegment": _include_intersegment(
+            view, inside, split is not None, chosen, roles
+        ),
         "reconciling_items": [
             {
                 "item": i,
@@ -1428,6 +1432,26 @@ def _axis_dict(
         "members": members,
         "notes": notes,
     }
+
+
+def _include_intersegment(
+    view: AxisView, in_split: Iterable[str], adds_up: bool, chosen: list[str], roles: dict[str, str]
+) -> bool | None:
+    """Whether a segment axis's members include sales to other segments (#708 item 1): true
+    when the filing's own elimination item closes the gap, false when the members are outside
+    sales or add up to the total with no elimination among them; None when not known, and for
+    other axes. An elimination is any item or member whose filed name holds "Elimination"."""
+    if AXES[view.axis][0] != "segment":
+        return None
+    if view.outside_sales:
+        return False
+    if adds_up:
+        # an elimination filed as a member of the axis (Coca-Cola's) nets the others' sales
+        # to one another inside the split, so the other members are gross
+        return any(ELIMINATION in m for m in in_split)
+    if any(ELIMINATION in i and roles.get(i) == "reconciling" for i in chosen):
+        return True
+    return None
 
 
 def _left_out(rows: list[Row], used: set[tuple[str, str]] = frozenset()) -> list[str]:
@@ -1625,6 +1649,7 @@ CHANGE_NOTE_CODES = (  # #683: why a change figure is missing or must be read wi
     "rename_conflict",  # change note: a contradictory relabel was not applied: each kept as filed
     "period_length_differs",  # change note: lengths 3+ days apart (a 14-week quarter, a moved end)
     "reconciled_in_one_year",  # change note: the filing's items close the gap in one year only
+    "intersegment_basis_differs",  # change note: one year's segments include intersegment sales
 )
 # rename_clash params {newest, members (the filed names, sorted), side ("current"|"previous")};
 # rename_conflict params {members (the removed and added filed names a contradictory relabel
@@ -1633,6 +1658,8 @@ CHANGE_NOTE_CODES = (  # #683: why a change figure is missing or must be read wi
 # and params: {days, prior_days} (both ends counted), when they differ by LENGTH_NOTE_DAYS or more
 # reconciled_in_one_year params {reconciled, previous_reconciled, reason (the split_not_reconciled
 # reason of the side that does not reconcile)}, when neither side adds up (#703 item 9)
+# intersegment_basis_differs params {gross ("current"|"previous": the side whose members include
+# sales to other segments)}; no part's change is given, as for previous_basis_differs (#708)
 # member_renamed sits on the axis change and on the renamed member's change, with params
 # {member (the name now), filed_as (the name a year earlier)}
 
@@ -1810,7 +1837,19 @@ def add_changes(
         if between:
             params["recasts"] = between
         notes.append({"code": code, "params": params})
-    basis_ok = not between
+    # one year's segments include sales to other segments and the other's do not (#708 item 1:
+    # Exxon's 10-Qs of 2022-23 gave outside sales, its filings since 2025 gross revenue)
+    gross = axis.get("members_include_intersegment")
+    previous_gross = previous.get("members_include_intersegment")
+    mixed = gross is not None and previous_gross is not None and gross != previous_gross
+    if mixed:
+        notes.append(
+            {
+                "code": "intersegment_basis_differs",
+                "params": {"gross": "current" if gross else "previous"},
+            }
+        )
+    basis_ok = not between and not mixed
     # both sides under their newest names, so a relabel on either side matches (gatekeeper)
     now_key = _newest_names([m["member"] for m in axis["members"]], renames)
     was_key = _newest_names([m["member"] for m in previous["members"]], renames)

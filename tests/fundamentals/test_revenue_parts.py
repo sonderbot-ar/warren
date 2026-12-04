@@ -1610,7 +1610,7 @@ def test_exxon_like_segments_are_the_sum_of_their_us_and_non_us_halves(conn, per
     assert axis["filing"]["accession_no"] == "k"
     # gross members: the filing's own elimination and corporate items close the gap
     assert not axis["adds_up"] and axis["gap"] == -139 * M
-    assert axis["reconciled"] is True
+    assert axis["reconciled"] is True and axis["members_include_intersegment"] is True
     (note,) = _split_notes(axis)
     assert [i["item"] for i in note["params"]["items"]] == [
         "CorporateNonSegment", "IntersegmentElimination",
@@ -1636,7 +1636,7 @@ def test_a_one_axis_member_wins_over_its_halves(conn, periods):
     ])  # fmt: skip
     r = revenue_parts(conn, "AAPL", 2019, "FY", "2019-12-31")
     (axis,) = r["axes"]
-    assert axis["adds_up"]
+    assert axis["adds_up"] and axis["members_include_intersegment"] is False
     assert [(m["member"], m["value"], m["summed_from"]) for m in axis["members"]] == [
         ("A", 100 * M, None), ("B", 60 * M, None),
     ]  # fmt: skip
@@ -1698,7 +1698,7 @@ def test_a_derived_q4_from_halves_names_each_part_halves(conn, periods):
     fy, q1 = up["derived_from"][0], up["derived_from"][1]
     assert fy["value"] == 159 * M and [h["value"] for h in fy["summed_from"]] == [109 * M, 50 * M]
     assert q1["value"] == 35 * M and [h["value"] for h in q1["summed_from"]] == [25 * M, 10 * M]
-    assert axis["reconciled"] is True
+    assert axis["reconciled"] is True and axis["members_include_intersegment"] is True
 
 
 def test_product_and_region_axes_have_no_reconciling_items(conn, periods):
@@ -2083,8 +2083,41 @@ def test_one_year_adding_up_gives_no_reconciled_code(conn, two_years):
     assert change["previous_reconciled"] is None and change["previous_gap"] == 0
     assert "reconciled_in_one_year" not in _codes(change)
     assert "split_not_in_both" in _codes(change)
-    assert change["gap_change"] == -6 * M
+    # since #708 item 1: segments that add up with no elimination are net of sales to one
+    # another, these are gross, so the gap change (-6M) would mix two bases and is not given
+    assert "intersegment_basis_differs" in _codes(change)
+    assert change["gap_change"] is None
     assert all(c is None for c in _items(axis).values())  # no item filed a year earlier
+
+
+@pytest.mark.parametrize("gross_year", ["current", "previous"])
+def test_gross_segments_against_outside_sales_give_no_part_changes(conn, two_years, gross_year):
+    # #708 item 1: Exxon's 10-Qs of 2022-23 gave segments net of sales to one another (they
+    # add up to revenue); its filings since 2025 give them gross, with the elimination as an item
+    net = lambda acc, end, filed: _split(acc, end, filed, 150, A=80, B=70)  # noqa: E731
+    gross = lambda acc, end, filed: _ko_year(acc, end, filed, corporate=2)  # noqa: E731
+    old, new = (net, gross) if gross_year == "current" else (gross, net)
+    _store(conn, [*old("k18", Y18, "2018-10-31"), *new("k19", Y19, "2019-10-31")])
+    axis, members = _change(conn)
+    change = axis["change"]
+    (note,) = [n for n in change["notes"] if n["code"] == "intersegment_basis_differs"]
+    assert note["params"] == {"gross": gross_year}
+    assert change["total_change"] is not None  # the totals are still compared
+    assert change["gap_change"] is None and not change["parts_add_up"]
+    for m in members.values():
+        assert m["previous_value"] is not None
+        assert m["amount"] is m["growth"] is m["contribution"] is m["share_of_change"] is None
+
+
+def test_outside_sales_and_net_segments_are_on_one_basis(conn, two_years):
+    _store(conn, [
+        *_split("k18", Y18, "2018-10-31", 150, A=80, B=70),
+        *_split("k19", Y19, "2019-10-31", 160, A=88, B=72),
+    ])  # fmt: skip
+    axis, members = _change(conn)
+    assert axis["members_include_intersegment"] is False
+    assert "intersegment_basis_differs" not in _codes(axis["change"])
+    assert members["A"]["amount"] == 8 * M
 
 
 def test_a_recast_between_gives_items_their_previous_value_but_no_amount(conn, two_years):
@@ -2175,6 +2208,7 @@ def test_a_member_that_became_an_item_gives_no_gap_change(conn, two_years):
 
 def test_the_new_change_codes_are_catalogued():
     assert "reconciled_in_one_year" in rp.CHANGE_NOTE_CODES
+    assert rp.CHANGE_NOTE_CODES[-1] == "intersegment_basis_differs"  # #708 item 1
     assert rp.ITEM_CHANGE_NOTE_CODES == ("item_not_reconciling", "previous_item_differs")
 
 
