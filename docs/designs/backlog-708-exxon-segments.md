@@ -2,7 +2,7 @@
 
 Issue: https://github.com/sonderbot-ar/warren/issues/708 (items 6–8 of #703, from the analyst on PR #702) · Branch `backlog-708-exxon-segments` · Version v0.10.90 when merged.
 
-Status: In review (dec.04.2026): Steps 0–3 done, design review taken; PR next.
+Status: Done (dec.04.2026). Merged as v0.10.90 (PR #721, merge `970c485`); gatekeeper GO on the second pass; CI green. Follow-ups #722; #708 items 2–4 stay open.
 
 ## Problem
 
