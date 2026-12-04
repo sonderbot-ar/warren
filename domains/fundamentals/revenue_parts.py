@@ -8,7 +8,8 @@ filed in `revenue_part_facts`. Reading them (design: docs/designs/backlog-472-se
    filers tag segment revenue since ASU 2023-07) or OperatingSegmentsExcludingIntersegment-
    Elimination (sales to outside customers, Caterpillar); a member filed in several forms is
    read one-axis first, then outside sales, then OperatingSegments (#680 item 6). Every other
-   axis or pair is left out, and listed.
+   axis or pair is left out, and listed. A segment filed only as two pairs with the regions
+   US and NonUs, which split the world in two, is read as their sum (Exxon, #708 item 1).
 2. For each axis and period, the newest filing as of `as_of` that reports any member on it wins,
    and all its members and its total come from that one filing (a recast replaces the split).
 3. In that filing, the split's tag is the revenue tag with the most members on the axis (ties:
@@ -79,6 +80,9 @@ OPERATING_SEGMENTS = ("ConsolidationItems", "OperatingSegments")
 # a segment's sales to outside customers, the figure that adds up to revenue (#680 item 6)
 OUTSIDE_SALES = ("ConsolidationItems", "OperatingSegmentsExcludingIntersegmentElimination")
 SEGMENT_SUMS = {OPERATING_SEGMENTS[1], OUTSIDE_SALES[1]}  # not reconciling items
+# two region members that together are the whole world by their definitions: srt:NonUsMember
+# is every country but the United States (#708 item 1)
+REGION_HALVES = ("NonUs", "US")
 LABEL_DAYS = 7  # FSN dates are rounded to the nearest month end
 MAX_MEMBERS = 20  # the split search tries every subset: 2^20 sums at most
 MAX_ITEMS = 12  # item roles try every subset per item: 12 x 2^11 sums at most (#703 item 5)
@@ -226,6 +230,19 @@ def shown_axis(text: str) -> tuple[str, str] | None:
     return None
 
 
+def region_half(text: str) -> tuple[str, str, str] | None:
+    """(axis, member, region) for a segment × region row whose region is US or NonUs (#708
+    item 1); None for any other row. Such a row can complete its segment with the other half."""
+    pairs = parse_segments(text)
+    if len(pairs) != 2:
+        return None
+    regions = [m for a, m in pairs if a == "Geographical" and m in REGION_HALVES]
+    others = [(a, m) for a, m in pairs if a != "Geographical"]
+    if len(regions) != 1 or len(others) != 1 or AXES.get(others[0][0], ("",))[0] != "segment":
+        return None
+    return others[0][0], others[0][1], regions[0]
+
+
 def row_form(text: str) -> int:
     """How a member's row is read when a filing gives it more than once (#680 item 6): 0 the
     one-axis row, 1 the outside-sales pair, 2 the `OperatingSegments` pair (which may include
@@ -234,6 +251,9 @@ def row_form(text: str) -> int:
     if len(pairs) == 1:
         return 0
     return 1 if OUTSIDE_SALES in pairs else 2
+
+
+SUMMED_FORM = 3  # a segment read as the sum of its NonUs and US pairs, last of all (#708 item 1)
 
 
 # -- the split ----------------------------------------------------------------------------------
@@ -352,6 +372,34 @@ class Row:
 AMENDS = {"10-K/A": "10-K", "10-Q/A": "10-Q"}
 
 
+def _halves(rows: Iterable[Row], axis: str, accession: str) -> dict[str, dict[str, tuple]]:
+    """Per tag, the segments one filing gives as both halves (#708 item 1): member -> (NonUs
+    row, US row). A segment with one half only, or a half filed twice, is not completed."""
+    found: dict[tuple[str, str], dict[str, list[Row]]] = defaultdict(lambda: defaultdict(list))
+    for r in rows:
+        if r.accession_no != accession or not r.segments:
+            continue
+        half = region_half(r.segments)
+        if half is not None and half[0] == axis:
+            found[(r.xbrl_concept, half[1])][half[2]].append(r)
+    out: dict[str, dict[str, tuple]] = defaultdict(dict)
+    for (tag, member), got in found.items():
+        if all(len(got.get(region, [])) == 1 for region in REGION_HALVES):
+            out[tag][member] = tuple(got[region][0] for region in REGION_HALVES)
+    return out
+
+
+def _sum_of_halves(halves: tuple, axis: str, member: str) -> Row:
+    """One row for a segment read as the sum of its two halves, in the halves' filing."""
+    known = [h.decimals for h in halves if h.decimals is not None]
+    return replace(
+        halves[0],
+        segments=f"{axis}={member};",
+        value=sum(h.value for h in halves),
+        decimals=min(known) if known else None,
+    )
+
+
 def _tiered(rows: list[Row]) -> list[Row]:
     """The rows, with `tier` 1 on an amendment filed the same day as the original it amends
     (#714 item 2). Warren keeps no filing time, and accession numbers need not follow it, so
@@ -449,6 +497,8 @@ class AxisView:
     items_dropped: list[str] = field(default_factory=list)
     # some member was read from its outside-sales pair, net of sales to other segments
     outside_sales: bool = False
+    # members read as the sum of their two halves: member -> (NonUs row, US row) (#708 item 1)
+    summed: dict[str, tuple] = field(default_factory=dict)
 
 
 def _company_ciks(conn: sqlite3.Connection, ticker: str) -> tuple[str, list[str]]:
@@ -601,6 +651,13 @@ def _filing_view(rows: list[Row], axis: str, accession: str) -> AxisView:
         if shown is None or shown[0] != axis:
             continue
         forms[r.xbrl_concept][shown[1]][row_form(r.segments)] = r
+    # a segment the filing gives in no other form, only as NonUs plus US (#708 item 1)
+    summed: dict[str, dict[str, tuple]] = defaultdict(dict)
+    for tag, halves_of in _halves(rows, axis, accession).items():
+        for member, halves in halves_of.items():
+            if not forms[tag].get(member):
+                forms[tag][member][SUMMED_FORM] = _sum_of_halves(halves, axis, member)
+                summed[tag][member] = halves
     eliminated = {  # a member's sales to other segments, filed as its own pair (negative)
         (r.xbrl_concept, m): r.value
         for r in rows
@@ -654,6 +711,7 @@ def _filing_view(rows: list[Row], axis: str, accession: str) -> AxisView:
         items={name: r.value for name, r in items.items()},
         items_decimals=min(item_decimals) if item_decimals else None,
         outside_sales=any(min(got) == 1 for got in forms[tag].values()),
+        summed=dict(summed[tag]),
         unread_members=sorted(
             {
                 m
@@ -690,10 +748,18 @@ def _reconciling_items(rows: list[Row], axis: str, accession: str, tag: str) -> 
 def _filings_on_axis(rows: list[Row], axis: str) -> list[Row]:
     """One row per filing that reports a member on `axis`, oldest first (`_order`)."""
     seen: dict[str, Row] = {}
+    halves: dict[str, Row] = {}
     for r in rows:
         shown = shown_axis(r.segments) if r.segments else None
         if shown is not None and shown[0] == axis and r.accession_no not in seen:
             seen[r.accession_no] = r
+        half = region_half(r.segments) if r.segments else None
+        if half is not None and half[0] == axis and r.accession_no not in halves:
+            halves[r.accession_no] = r
+    # a filing that gives a segment only as both halves reports on the axis too (#708 item 1)
+    for accession, r in halves.items():
+        if accession not in seen and _halves(rows, axis, accession):
+            seen[accession] = r
     return sorted(seen.values(), key=_order)
 
 
@@ -1088,11 +1154,23 @@ def _member_parts(view: AxisView, member: str, fiscal_year: int, company_cik: st
             "period": _label(fiscal_year, fp),
             "sign": 1 if fp == "FY" else -1,
             "value": source.members[member],
+            "summed_from": _summed_from(source, member),
             "tag": source.tag,
             "filing": _filing_dict(source.filing, company_cik),
             "first_filing": _filing_dict(source.first_filing, company_cik),
         }
         for fp, source in view.sources
+    ]
+
+
+def _summed_from(view: AxisView, member: str) -> list[dict] | None:
+    """The two halves a segment was read from, NonUs then US (#708 item 1); None otherwise."""
+    halves = view.summed.get(member)
+    if halves is None:
+        return None
+    return [
+        {"axis": "Geographical", "member": region, "value": h.value, "decimals": h.decimals}
+        for region, h in zip(REGION_HALVES, halves, strict=True)
     ]
 
 
@@ -1237,6 +1315,7 @@ def _axis_dict(
                 "derived_from": (
                     _member_parts(view, name, fiscal_year, company_cik) if view.sources else None
                 ),
+                "summed_from": _summed_from(view, name),
                 "in_split": name in inside,
                 "subtotal_of": subtotal,
                 "subtotal_check": (
@@ -1351,8 +1430,9 @@ def _axis_dict(
     }
 
 
-def _left_out(rows: list[Row]) -> list[str]:
-    """The axes and pairs not shown, in the newest filing that reports the period."""
+def _left_out(rows: list[Row], used: set[tuple[str, str]] = frozenset()) -> list[str]:
+    """The axes and pairs not shown, in the newest filing that reports the period. `used`:
+    (accession, segments) of the halves a shown segment was summed from (#708 item 1)."""
     if not rows:
         return []
     newest = max(rows, key=_order).accession_no
@@ -1360,7 +1440,10 @@ def _left_out(rows: list[Row]) -> list[str]:
         {
             r.segments
             for r in rows
-            if r.accession_no == newest and r.segments and shown_axis(r.segments) is None
+            if r.accession_no == newest
+            and r.segments
+            and shown_axis(r.segments) is None
+            and (r.accession_no, r.segments) not in used
         }
     )
 
@@ -1391,6 +1474,7 @@ def _period_dict(
 ) -> dict:
     mine = _in_period(rows, period)
     axes, notes = [], []
+    used: set[tuple[str, str]] = set()
     history = {} if history is None else history
     for axis in AXES:
         view = axis_view(mine, axis)
@@ -1412,6 +1496,7 @@ def _period_dict(
                 notes.append({"code": code, "params": {"axis": axis}})
                 continue
         if view is not None:
+            used |= {(h.accession_no, h.segments) for hs in view.summed.values() for h in hs}
             newest = None
             if view.derived:
                 on_axis = _filings_on_axis(rows, axis)
@@ -1431,7 +1516,7 @@ def _period_dict(
         "currency": "USD",
         "revenue": period.revenue,
         "axes": axes,
-        "left_out": _left_out(mine),
+        "left_out": _left_out(mine, used),
         "not_read": _not_read(mine, list(skips), period),
         "notes": notes,
     }
