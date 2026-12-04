@@ -1,6 +1,7 @@
 """Revenue by product, segment and region (backlog #472): loading, axes, the split, Q4, reads."""
 
 import calendar
+from dataclasses import replace
 from datetime import UTC, date, datetime
 
 import pytest
@@ -2036,11 +2037,15 @@ def test_the_new_change_codes_are_catalogued():
 # -- #700 item 2: renames folded in filing order ---------------------------------------------------
 
 
-def _relabel(filed: str, before: dict, after: dict, acc: str | None = None) -> rp.Step:
+def _relabel(
+    filed: str, before: dict, after: dict, acc: str | None = None, tier: int = 0
+) -> rp.Step:
     """One relabel step: a filing whose split renames members of `before` to `after`."""
     from types import SimpleNamespace
 
-    filing = SimpleNamespace(filed_at=date.fromisoformat(filed), accession_no=acc or filed)
+    filing = SimpleNamespace(
+        filed_at=date.fromisoformat(filed), accession_no=acc or filed, tier=tier
+    )
     view = SimpleNamespace(members=after, decimals=0)
     was = SimpleNamespace(members=before, decimals=0)
     return rp.Step(filing, view, True, False, was)
@@ -2320,7 +2325,8 @@ def test_rename_conflicts_are_exactly_the_dropped_relabels(filings, order):
     sigma = dict(zip("ABCDE", order, strict=True))
     renamed = sorted((d, sorted(sigma[n] for n in g)) for d, g in conflicts)
     assert sorted(rp._rename_conflicts(histories(sigma))) == renamed
-    for day, relabels in rp._relabels(plain).items():
+    for (day, tier), relabels in rp._relabels(plain).items():
+        assert tier == 0  # no amendments here (#714 item 2)
         groups = [set(g) for d, g in conflicts if d == day]
         names = [n for g in groups for n in g]
         assert len(names) == len(set(names))  # groups are disjoint
@@ -2342,3 +2348,108 @@ def test_rename_conflicts_are_exactly_the_dropped_relabels(filings, order):
         # no name an applied relabel renames is in a conflict (#711's one-pass rule); its new
         # name may be, as two old names relabelled to one are kept
         assert not set(kept) & set(names)
+
+
+# -- #714 item 2: a same-day amendment comes after its original ---------------------------------
+
+
+def _filed_split(acc, members, *, form="10-K", filed="2024-11-01", end="2024-09-30", cik=CIK):
+    total = sum(members.values())
+    return [
+        replace(row(acc, "", total, end=end, filed=filed, form=form), cik=cik),
+        *(
+            replace(row(acc, f"BusinessSegments={m};", v, end=end, filed=filed, form=form), cik=cik)
+            for m, v in members.items()
+        ),
+    ]
+
+
+def _renames_of(rows):
+    return rp._renames([rp._history(rp._tiered(rows), "BusinessSegments")])
+
+
+YEAR_BEFORE = _filed_split("a", {"A": 60, "B": 40}, filed="2023-11-01")
+
+
+@pytest.mark.parametrize("accs", [("k-1", "k-2"), ("k-2", "k-1")])
+def test_a_same_day_amendment_reverting_a_relabel_wins_whatever_the_accession(accs):
+    # the 10-K misnames A as X; its 10-K/A the same day corrects it back to A
+    original, amendment = accs
+    rows = [
+        *YEAR_BEFORE,
+        *_filed_split(original, {"X": 60, "B": 40}),
+        *_filed_split(amendment, {"A": 60, "B": 40}, form="10-K/A"),
+    ]
+    tiered = rp._tiered(rows)
+    assert len(tiered) == len(rows)
+    assert [r.accession_no for r in tiered] == [r.accession_no for r in rows]
+    assert {r.accession_no for r in tiered if r.tier} == {amendment}
+    assert _renames_of(rows) == {"X": "A"}
+    assert axis_view(tiered, "BusinessSegments").filing.accession_no == amendment
+    # without the order (before #714 item 2) the answer hung on the accession numbers: the
+    # amendment read last gave X -> A beside A -> X, dropped as a clash; read first, A -> X
+    flat = [replace(r, tier=0) for r in tiered]
+    before = {} if amendment > original else {"A": "X"}
+    assert rp._renames([rp._history(flat, "BusinessSegments")]) == before
+
+
+def test_a_same_day_amendment_relabel_follows_the_original():
+    # the 10-K renames A -> X; the same-day 10-K/A renames X -> Y: a chain in order, not a clash
+    rows = [
+        *YEAR_BEFORE,
+        *_filed_split("k-2", {"X": 60, "B": 40}),
+        *_filed_split("k-1", {"Y": 60, "B": 40}, form="10-K/A"),
+    ]
+    assert _renames_of(rows) == {"A": "Y", "X": "Y"}
+
+
+@pytest.mark.parametrize(
+    "extra",
+    [
+        # an amendment of last year's 10-K (another own period) the same day
+        _filed_split("old-a", {"X": 60, "B": 40}, form="10-K/A", end="2023-09-30"),
+        # a second original the same day
+        _filed_split("q", {"X": 60, "B": 40}, form="10-Q", end="2024-06-30"),
+        # a 10-Q/A beside the 10-K
+        _filed_split("qa", {"X": 60, "B": 40}, form="10-Q/A"),
+        # an amendment under the company's other CIK (analyst 1: XOM's successor CIK)
+        _filed_split("other", {"X": 60, "B": 40}, form="10-K/A", cik="0002115436"),
+    ],
+)
+def test_any_other_same_day_mix_stays_one_group(extra):
+    rows = [
+        *YEAR_BEFORE,
+        *_filed_split("k-2", {"X": 60, "B": 40}),
+        *_filed_split("k-1", {"A": 60, "B": 40}, form="10-K/A"),
+        *extra,
+    ]
+    assert not any(r.tier for r in rp._tiered(rows))
+
+
+def test_an_amendment_alone_or_on_another_day_is_not_tiered():
+    rows = [*YEAR_BEFORE, *_filed_split("k", {"A": 60, "B": 40}, form="10-K/A")]
+    assert not any(r.tier for r in rp._tiered(rows))
+    later = [
+        *_filed_split("k", {"A": 60, "B": 40}),
+        *_filed_split("ka", {"A": 60, "B": 40}, form="10-K/A", filed="2024-11-02"),
+    ]
+    assert not any(r.tier for r in rp._tiered(later))
+
+
+@given(
+    accs=st.lists(st.sampled_from(["0001-1", "0001-2", "0001-3", "0002-1"]), min_size=3,
+                  max_size=3, unique=True),
+    amend=st.booleans(),
+)  # fmt: skip
+def test_tiers_and_renames_do_not_depend_on_accession_numbers(accs, amend):
+    # professor: the tier only refines the order; without an amendment every row is tier 0
+    a, k, ka = accs
+    rows = [
+        *_filed_split(a, {"A": 60, "B": 40}, filed="2023-11-01"),
+        *_filed_split(k, {"X": 60, "B": 40}),
+        *_filed_split(ka, {"A": 60, "B": 40}, form="10-K/A" if amend else "10-K", end="2024-09-30"),
+    ]
+    tiered = rp._tiered(rows)
+    assert {r.accession_no for r in tiered if r.tier} == ({ka} if amend else set())
+    if amend:  # two same-day originals stay ordered by accession number, as before
+        assert _renames_of(rows) == {"X": "A"}
