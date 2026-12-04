@@ -2,7 +2,7 @@
 
 Issue: https://github.com/sonderbot-ar/warren/issues/727 (items 1–3, from the review of PR #726) · Branch `backlog-727-member-spellings` · Version v0.10.93 when merged.
 
-Status: In review (dec.04.2026). PR #731; gatekeeper GO; follow-ups #732.
+Status: Done (dec.04.2026). Merged as v0.10.93 (PR #731, merge `3da3048`); gatekeeper GO; CI green after pinning `opentelemetry-api` 1.45.0 (1.46.0, released the same day, broke FastAPI's telemetry in the app's tests). Follow-ups #732.
 
 ## Problem
 
