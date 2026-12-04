@@ -2,7 +2,7 @@
 
 Issue: https://github.com/sonderbot-ar/warren/issues/727 (items 1–3, from the review of PR #726) · Branch `backlog-727-member-spellings` · Version v0.10.93 when merged.
 
-Status: In progress (dec.04.2026). Steps 0–3 built; PR next.
+Status: In review (dec.04.2026). PR #731; gatekeeper GO; follow-ups #732.
 
 ## Problem
 
