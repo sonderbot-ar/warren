@@ -766,6 +766,30 @@ def _filings_on_axis(rows: list[Row], axis: str) -> list[Row]:
     return sorted(seen.values(), key=_order)
 
 
+def _own_period_rows(rows: list[Row], axis: str, accession: str) -> list[Row]:
+    """One filing's rows for the newest period it reports on `axis` (#722 item 1). A filing
+    repeats earlier periods as comparatives, so a split read from all its rows would mix
+    periods: a member filed only for last year would join this year's members."""
+    on_axis = [
+        (r.period_end, r.quarters)
+        for r in rows
+        if r.accession_no == accession
+        and r.segments
+        and (
+            (shown_axis(r.segments) or ("",))[0] == axis
+            or (region_half(r.segments) or ("",))[0] == axis
+        )
+    ]
+    if not on_axis:
+        return []
+    end, quarters = max(on_axis)
+    return [
+        r
+        for r in rows
+        if r.accession_no == accession and r.period_end == end and r.quarters == quarters
+    ]
+
+
 def axis_view(rows: list[Row], axis: str) -> AxisView | None:
     """The newest filing's split on `axis` among a period's rows (rule 2), or None."""
     filings = _filings_on_axis(rows, axis)
@@ -1388,6 +1412,7 @@ def _axis_dict(
                 "params": {"tag": view.tag, "total": view.total, "revenue": revenue},
             }
         )
+    intersegment = _include_intersegment(view, inside, split is not None, chosen, roles)
     return {
         "axis": view.axis,
         "qualified_axis": qualified,
@@ -1404,9 +1429,9 @@ def _axis_dict(
         "gap": gap,
         "reconciled": reconciled,
         "outside_sales": view.outside_sales,
-        "members_include_intersegment": _include_intersegment(
-            view, inside, split is not None, chosen, roles
-        ),
+        "members_include_intersegment": intersegment[0],
+        "intersegment_evidence": intersegment[1],
+        "intersegment_evidence_name": intersegment[2],
         "reconciling_items": [
             {
                 "item": i,
@@ -1441,24 +1466,51 @@ def _axis_dict(
     }
 
 
+INTERSEGMENT_EVIDENCE = (  # #722 item 2: which test set `members_include_intersegment`
+    "outside_sales",  # false: the members are sales to outside customers, as filed
+    "no_elimination",  # false: the members add up to the total with no elimination among them
+    "intersegment_elimination_member",  # true: they add up with an IntersegmentElimination member
+    "elimination_member",  # true: they add up with another "...Elimination..." member
+    "intersegment_elimination_item",  # true: an IntersegmentElimination item closes the gap
+    "other_elimination_item",  # true: another reconciling item named "...Elimination..." does
+)
+
+
 def _include_intersegment(
     view: AxisView, in_split: Iterable[str], adds_up: bool, chosen: list[str], roles: dict[str, str]
-) -> bool | None:
-    """Whether a segment axis's members include sales to other segments (#708 item 1): true
-    when the filing's own elimination item closes the gap, false when the members are outside
-    sales or add up to the total with no elimination among them; None when not known, and for
-    other axes. An elimination is any item or member whose filed name holds "Elimination"."""
+) -> tuple[bool | None, str | None, str | None]:
+    """Whether a segment axis's members include sales to other segments (#708 item 1), which
+    test said so and the filed name it rests on (#722 item 2, `INTERSEGMENT_EVIDENCE`).
+
+    True when the filing's own elimination closes the gap or sits in the split: a member or
+    item named `IntersegmentElimination` first (it names sales between segments), then any
+    whose filed name holds "Elimination" (eliminations of any kind, such as Coca-Cola's
+    `ConsolidationEliminations` item or `Eliminations` member, or a line mixing corporate items
+    and eliminations). Names are compared as filed, without a namespace: the FSN text carries
+    none. False when the members are outside sales or add up with no elimination among them;
+    (None, None, None) when not known, and for other axes. Only the axis's own members and its
+    one-axis `ConsolidationItems` items are looked at, so an elimination filed on another axis
+    cannot set it."""
     if AXES[view.axis][0] != "segment":
-        return None
+        return None, None, None
     if view.outside_sales:
-        return False
+        return False, "outside_sales", None
     if adds_up:
-        # an elimination filed as a member of the axis (Coca-Cola's) nets the others' sales
-        # to one another inside the split, so the other members are gross
-        return any(ELIMINATION in m for m in in_split)
-    if any(ELIMINATION in i and roles.get(i) == "reconciling" for i in chosen):
-        return True
-    return None
+        # an elimination filed as a member of the axis nets the others' sales to one another
+        # inside the split, so the other members are gross
+        named = sorted(m for m in in_split if ELIMINATION in m)
+        if INTERSEGMENT in named:
+            return True, "intersegment_elimination_member", INTERSEGMENT
+        if named:
+            return True, "elimination_member", named[0]
+        return False, "no_elimination", None
+    reconciling = sorted(i for i in chosen if roles.get(i) == "reconciling")
+    if INTERSEGMENT in reconciling:
+        return True, "intersegment_elimination_item", INTERSEGMENT
+    named = [i for i in reconciling if ELIMINATION in i]
+    if named:
+        return True, "other_elimination_item", named[0]
+    return None, None, None
 
 
 def _left_out(rows: list[Row], used: set[tuple[str, str]] = frozenset()) -> list[str]:
@@ -1531,7 +1583,9 @@ def _period_dict(
             newest = None
             if view.derived:
                 on_axis = _filings_on_axis(rows, axis)
-                newest = set(_filing_view(rows, axis, on_axis[-1].accession_no).members)
+                accession = on_axis[-1].accession_no
+                own = _own_period_rows(rows, axis, accession)
+                newest = set(_filing_view(own, axis, accession).members)
             others = _others(history, rows, axis, period)
             axes.append(_axis_dict(view, period.revenue, cik, period.fiscal_year, newest, others))
     return {
