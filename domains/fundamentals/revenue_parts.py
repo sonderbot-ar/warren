@@ -766,6 +766,30 @@ def _filings_on_axis(rows: list[Row], axis: str) -> list[Row]:
     return sorted(seen.values(), key=_order)
 
 
+def _own_period_rows(rows: list[Row], axis: str, accession: str) -> list[Row]:
+    """One filing's rows for the newest period it reports on `axis` (#722 item 1). A filing
+    repeats earlier periods as comparatives, so a split read from all its rows would mix
+    periods: a member filed only for last year would join this year's members."""
+    on_axis = [
+        (r.period_end, r.quarters)
+        for r in rows
+        if r.accession_no == accession
+        and r.segments
+        and (
+            (shown_axis(r.segments) or ("",))[0] == axis
+            or (region_half(r.segments) or ("",))[0] == axis
+        )
+    ]
+    if not on_axis:
+        return []
+    end, quarters = max(on_axis)
+    return [
+        r
+        for r in rows
+        if r.accession_no == accession and r.period_end == end and r.quarters == quarters
+    ]
+
+
 def axis_view(rows: list[Row], axis: str) -> AxisView | None:
     """The newest filing's split on `axis` among a period's rows (rule 2), or None."""
     filings = _filings_on_axis(rows, axis)
@@ -1531,7 +1555,9 @@ def _period_dict(
             newest = None
             if view.derived:
                 on_axis = _filings_on_axis(rows, axis)
-                newest = set(_filing_view(rows, axis, on_axis[-1].accession_no).members)
+                accession = on_axis[-1].accession_no
+                own = _own_period_rows(rows, axis, accession)
+                newest = set(_filing_view(own, axis, accession).members)
             others = _others(history, rows, axis, period)
             axes.append(_axis_dict(view, period.revenue, cik, period.fiscal_year, newest, others))
     return {

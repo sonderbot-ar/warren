@@ -652,6 +652,32 @@ def test_read_derives_q4_and_the_series_marks_a_member_change(conn, periods):
     ]
 
 
+def test_the_newest_split_is_read_from_its_own_period_not_its_comparatives(conn, periods):
+    # #722 item 1: a 10-K repeats earlier years; a member filed only for a comparative year
+    # (C, FY2018) is not one of the newest split's members
+    k2020 = {"filed": "2020-10-30"}
+    _store(conn, [
+        *_year(), *(r for q in QUARTERS for r in q),
+        row("k2020", "", 170, end="2020-09-30", **k2020),
+        row("k2020", "BusinessSegments=A;", 110, end="2020-09-30", **k2020),
+        row("k2020", "BusinessSegments=B;", 60, end="2020-09-30", **k2020),
+        row("k2020", "", 160, **k2020),
+        row("k2020", "BusinessSegments=A;", 100, **k2020),
+        row("k2020", "BusinessSegments=B;", 60, **k2020),
+        row("k2020", "", 150, end="2018-09-30", **k2020),
+        row("k2020", "BusinessSegments=A;", 90, end="2018-09-30", **k2020),
+        row("k2020", "BusinessSegments=C;", 60, end="2018-09-30", **k2020),
+    ])  # fmt: skip
+    axis = revenue_parts(conn, "AAPL", 2019, "Q4", "2020-11-30")["axes"][0]
+    assert axis["derived"] and {m["member"] for m in axis["members"]} == {"A", "B"}
+    assert axis["presentation"]["members_match_newest"] is True
+    rows = [*_year("k2020"), row("k2020", "BusinessSegments=C;", 5, end="2018-09-30")]
+    assert {r.segments for r in rp._own_period_rows(rows, "BusinessSegments", "k2020")} == {
+        "", "BusinessSegments=A;", "BusinessSegments=B;",
+    }  # fmt: skip
+    assert rp._own_period_rows(rows, "ProductOrService", "k2020") == []
+
+
 def test_read_says_which_presentation_a_derived_q4_comes_from(conn, periods):
     _store(conn, [*_year(), *(r for q in QUARTERS for r in q)])
     axis = revenue_parts(conn, "AAPL", 2019, "Q4", "2019-12-31")["axes"][0]
