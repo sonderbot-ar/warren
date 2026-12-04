@@ -281,6 +281,22 @@ def test_a_longer_year_carries_the_length_note(make_company):
     assert noted == {"FY2018", "FY2019"}
 
 
+def test_a_year_three_days_longer_carries_the_length_note_too(make_company):
+    def early_2018(tag, row):  # FY2018 starts 3 days early: the edge of the rule (#700)
+        if row.get("start") == "2018-01-01" and row["end"] == "2018-12-31":
+            return {**row, "start": "2017-12-29"}
+        return row
+
+    conn = make_company(early_2018)
+    run_id = run_baseline(conn, "TST", AS_OF, choices=CHOICES, today=AS_OF)
+    answer = inputs_behind(conn, run_id, [("value_per_share", SINGLE)])
+    same = _cell(answer, "revenue_growth").history[0]
+    notes = {p.period: n for p in same.points for n in p.notes if n.code == "period_length_differs"}
+    assert set(notes) == {"FY2018", "FY2019"}
+    assert notes["FY2018"].params == {"days": 368, "prior_days": 365}
+    assert "moved by a few days" in notes["FY2018"].text
+
+
 # -- the reference line (backlog #477) ------------------------------------------------------------
 
 

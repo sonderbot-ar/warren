@@ -1,6 +1,7 @@
 """Revenue by product, segment and region (backlog #472): loading, axes, the split, Q4, reads."""
 
 import calendar
+from dataclasses import replace
 from datetime import UTC, date, datetime
 
 import pytest
@@ -1330,13 +1331,18 @@ def test_a_53_week_year_against_52_says_so(conn, monkeypatch):
     ("previous_start", "noted"),
     [
         ("2017-10-01", False),  # 364 days, as FY2019
-        ("2017-09-25", False),  # 6 days longer: Coca-Cola's Friday quarter ends move this much
+        ("2017-09-30", False),  # 1 day longer: a leap day
+        ("2017-09-29", False),  # 2 days longer
+        ("2017-09-28", True),  # 3 days longer: the edge (#700)
+        ("2017-09-25", True),  # 6 days longer: Coca-Cola's Friday quarter ends move this much
         ("2017-09-24", True),  # 7 days longer: a 53-week year
         ("2017-10-08", True),  # 7 days shorter
     ],
 )
 def test_the_length_rule_is_the_reported_figures_rule(conn, monkeypatch, previous_start, noted):
-    assert LENGTH_NOTE_DAYS == 7
+    # 3 days since #700 (it was 7, which missed Coca-Cola's moved quarter ends): one constant for
+    # the reported figures, the input charts and the revenue-part changes
+    assert LENGTH_NOTE_DAYS == 3
     _years_with_starts(monkeypatch, previous_start)
     _one_table(conn)
     axis, _ = _change(conn)
@@ -1820,3 +1826,630 @@ def test_an_unread_pair_on_the_split_tag_still_makes_members_not_read(conn, peri
     (note,) = _split_notes(axis)
     assert note["params"]["reason"] == "members_not_read"
     assert note["params"]["unread_members"] == ["Upstream"]
+
+
+# -- the year-earlier change of reconciling items (#703 item 9) ---------------------------------
+
+
+def _ko_year(acc, end, filed, *, corporate, filed_corporate=None, elim=-8, extra=None):
+    """A Coca-Cola-like year: gross segments A and B, an elimination and a corporate item.
+    `filed_corporate` files a corporate item that does not match the gap (`items_do_not_match`);
+    `extra` adds one more item."""
+    kw = {"end": end, "filed": filed, "tag": REV}
+    rows = [
+        row(acc, "", 100 + 60 + elim + corporate, **kw),
+        row(acc, f"BusinessSegments=A;{GROSS}", 100, **kw),
+        row(acc, f"BusinessSegments=B;{GROSS}", 60, **kw),
+        row(acc, "ConsolidationItems=ConsolidationEliminations;", elim, **kw),
+        row(
+            acc,
+            "ConsolidationItems=CorporateNonSegment;",
+            corporate if filed_corporate is None else filed_corporate,
+            **kw,
+        ),
+    ]
+    if extra:
+        rows.append(row(acc, f"ConsolidationItems={extra[0]};", extra[1], **kw))
+    return rows
+
+
+def _items(axis):
+    return {i["item"]: i["change"] for i in axis["reconciling_items"]}
+
+
+def test_items_are_compared_with_the_same_items_a_year_earlier(conn, two_years):
+    _store(conn, [
+        *_ko_year("k18", Y18, "2018-10-31", corporate=3, extra=("MaterialReconcilingItems", 9)),
+        *_ko_year("k19", Y19, "2019-10-31", corporate=2, elim=-10),
+    ])  # fmt: skip
+    axis, _ = _change(conn)
+    change = axis["change"]
+    assert axis["reconciled"] is True and change["previous_reconciled"] is True
+    assert _items(axis) == {
+        "ConsolidationEliminations": {
+            "previous_value": -8 * M,
+            "amount": -2 * M,
+            "previous_in_reconciliation": True,
+            "previous_role": "reconciling",
+            "notes": [],
+        },
+        "CorporateNonSegment": {
+            "previous_value": 3 * M,
+            "amount": -1 * M,
+            "previous_in_reconciliation": True,
+            "previous_role": "reconciling",
+            "notes": [],
+        },
+    }
+    # the gap is the items' sum in both years, so its change is theirs
+    assert change["previous_gap"] == -5 * M and axis["gap"] == -8 * M
+    assert change["gap_change"] == -3 * M
+    # the bridge (professor): members' amounts plus reconciled items' amounts = total change
+    members = sum(m["change"]["amount"] for m in axis["members"])
+    items = sum(c["amount"] for c in _items(axis).values())
+    assert members + items == change["total_change"] == -3 * M
+    assert change["removed_items"] == [
+        {"item": "MaterialReconcilingItems", "previous_value": 9 * M}
+    ]
+    assert "reconciled_in_one_year" not in _codes(change)
+    # members untouched: gross segments that do not add up, so no shares that add to one
+    assert not change["parts_add_up"] and "split_not_in_both" in _codes(change)
+
+
+def test_an_item_filed_only_this_year_has_no_change(conn, two_years):
+    _store(conn, [
+        *_ko_year("k18", Y18, "2018-10-31", corporate=3),
+        *_ko_year("k19", Y19, "2019-10-31", corporate=2, extra=("MaterialReconcilingItems", 9)),
+    ])  # fmt: skip
+    axis, _ = _change(conn)
+    items = _items(axis)
+    assert items["MaterialReconcilingItems"] is None
+    assert items["CorporateNonSegment"]["amount"] == -1 * M
+    assert axis["change"]["removed_items"] == []
+
+
+@pytest.mark.parametrize("off_year", ["previous", "current"])
+def test_a_gap_reconciled_in_one_year_only_gets_a_code(conn, two_years, off_year):
+    off = {"filed_corporate": 20}  # the corporate item filed does not close the gap
+    _store(conn, [
+        *_ko_year("k18", Y18, "2018-10-31", corporate=3, **(off if off_year == "previous" else {})),
+        *_ko_year("k19", Y19, "2019-10-31", corporate=6, **(off if off_year == "current" else {})),
+    ])  # fmt: skip
+    axis, _ = _change(conn)
+    change = axis["change"]
+    current = off_year != "current"
+    assert axis["reconciled"] is current and change["previous_reconciled"] is not current
+    (note,) = [n for n in change["notes"] if n["code"] == "reconciled_in_one_year"]
+    assert note["params"] == {
+        "reconciled": current,
+        "previous_reconciled": not current,
+        "reason": "items_do_not_match",
+    }
+    # the items' amounts are still given: they are filed figures on one basis
+    assert _items(axis)["CorporateNonSegment"]["previous_in_reconciliation"] is not current
+
+
+def test_one_year_adding_up_gives_no_reconciled_code(conn, two_years):
+    _store(conn, [
+        *_split("k18", Y18, "2018-10-31", 150, A=80, B=70),
+        *_ko_year("k19", Y19, "2019-10-31", corporate=2),
+    ])  # fmt: skip
+    axis, _ = _change(conn)
+    change = axis["change"]
+    assert change["previous_reconciled"] is None and change["previous_gap"] == 0
+    assert change["gap_change"] == -6 * M
+    assert "reconciled_in_one_year" not in _codes(change)
+    assert "split_not_in_both" in _codes(change)
+    assert all(c is None for c in _items(axis).values())  # no item filed a year earlier
+
+
+def test_a_recast_between_gives_items_their_previous_value_but_no_amount(conn, two_years):
+    q1 = "2018-12-31"
+    _store(conn, [
+        *_ko_year("k18", Y18, "2018-10-31", corporate=3),
+        *_split("q1", q1, "2019-01-30", 40, form="10-Q", quarters=1, A=30, B=10),
+        *_split("q1b", q1, "2019-05-01", 40, form="10-Q", quarters=1, A=20, B=20),
+        *_ko_year("k19", Y19, "2019-10-31", corporate=2),
+    ])  # fmt: skip
+    axis, _ = _change(conn)
+    change = axis["change"]
+    assert "previous_basis_differs" in _codes(change)
+    assert change["previous_gap"] == -5 * M and change["gap_change"] is None
+    assert _items(axis)["CorporateNonSegment"] == {
+        "previous_value": 3 * M,
+        "amount": None,
+        "previous_in_reconciliation": True,
+        "previous_role": "reconciling",
+        "notes": [],
+    }
+
+
+def test_no_year_earlier_leaves_the_items_change_empty(conn, periods):
+    _store(conn, _ko_rows())
+    axis = revenue_parts(conn, "AAPL", 2019, "FY", "2019-12-31")["axes"][0]
+    change = axis["change"]
+    assert _codes(change) == ["no_previous_period"]
+    assert (change["previous_gap"], change["gap_change"], change["previous_reconciled"]) == (
+        None,
+        None,
+        None,
+    )
+    assert change["removed_items"] == [] and all(c is None for c in _items(axis).values())
+
+
+def test_a_sum_or_netted_item_gets_no_amount(conn, two_years):
+    # Caterpillar-like: the intersegment elimination is netted out of outside sales and
+    # EliminationsAndReconcilingItems is the sum of two items; only the corporate item explains
+    # the gap in its own right, so only it gets an amount (analyst)
+    _store(conn, [*_cat_rows("k18", end=Y18, filed="2018-11-05", corporate=-3),
+                  *_cat_rows("k19", end=Y19, filed="2019-11-05")])  # fmt: skip
+    (axis,) = [a for a in revenue_parts(conn, "AAPL", 2019, "FY", "2019-12-31")["axes"]]
+    items = _items(axis)
+    assert items["CorporateNonSegment"]["amount"] == -2 * M
+    for name in ("IntersegmentElimination", "EliminationsAndReconcilingItems"):
+        assert items[name]["amount"] is None
+        assert [n["code"] for n in items[name]["notes"]] == ["item_not_reconciling"]
+    assert items["IntersegmentElimination"]["notes"][0]["params"] == {
+        "role": "netted_in_outside_sales",
+        "previous_role": "netted_in_outside_sales",
+    }
+
+
+def test_a_comparative_item_that_differs_from_its_own_filing_gets_no_amount(conn, two_years):
+    # the year earlier's comparative column in k19 says the corporate item was 3; the year
+    # earlier's own filing said -3 (a sign flipped, as Caterpillar's eliminations once did)
+    k19_prior = _ko_year("k19", Y18, "2019-10-31", corporate=3)
+    _store(conn, [
+        *_ko_year("k18", Y18, "2018-10-31", corporate=3, filed_corporate=-3),
+        *k19_prior,
+        *_ko_year("k19", Y19, "2019-10-31", corporate=2),
+    ])  # fmt: skip
+    axis, _ = _change(conn)
+    assert axis["change"]["same_filing"]
+    corp = _items(axis)["CorporateNonSegment"]
+    assert corp["previous_value"] == 3 * M and corp["amount"] is None
+    (note,) = corp["notes"]
+    assert note["code"] == "previous_item_differs"
+    assert (note["params"]["previous_value"], note["params"]["own_value"]) == (3 * M, -3 * M)
+    assert _items(axis)["ConsolidationEliminations"]["amount"] == 0
+
+
+def test_a_member_that_became_an_item_gives_no_gap_change(conn, two_years):
+    kw = {"end": Y18, "filed": "2018-10-31", "tag": REV}
+    _store(conn, [
+        row("k18", "", 152, **kw),
+        row("k18", f"BusinessSegments=A;{GROSS}", 100, **kw),
+        row("k18", f"BusinessSegments=B;{GROSS}", 60, **kw),
+        row("k18", f"BusinessSegments=Eliminations;{GROSS}", -8, **kw),
+        *_ko_year("k19", Y19, "2019-10-31", corporate=0),
+    ])  # fmt: skip
+    axis, _ = _change(conn)
+    change = axis["change"]
+    assert change["removed"] == ["Eliminations"] and "members_change" in _codes(change)
+    assert change["previous_gap"] == 0 and change["gap_change"] is None
+
+
+def test_the_new_change_codes_are_catalogued():
+    assert "reconciled_in_one_year" in rp.CHANGE_NOTE_CODES
+    assert rp.ITEM_CHANGE_NOTE_CODES == ("item_not_reconciling", "previous_item_differs")
+
+
+# -- #700 item 2: renames folded in filing order ---------------------------------------------------
+
+
+def _relabel(
+    filed: str, before: dict, after: dict, acc: str | None = None, tier: int = 0
+) -> rp.Step:
+    """One relabel step: a filing whose split renames members of `before` to `after`."""
+    from types import SimpleNamespace
+
+    filing = SimpleNamespace(
+        filed_at=date.fromisoformat(filed), accession_no=acc or filed, tier=tier
+    )
+    view = SimpleNamespace(members=after, decimals=0)
+    was = SimpleNamespace(members=before, decimals=0)
+    return rp.Step(filing, view, True, False, was)
+
+
+def test_a_reverted_rename_leaves_the_newest_name():
+    # gatekeeper 1 on PR #699: A -> B, then a later filing renames B back to A
+    history = [
+        _relabel("2024-02-01", {"A": 100.0, "C": 50.0}, {"B": 100.0, "C": 50.0}),
+        _relabel("2025-02-01", {"B": 100.0, "C": 50.0}, {"A": 100.0, "C": 50.0}),
+    ]
+    renames = rp._renames([history])
+    assert renames == {"B": "A"}
+    # the year earlier filed as B and today's A are compared under one name, A
+    assert rp._newest_names(["A", "C"], renames) == {"A": "A", "C": "C"}
+    assert rp._newest_names(["B", "C"], renames) == {"B": "A", "C": "C"}
+    # the order of the parts' histories does not matter, only the filing dates
+    assert rp._renames([history[1:], history[:1]]) == {"B": "A"}
+
+
+def test_a_chain_of_renames_ends_at_the_newest_name():
+    history = [
+        _relabel("2024-02-01", {"A": 100.0, "C": 50.0}, {"B": 100.0, "C": 50.0}),
+        _relabel("2025-02-01", {"B": 100.0, "C": 50.0}, {"D": 100.0, "C": 50.0}),
+    ]
+    assert rp._renames([history]) == {"A": "D", "B": "D"}
+
+
+def test_two_parts_that_disagree_in_one_filing_give_no_rename():
+    # analyst 2, design review of #700
+    one = [_relabel("2024-02-01", {"A": 100.0, "C": 50.0}, {"B": 100.0, "C": 50.0}, "k24")]
+    two = [_relabel("2024-02-01", {"A": 100.0, "C": 50.0}, {"X": 100.0, "C": 50.0}, "k24")]
+    assert rp._renames([one, two]) == {}
+    assert rp._renames([one, one]) == {"A": "B"}  # two parts that agree are one rename
+
+
+_NAMES = st.sampled_from(["A", "B", "C", "D", "E"])
+
+
+@given(
+    relabels=st.lists(st.tuples(_NAMES, _NAMES), max_size=8),
+    names=st.lists(_NAMES, unique=True, max_size=5),
+)
+def test_renames_hold_no_cycle_and_every_rename_kept_back_is_a_clash(relabels, names):
+    # each relabel in its own filing, a year apart; the split keeps one other member, Z
+    history = [
+        _relabel(f"{2010 + i}-02-01", {old: 100.0, "Z": 1.0}, {new: 100.0, "Z": 1.0})
+        for i, (old, new) in enumerate(relabels)
+        if old != new
+    ]
+    renames = rp._renames([history])
+    assert not set(renames.values()) & set(renames)  # no chain, no cycle
+    kept = rp._newest_names(names, renames)
+    in_clash = {n for g in rp._rename_clashes(names, renames).values() for n in g}
+    # every name that keeps its own despite a rename is in a clash note (#696 agreement)
+    assert {n for n in names if renames.get(n, n) != kept[n]} <= in_clash
+
+
+# -- #711 item 1: relabels in one filing that touch one name both ways -----------------------------
+
+
+def test_a_chain_inside_one_filing_gives_no_rename():
+    # gatekeeper 1 on PR #710: X -> Y in one part, Y -> Z in another, same filing
+    one = [_relabel("2024-02-01", {"X": 100.0, "C": 50.0}, {"Y": 100.0, "C": 50.0}, "k24")]
+    two = [_relabel("2024-02-01", {"Y": 70.0, "C": 50.0}, {"Z": 70.0, "C": 50.0}, "k24")]
+    assert rp._renames([one, two]) == {}
+    # the same shape with the names in the other order (Z -> Y, Y -> X) gives the same
+    three = [_relabel("2024-02-01", {"Z": 100.0, "C": 50.0}, {"Y": 100.0, "C": 50.0}, "k24")]
+    four = [_relabel("2024-02-01", {"Y": 70.0, "C": 50.0}, {"X": 70.0, "C": 50.0}, "k24")]
+    assert rp._renames([three, four]) == {}
+
+
+def test_a_swap_inside_one_filing_gives_no_rename_and_keeps_the_others():
+    one = [_relabel("2024-02-01", {"A": 100.0, "E": 9.0}, {"B": 100.0, "F": 9.0}, "k24")]
+    two = [_relabel("2024-02-01", {"B": 70.0, "C": 50.0}, {"A": 70.0, "C": 50.0}, "k24")]
+    assert rp._renames([one, two]) == {"E": "F"}  # E -> F touches neither A nor B
+
+
+def test_relabels_filed_on_one_day_are_one_group():
+    # #711 item 2: a 10-K and a 10-K/A filed the same day are not ordered by accession number
+    first = [_relabel("2024-02-01", {"A": 100.0, "C": 50.0}, {"B": 100.0, "C": 50.0}, "0001-24-9")]
+    then = [_relabel("2024-02-01", {"B": 100.0, "C": 50.0}, {"A": 100.0, "C": 50.0}, "0001-24-1")]
+    assert rp._renames([first + then]) == {}
+    # filings that agree on one day are one rename; a later day still reverts it
+    agree = [_relabel("2024-02-01", {"A": 100.0, "C": 50.0}, {"B": 100.0, "C": 50.0}, "0001-24-1")]
+    later = [_relabel("2025-02-01", {"B": 100.0, "C": 50.0}, {"A": 100.0, "C": 50.0})]
+    assert rp._renames([first, agree]) == {"A": "B"}
+    assert rp._renames([first, agree, later]) == {"B": "A"}
+
+
+_PERMUTATIONS = st.permutations(["A", "B", "C", "D", "E"])
+
+
+@given(
+    filings=st.lists(
+        st.tuples(st.integers(0, 3), st.lists(st.tuples(_NAMES, _NAMES), min_size=1, max_size=4)),
+        max_size=5,
+    ),
+    order=_PERMUTATIONS,
+)
+def test_renames_do_not_depend_on_name_or_part_order(filings, order):
+    # several relabels per filing, each in its own part; filings fall on four possible days, so
+    # two filings often share a day with different accession numbers (#711 item 2)
+    def histories(names: dict[str, str]) -> list[list[rp.Step]]:
+        return [
+            [
+                _relabel(
+                    f"{2010 + day}-02-01",
+                    {names[old]: 100.0 + k, "Z": 1.0},
+                    {names[new]: 100.0 + k, "Z": 1.0},
+                    f"acc-{i}",
+                )
+            ]
+            for i, (day, relabels) in enumerate(filings)
+            for k, (old, new) in enumerate(relabels)
+            if old != new
+        ]
+
+    plain = rp._renames(histories({n: n for n in "ABCDE"}))
+    # the order of the parts (and so of a day's filings) changes nothing
+    assert rp._renames(histories({n: n for n in "ABCDE"})[::-1]) == plain
+    # renaming every name renames the result the same way: spelling never matters
+    sigma = dict(zip("ABCDE", order, strict=True))
+    assert rp._renames(histories(sigma)) == {sigma[r]: sigma[n] for r, n in plain.items()}
+    assert not set(plain.values()) & set(plain)  # no chain, no cycle
+
+
+# -- #714 item 1: a note when a contradictory rename is not applied --------------------------------
+
+
+def _conflict_rows(day_two="2019-01-30"):
+    # X -> Y in one quarter and Y -> X in another: a swap, filed on 2019-01-30 (and `day_two`)
+    return [
+        *_split("q", "2017-12-31", "2018-01-30", 30, form="10-Q", quarters=1, A=20, X=10),
+        *_split("qb", "2017-12-31", "2019-01-30", 30, form="10-Q", quarters=1, A=20, Y=10),
+        *_split("r", "2018-03-31", "2018-04-30", 25, form="10-Q", quarters=1, A=20, Y=5),
+        *_split("rb", "2018-03-31", day_two, 25, form="10-Q", quarters=1, A=20, X=5),
+        *_split("k18", Y18, "2018-10-31", 150, A=80, X=70),
+        *_split("k19", Y19, "2019-10-31", 160, A=100, Y=60),
+    ]  # fmt: skip
+
+
+def test_a_swap_on_one_day_is_named_in_a_conflict_note(conn, two_years):
+    _store(conn, _conflict_rows())
+    axis, members = _change(conn)
+    change = axis["change"]
+    assert [n for n in change["notes"] if n["code"] == "rename_conflict"] == [
+        {"code": "rename_conflict", "params": {"members": ["X", "Y"], "filed_at": "2019-01-30"}}
+    ]
+    # the note changes nothing else: both kept as filed, as members_change says
+    assert change["added"] == ["Y"] and change["removed"] == ["X"] and members["Y"] is None
+    assert "members_change" in _codes(change) and "member_renamed" not in _codes(change)
+    assert "rename_conflict" in rp.CHANGE_NOTE_CODES
+
+
+def test_one_contradiction_repeated_on_two_days_is_one_note(conn, two_years):
+    # analyst 1: later filings repeat the comparatives, so the swap recurs; the newest day names it
+    _store(conn, [
+        *_conflict_rows(),
+        *_split("qc", "2017-12-31", "2019-04-30", 30, form="10-Q", quarters=1, A=20, X=10),
+        *_split("rc", "2018-03-31", "2019-04-30", 25, form="10-Q", quarters=1, A=20, Y=5),
+    ])  # fmt: skip
+    axis, _ = _change(conn)
+    conflict = [n["params"] for n in axis["change"]["notes"] if n["code"] == "rename_conflict"]
+    assert conflict == [{"members": ["X", "Y"], "filed_at": "2019-04-30"}]
+
+
+def test_a_conflict_is_found_under_a_name_renamed_before_it(conn, two_years):
+    # analyst 2: W -> X on its own, then the X <-> Y swap; the year earlier files W
+    rows = [r for r in _conflict_rows() if r.accession_no != "k18"]
+    _store(conn, [
+        *rows,
+        *_split("k18", Y18, "2018-10-31", 150, A=80, W=70),
+        *_split("p", "2017-09-30", "2017-10-30", 30, form="10-Q", quarters=1, A=20, W=10),
+        *_split("pb", "2017-09-30", "2018-02-28", 30, form="10-Q", quarters=1, A=20, X=10),
+    ])  # fmt: skip
+    axis, _ = _change(conn)
+    assert axis["change"]["removed"] == ["W"] and axis["change"]["added"] == ["Y"]
+    conflict = [n["params"] for n in axis["change"]["notes"] if n["code"] == "rename_conflict"]
+    assert conflict == [{"members": ["W", "Y"], "filed_at": "2019-01-30"}]
+
+
+def test_relabels_on_different_days_are_no_conflict(conn, two_years):
+    # the same two relabels on two days fold in date order (#700): Y -> X wins, no note
+    _store(conn, _conflict_rows(day_two="2019-02-28"))
+    axis, _ = _change(conn)
+    assert "rename_conflict" not in _codes(axis["change"])
+
+
+def test_a_later_rename_that_settles_the_names_leaves_no_note(conn, two_years):
+    # a later 10-Q relabels X -> Y on its own: the two years are matched, nothing is removed
+    _store(conn, [
+        *_conflict_rows(),
+        *_split("s", "2018-06-30", "2018-07-30", 25, form="10-Q", quarters=1, A=20, X=5),
+        *_split("sb", "2018-06-30", "2019-07-30", 25, form="10-Q", quarters=1, A=20, Y=5),
+    ])  # fmt: skip
+    axis, _ = _change(conn)
+    assert "rename_conflict" not in _codes(axis["change"])
+    assert axis["change"]["added"] == axis["change"]["removed"] == []
+
+
+def test_no_conflict_note_without_a_name_on_each_side(conn, two_years):
+    # Y is filed on both sides, so only X is removed: nothing new to be the same line
+    _store(conn, [*_conflict_rows(), *_split("k18b", Y18, "2018-11-30", 150, A=80, X=40, Y=30)])
+    axis, _ = _change(conn)
+    assert "X" in axis["change"]["removed"] and not axis["change"]["added"]
+    assert "rename_conflict" not in _codes(axis["change"])
+
+
+def test_rename_conflicts_group_the_dropped_relabels_by_day():
+    swap = [
+        [_relabel("2024-02-01", {"A": 100.0, "E": 9.0}, {"B": 100.0, "F": 9.0}, "k24")],
+        [_relabel("2024-02-01", {"B": 70.0, "C": 50.0}, {"A": 70.0, "C": 50.0}, "k24")],
+    ]
+    assert rp._rename_conflicts(swap) == [(date(2024, 2, 1), ["A", "B"])]  # E -> F applies
+    chain = [
+        [_relabel("2024-02-01", {"X": 100.0, "C": 50.0}, {"Y": 100.0, "C": 50.0}, "k24")],
+        [_relabel("2024-02-01", {"Y": 70.0, "C": 50.0}, {"Z": 70.0, "C": 50.0}, "k24")],
+    ]
+    assert rp._rename_conflicts(chain) == [(date(2024, 2, 1), ["X", "Y", "Z"])]
+    two_ways = [
+        [_relabel("2024-02-01", {"A": 100.0, "C": 50.0}, {"B": 100.0, "C": 50.0}, "k24")],
+        [_relabel("2024-02-01", {"A": 100.0, "C": 50.0}, {"X": 100.0, "C": 50.0}, "k24")],
+    ]
+    assert rp._rename_conflicts(two_ways) == [(date(2024, 2, 1), ["A", "B", "X"])]
+    # two unrelated swaps on one day are two groups (professor 1)
+    other = [
+        [_relabel("2024-02-01", {"C": 30.0, "Q": 1.0}, {"D": 30.0, "Q": 1.0}, "k24")],
+        [_relabel("2024-02-01", {"D": 20.0, "Q": 1.0}, {"C": 20.0, "Q": 1.0}, "k24")],
+    ]
+    assert rp._rename_conflicts(
+        [
+            *swap[1:],
+            *other,
+            [_relabel("2024-02-01", {"A": 100.0, "E": 9.0}, {"B": 100.0, "E": 9.0}, "k24")],
+        ]
+    ) == [
+        (date(2024, 2, 1), ["A", "B"]),
+        (date(2024, 2, 1), ["C", "D"]),
+    ]
+    agree = [two_ways[0], two_ways[0]]
+    assert rp._rename_conflicts(agree) == [] and rp._renames(agree) == {"A": "B"}
+    # a name relabelled two ways is contested: a relabel to it the same day is dropped too
+    back = [_relabel("2024-02-01", {"B": 7.0, "C": 5.0}, {"A": 7.0, "C": 5.0}, "k24")]
+    assert rp._renames([*two_ways, back]) == {}
+    assert rp._rename_conflicts([*two_ways, back]) == [(date(2024, 2, 1), ["A", "B", "X"])]
+
+
+@given(
+    filings=st.lists(
+        st.tuples(st.integers(0, 3), st.lists(st.tuples(_NAMES, _NAMES), min_size=1, max_size=4)),
+        max_size=5,
+    ),
+    order=_PERMUTATIONS,
+)
+def test_rename_conflicts_are_exactly_the_dropped_relabels(filings, order):
+    # the #711 generator: relabels per filing, each in its own part, on four possible days
+    def histories(names: dict[str, str]) -> list[list[rp.Step]]:
+        return [
+            [
+                _relabel(
+                    f"{2010 + day}-02-01",
+                    {names[old]: 100.0 + k, "Z": 1.0},
+                    {names[new]: 100.0 + k, "Z": 1.0},
+                    f"acc-{i}",
+                )
+            ]
+            for i, (day, relabels) in enumerate(filings)
+            for k, (old, new) in enumerate(relabels)
+            if old != new
+        ]
+
+    plain = histories({n: n for n in "ABCDE"})
+    conflicts = rp._rename_conflicts(plain)
+    # the part order and the spelling of names change nothing
+    assert rp._rename_conflicts(plain[::-1]) == conflicts
+    sigma = dict(zip("ABCDE", order, strict=True))
+    renamed = sorted((d, sorted(sigma[n] for n in g)) for d, g in conflicts)
+    assert sorted(rp._rename_conflicts(histories(sigma))) == renamed
+    for (day, tier), relabels in rp._relabels(plain).items():
+        assert tier == 0  # no amendments here (#714 item 2)
+        groups = [set(g) for d, g in conflicts if d == day]
+        names = [n for g in groups for n in g]
+        assert len(names) == len(set(names))  # groups are disjoint
+        # the rule written out apart from the code (professor 2): a relabel applies when its
+        # old name is relabelled one way only and is no target, and its new name is not renamed
+        pairs = {(r, n) for r, ns in relabels.items() for n in ns}
+        targets = {n for _, n in pairs}
+        kept = {r: n for r, n in pairs if len(relabels[r]) == 1 and r not in targets}
+        kept = {r: n for r, n in kept.items() if n not in relabels}
+        assert rp._day_relabels(relabels)[0] == kept
+        dropped = pairs - set(kept.items())
+        # every dropped pair sits inside one group, and every group is joined by dropped pairs
+        assert all(any({r, n} <= g for g in groups) for r, n in dropped)
+        for g in groups:
+            seen, edges = {min(g)}, [p for p in dropped if set(p) <= g]
+            while grow := {x for p in edges if set(p) & seen for x in p} - seen:
+                seen |= grow
+            assert seen == g
+        # no name an applied relabel renames is in a conflict (#711's one-pass rule); its new
+        # name may be, as two old names relabelled to one are kept
+        assert not set(kept) & set(names)
+
+
+# -- #714 item 2: a same-day amendment comes after its original ---------------------------------
+
+
+def _filed_split(acc, members, *, form="10-K", filed="2024-11-01", end="2024-09-30", cik=CIK):
+    total = sum(members.values())
+    return [
+        replace(row(acc, "", total, end=end, filed=filed, form=form), cik=cik),
+        *(
+            replace(row(acc, f"BusinessSegments={m};", v, end=end, filed=filed, form=form), cik=cik)
+            for m, v in members.items()
+        ),
+    ]
+
+
+def _renames_of(rows):
+    return rp._renames([rp._history(rp._tiered(rows), "BusinessSegments")])
+
+
+YEAR_BEFORE = _filed_split("a", {"A": 60, "B": 40}, filed="2023-11-01")
+
+
+@pytest.mark.parametrize("accs", [("k-1", "k-2"), ("k-2", "k-1")])
+def test_a_same_day_amendment_reverting_a_relabel_wins_whatever_the_accession(accs):
+    # the 10-K misnames A as X; its 10-K/A the same day corrects it back to A
+    original, amendment = accs
+    rows = [
+        *YEAR_BEFORE,
+        *_filed_split(original, {"X": 60, "B": 40}),
+        *_filed_split(amendment, {"A": 60, "B": 40}, form="10-K/A"),
+    ]
+    tiered = rp._tiered(rows)
+    assert len(tiered) == len(rows)
+    assert [r.accession_no for r in tiered] == [r.accession_no for r in rows]
+    assert {r.accession_no for r in tiered if r.tier} == {amendment}
+    assert _renames_of(rows) == {"X": "A"}
+    assert axis_view(tiered, "BusinessSegments").filing.accession_no == amendment
+    # without the order (before #714 item 2) the answer hung on the accession numbers: the
+    # amendment read last gave X -> A beside A -> X, dropped as a clash; read first, A -> X
+    flat = [replace(r, tier=0) for r in tiered]
+    before = {} if amendment > original else {"A": "X"}
+    assert rp._renames([rp._history(flat, "BusinessSegments")]) == before
+
+
+def test_a_same_day_amendment_relabel_follows_the_original():
+    # the 10-K renames A -> X; the same-day 10-K/A renames X -> Y: a chain in order, not a clash
+    rows = [
+        *YEAR_BEFORE,
+        *_filed_split("k-2", {"X": 60, "B": 40}),
+        *_filed_split("k-1", {"Y": 60, "B": 40}, form="10-K/A"),
+    ]
+    assert _renames_of(rows) == {"A": "Y", "X": "Y"}
+
+
+@pytest.mark.parametrize(
+    "extra",
+    [
+        # an amendment of last year's 10-K (another own period) the same day
+        _filed_split("old-a", {"X": 60, "B": 40}, form="10-K/A", end="2023-09-30"),
+        # a second original the same day
+        _filed_split("q", {"X": 60, "B": 40}, form="10-Q", end="2024-06-30"),
+        # a 10-Q/A beside the 10-K
+        _filed_split("qa", {"X": 60, "B": 40}, form="10-Q/A"),
+        # an amendment under the company's other CIK (analyst 1: XOM's successor CIK)
+        _filed_split("other", {"X": 60, "B": 40}, form="10-K/A", cik="0002115436"),
+    ],
+)
+def test_any_other_same_day_mix_stays_one_group(extra):
+    rows = [
+        *YEAR_BEFORE,
+        *_filed_split("k-2", {"X": 60, "B": 40}),
+        *_filed_split("k-1", {"A": 60, "B": 40}, form="10-K/A"),
+        *extra,
+    ]
+    assert not any(r.tier for r in rp._tiered(rows))
+
+
+def test_an_amendment_alone_or_on_another_day_is_not_tiered():
+    rows = [*YEAR_BEFORE, *_filed_split("k", {"A": 60, "B": 40}, form="10-K/A")]
+    assert not any(r.tier for r in rp._tiered(rows))
+    later = [
+        *_filed_split("k", {"A": 60, "B": 40}),
+        *_filed_split("ka", {"A": 60, "B": 40}, form="10-K/A", filed="2024-11-02"),
+    ]
+    assert not any(r.tier for r in rp._tiered(later))
+
+
+@given(
+    accs=st.lists(st.sampled_from(["0001-1", "0001-2", "0001-3", "0002-1"]), min_size=3,
+                  max_size=3, unique=True),
+    amend=st.booleans(),
+)  # fmt: skip
+def test_tiers_and_renames_do_not_depend_on_accession_numbers(accs, amend):
+    # professor: the tier only refines the order; without an amendment every row is tier 0
+    a, k, ka = accs
+    rows = [
+        *_filed_split(a, {"A": 60, "B": 40}, filed="2023-11-01"),
+        *_filed_split(k, {"X": 60, "B": 40}),
+        *_filed_split(ka, {"A": 60, "B": 40}, form="10-K/A" if amend else "10-K", end="2024-09-30"),
+    ]
+    tiered = rp._tiered(rows)
+    assert {r.accession_no for r in tiered if r.tier} == ({ka} if amend else set())
+    if amend:  # two same-day originals stay ordered by accession number, as before
+        assert _renames_of(rows) == {"X": "A"}

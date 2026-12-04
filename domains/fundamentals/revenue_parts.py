@@ -45,6 +45,8 @@ filed in `revenue_part_facts`. Reading them (design: docs/designs/backlog-472-se
    `split_not_reconciled` with a reason. A derived quarter's match allows four roundings per
    figure, as its total check does, while the roles keep one, so an item is not called a sum by
    chance (#703). Over 20 members or 12 items, no match is tried and the reason says so.
+   Each item is compared with the same item a year earlier, by name, as an amount only, and a
+   code says when the items close the gap in one of the two years only (#703 item 9).
 
 The arithmetic here is adding and subtracting filed figures, as the facts layer derives its own
 Q4 (`facts._derive`); no model or valuation number is computed.
@@ -342,6 +344,55 @@ class Row:
     segments: str
     value: float
     decimals: int | None
+    # 1: an amendment filed the same day as the one original it amends, so it comes after it
+    # that day (#714 item 2, `_tiered`); 0: every other row
+    tier: int = 0
+
+
+AMENDS = {"10-K/A": "10-K", "10-Q/A": "10-Q"}
+
+
+def _tiered(rows: list[Row]) -> list[Row]:
+    """The rows, with `tier` 1 on an amendment filed the same day as the original it amends
+    (#714 item 2). Warren keeps no filing time, and accession numbers need not follow it, so
+    filings on one day are not ordered (#711), except here: an amendment is always filed after
+    the filing it amends (Exchange Act Rule 12b-15). A filing date is ordered when it holds,
+    across all the company's CIKs, exactly one original (10-K or 10-Q) and every other filing
+    that day amends it: the same CIK, the same form, and the same own period (the latest
+    `period_end` among the filing's rows; the FSN rounds it to a month end alike in both). Any
+    other mix stays one unordered group; two amendments of one original are both tier 1,
+    unordered between them. A filing with no stored row (a 10-K/A adding only Part III) is not
+    seen, and does not stop the order."""
+    own: dict[str, date] = {}
+    form: dict[str, str] = {}
+    cik: dict[str, str] = {}
+    day: dict[date, set[str]] = defaultdict(set)
+    for r in rows:
+        own[r.accession_no] = max(own.get(r.accession_no, r.period_end), r.period_end)
+        form[r.accession_no] = r.form
+        cik[r.accession_no] = r.cik
+        day[r.filed_at].add(r.accession_no)
+    later: set[str] = set()
+    for filings in day.values():
+        originals = [a for a in filings if form[a] not in AMENDS]
+        if len(filings) < 2 or len(originals) != 1:
+            continue
+        (original,) = originals
+        others = filings - {original}
+        if all(
+            AMENDS[form[a]] == form[original]
+            and own[a] == own[original]
+            and cik[a] == cik[original]
+            for a in others
+        ):
+            later |= others
+    return [replace(r, tier=1) if r.accession_no in later else r for r in rows]
+
+
+def _order(r: Row) -> tuple[date, int, str]:
+    """Filing order: by day, then a same-day amendment after its original (`_tiered`); the
+    accession number only breaks a tie nothing else orders."""
+    return (r.filed_at, r.tier, r.accession_no)
 
 
 @dataclass(frozen=True)
@@ -428,27 +479,31 @@ def warren_periods(conn: sqlite3.Connection, cik: str, as_of: date) -> list[Peri
 
 
 def _rows(conn: sqlite3.Connection, ciks: list[str], as_of: date) -> list[Row]:
+    """The companies' revenue-part rows filed on or before `as_of`, tiered (`_tiered`). All of
+    a filing's rows share its date, so a row's tier does not depend on `as_of`."""
     marks = ",".join("?" * len(ciks))
-    return [
-        Row(
-            r[0],
-            r[1],
-            r[2],
-            date.fromisoformat(r[3]),
-            r[4],
-            date.fromisoformat(r[5]),
-            r[6],
-            r[7],
-            r[8],
-            r[9],
-        )
-        for r in conn.execute(
-            "SELECT cik, accession_no, form, filed_at, xbrl_concept, period_end, quarters, "
-            "segments, value, decimals FROM revenue_part_facts "
-            f"WHERE cik IN ({marks}) AND filed_at <= ?",
-            [*ciks, as_of.isoformat()],
-        )
-    ]
+    return _tiered(
+        [
+            Row(
+                r[0],
+                r[1],
+                r[2],
+                date.fromisoformat(r[3]),
+                r[4],
+                date.fromisoformat(r[5]),
+                r[6],
+                r[7],
+                r[8],
+                r[9],
+            )
+            for r in conn.execute(
+                "SELECT cik, accession_no, form, filed_at, xbrl_concept, period_end, quarters, "
+                "segments, value, decimals FROM revenue_part_facts "
+                f"WHERE cik IN ({marks}) AND filed_at <= ?",
+                [*ciks, as_of.isoformat()],
+            )
+        ]
+    )
 
 
 @dataclass(frozen=True)
@@ -480,17 +535,18 @@ def _skips(conn: sqlite3.Connection, ciks: list[str], as_of: date) -> list[Skip]
 
 def _not_read(mine: list[Row], skips: list[Skip], period: Period) -> dict:
     """Facts with unknown axes in the newest filing that reports the period, the filing
-    `left_out` reads (or the newest that gave only such facts)."""
+    `left_out` reads (or the newest that gave only such facts). Skipped facts carry no form,
+    so a skip-only day keeps the accession-number order (#714 item 2)."""
     window = timedelta(days=LABEL_DAYS)
     own = [
         k
         for k in skips
         if k.quarters == period.quarters and abs(k.period_end - period.period_end) <= window
     ]
-    filings = [(r.filed_at, r.accession_no) for r in mine] or [
-        (k.filed_at, k.accession_no) for k in own
+    filings = [(r.filed_at, r.tier, r.accession_no) for r in mine] or [
+        (k.filed_at, 0, k.accession_no) for k in own
     ]
-    newest = max(filings)[1] if filings else None
+    newest = max(filings)[2] if filings else None
     return {
         "unknown_dimension_rows": sum(
             k.rows for k in own if k.accession_no == newest and k.reason == "unknown_dimensions"
@@ -632,13 +688,13 @@ def _reconciling_items(rows: list[Row], axis: str, accession: str, tag: str) -> 
 
 
 def _filings_on_axis(rows: list[Row], axis: str) -> list[Row]:
-    """One row per filing that reports a member on `axis`, oldest first."""
+    """One row per filing that reports a member on `axis`, oldest first (`_order`)."""
     seen: dict[str, Row] = {}
     for r in rows:
         shown = shown_axis(r.segments) if r.segments else None
         if shown is not None and shown[0] == axis and r.accession_no not in seen:
             seen[r.accession_no] = r
-    return sorted(seen.values(), key=lambda r: (r.filed_at, r.accession_no))
+    return sorted(seen.values(), key=_order)
 
 
 def axis_view(rows: list[Row], axis: str) -> AxisView | None:
@@ -744,11 +800,13 @@ def _history(rows: list[Row], axis: str) -> list[Step]:
     return out
 
 
-def _renames(histories: list[list[Step]]) -> dict[str, str]:
-    """Members renamed in a relabel: in one part, a member dropped and one added with the same
-    value within rounding, the only such pair for both (Caterpillar's Machinery, Energy and
-    Transportation became Machinery, Power and Energy in 2026). Old name -> newest name."""
-    found: dict[str, str] = {}
+def _relabels(histories: list[list[Step]]) -> dict[tuple[date, int], dict[str, set[str]]]:
+    """The relabels in the parts' histories, by filing day and tier (`_tiered`: a same-day
+    amendment's relabels come after its original's, #714 item 2): old name -> the new names it
+    was relabelled to then. A relabel is, in one part, a member dropped and one added with the
+    same value within rounding, the only such pair for both, never a zero, and never inside a
+    recast (a change that moved a value)."""
+    by_day: dict[tuple[date, int], dict[str, set[str]]] = defaultdict(lambda: defaultdict(set))
     for h in histories:
         for step in h:
             if not step.changed or step.moved:
@@ -756,6 +814,7 @@ def _renames(histories: list[list[Step]]) -> dict[str, str]:
             old, new = step.before.members, step.view.members
             half = max(_unit(step.before.decimals), _unit(step.view.decimals))
             removed, added = set(old) - set(new), set(new) - set(old)
+            key = (step.filing.filed_at, step.filing.tier)
             for r in removed:
                 if abs(old[r]) <= half:
                     continue  # a zero is no evidence of a rename
@@ -763,14 +822,67 @@ def _renames(histories: list[list[Step]]) -> dict[str, str]:
                 if len(match) == 1 and [
                     x for x in removed if abs(old[x] - new[match[0]]) <= half
                 ] == [r]:
-                    found[r] = match[0]
-    out = {}
-    for r in found:
-        name, seen = r, {r}
-        while name in found and found[name] not in seen:
-            name = found[name]
-            seen.add(name)
-        out[r] = name
+                    by_day[key][r].add(match[0])
+    return by_day
+
+
+def _day_relabels(day: dict[str, set[str]]) -> tuple[dict[str, str], list[tuple[str, str]]]:
+    """One day's relabels split into those `_renames` applies and those it drops (#711): a name
+    relabelled two ways, and every relabel touching a name both renamed and a rename target.
+    Each relabel is judged against all the day's relabels, the two-ways ones included (#714:
+    A -> B and A -> C beside B -> A leave no rename, not B -> A)."""
+    targets = {n for ns in day.values() for n in ns}
+    pairs = [(r, n) for r, ns in sorted(day.items()) for n in sorted(ns)]
+    kept = {r: n for r, n in pairs if len(day[r]) == 1 and r not in targets and n not in day}
+    return kept, [(r, n) for r, n in pairs if kept.get(r) != n]
+
+
+def _renames(histories: list[list[Step]]) -> dict[str, str]:
+    """Members renamed in a relabel (`_relabels`; Caterpillar's Machinery, Energy and
+    Transportation became Machinery, Power and Energy in 2026). Old name -> newest name.
+
+    Relabels are folded in filing order (#700), so a rename a later filing reverts (A -> B,
+    then B -> A) leaves {B: A}: the map never holds a cycle or a chain, and no newest name is
+    itself renamed. Relabels filed on one day are one group (#711): Warren stores no filing
+    time, and accession numbers need not follow it, so filings on one day are not ordered
+    against each other, except that an amendment comes after the same-day original it amends
+    (#714 item 2, `_tiered`): its relabels are the next group. Within a group, two parts that
+    relabel one name differently are no evidence, and neither is a name both renamed and a
+    rename target (X -> Y beside Y -> Z, or a swap A -> B beside B -> A): the result would
+    depend on which relabel is read first, so every relabel that touches such a name is
+    dropped (`_rename_conflicts` names them).
+    The rule is one pass over all the day's relabels, each judged against all of them, the
+    ones relabelled two ways included (#714). Two old names relabelled to one new name on one
+    day are kept (the result does not depend on order); a view that files both shows them as
+    filed, with `rename_clash`."""
+    by_day = _relabels(histories)
+    newest: dict[str, str] = {}
+    for key in sorted(by_day):
+        relabels, _ = _day_relabels(by_day[key])
+        for r, n in relabels.items():
+            for name, now in list(newest.items()):
+                if now == r:
+                    newest[name] = n
+            newest[r] = n
+            newest.pop(n, None)  # the newest name is its own
+    return {r: n for r, n in newest.items() if r != n}
+
+
+def _rename_conflicts(histories: list[list[Step]]) -> list[tuple[date, list[str]]]:
+    """The relabels `_renames` drops as contradictory (#714), as groups of the names they
+    connect, per filing day and tier (`_relabels`): a swap A <-> B is one group, a chain
+    X -> Y -> Z one group, an unrelated swap the same day another. Oldest first, each group's
+    names sorted; the date is the filing day."""
+    out: list[tuple[date, list[str]]] = []
+    by_day = _relabels(histories)
+    for key in sorted(by_day):
+        _, dropped = _day_relabels(by_day[key])
+        groups: list[set[str]] = []
+        for pair in dropped:
+            touching = [g for g in groups if g & set(pair)]
+            merged = set(pair).union(*touching)
+            groups = [g for g in groups if g not in touching] + [merged]
+        out.extend((key[0], sorted(g)) for g in sorted(groups, key=sorted))
     return out
 
 
@@ -1243,7 +1355,7 @@ def _left_out(rows: list[Row]) -> list[str]:
     """The axes and pairs not shown, in the newest filing that reports the period."""
     if not rows:
         return []
-    newest = max(rows, key=lambda r: (r.filed_at, r.accession_no)).accession_no
+    newest = max(rows, key=_order).accession_no
     return sorted(
         {
             r.segments
@@ -1425,11 +1537,17 @@ CHANGE_NOTE_CODES = (  # #683: why a change figure is missing or must be read wi
     "offsetting_changes",  # change note: a part moved against the total, or more than all of it
     "previous_not_positive",  # member change note: no growth over a zero or negative base
     "rename_clash",  # change note: two filed names share one newest name: each kept as filed
-    "period_length_differs",  # change note: a 14-week quarter or 53-week year against 13 or 52
+    "rename_conflict",  # change note: a contradictory relabel was not applied: each kept as filed
+    "period_length_differs",  # change note: lengths 3+ days apart (a 14-week quarter, a moved end)
+    "reconciled_in_one_year",  # change note: the filing's items close the gap in one year only
 )
 # rename_clash params {newest, members (the filed names, sorted), side ("current"|"previous")};
+# rename_conflict params {members (the removed and added filed names a contradictory relabel
+# connects, sorted; two or more), filed_at (the newest day that relabelled them so, ISO)} (#714)
 # period_length_differs is the reported figures' note (`domains.analysis.reported`), same rule
 # and params: {days, prior_days} (both ends counted), when they differ by LENGTH_NOTE_DAYS or more
+# reconciled_in_one_year params {reconciled, previous_reconciled, reason (the split_not_reconciled
+# reason of the side that does not reconcile)}, when neither side adds up (#703 item 9)
 # member_renamed sits on the axis change and on the renamed member's change, with params
 # {member (the name now), filed_as (the name a year earlier)}
 
@@ -1439,16 +1557,27 @@ class _Context:
 
     def __init__(self, rows: list[Row], cik: str, history: dict[str, list[FiledPeriod]]):
         self.rows, self.cik, self.history = rows, cik, history
-        self._axes: dict[str, tuple[list[date], dict[str, str]]] = {}
+        self._axes: dict[str, tuple] = {}
 
-    def recasts_and_renames(self, axis: str) -> tuple[list[date], dict[str, str]]:
+    def _read(self, axis: str) -> tuple:
         if axis not in self._axes:
             groups: dict[tuple[date, int], list[Row]] = defaultdict(list)
             for r in self.rows:
                 groups[(r.period_end, r.quarters)].append(r)
             histories = [h for g in groups.values() if (h := _history(g, axis))]
-            self._axes[axis] = (_recasts(histories), _renames(histories))
+            self._axes[axis] = (
+                _recasts(histories),
+                _renames(histories),
+                _rename_conflicts(histories),
+            )
         return self._axes[axis]
+
+    def recasts_and_renames(self, axis: str) -> tuple[list[date], dict[str, str]]:
+        recasts, renames, _ = self._read(axis)
+        return recasts, renames
+
+    def rename_conflicts(self, axis: str) -> list[tuple[date, list[str]]]:
+        return self._read(axis)[2]
 
 
 def _comparative(axis: dict, period: Period, earlier: Period, ctx: _Context) -> dict | None:
@@ -1475,6 +1604,19 @@ def _comparative(axis: dict, period: Period, earlier: Period, ctx: _Context) -> 
         others = _others(ctx.history, ctx.rows, name, earlier)
         return _axis_dict(before, earlier.revenue, ctx.cik, earlier.fiscal_year, None, others)
     return None
+
+
+def _first_items(previous: dict, earlier: Period, ctx: _Context) -> dict[str, float] | None:
+    """The reconciling items the year earlier's first filing on the axis gave, on the same tag,
+    to check a later filing's comparative column against (#703 item 9, analyst: Caterpillar's
+    Q2 2026 10-Q gave Q2 2025's eliminations another sign than its own 10-Q). None when that
+    first filing is the comparative's own or reads another tag."""
+    theirs = _in_period(ctx.rows, earlier)
+    filings = _filings_on_axis(theirs, previous["axis"])
+    if not filings or filings[0].accession_no == previous["filing"]["accession_no"]:
+        return None
+    first = _filing_view(theirs, previous["axis"], filings[0].accession_no)
+    return dict(first.items) if first.tag == previous["tag"] else None
 
 
 def _read_on(axis: dict) -> date:
@@ -1530,8 +1672,39 @@ def _newest_names(names: list[str], renames: dict[str, str]) -> dict[str, str]:
     return {n: t if t == n or (t not in names and t not in clash) else n for n, t in target.items()}
 
 
+def _conflict_notes(
+    conflicts: list[tuple[date, list[str]]],
+    removed: list[str],
+    added: list[str],
+    was_key: dict[str, str],
+    now_key: dict[str, str],
+) -> list[dict]:
+    """`rename_conflict` notes (#714): for each group of names a contradictory relabel left
+    unrenamed (`_rename_conflicts`), the removed and added names it touches, filed or under
+    their newest name (a consistent rename Z -> A before a swap A <-> B leaves Z filed), when it
+    touches both sides. One note per set of names, dated by the newest day that holds it: each
+    later filing repeats last year's comparatives, so one contradiction recurs on several days."""
+    newest: dict[tuple[str, ...], date] = {}
+    for day, names in conflicts:
+        group = set(names)
+        gone = [n for n in removed if n in group or was_key.get(n) in group]
+        new = [n for n in added if n in group or now_key.get(n) in group]
+        if gone and new:
+            key = tuple(sorted(set(gone + new)))
+            newest[key] = max(day, newest.get(key, day))
+    return [
+        {"code": "rename_conflict", "params": {"members": list(k), "filed_at": d.isoformat()}}
+        for k, d in sorted(newest.items())
+    ]
+
+
 def add_changes(
-    axis: dict, previous: dict, previous_period: dict, ctx: _Context, comparative: bool = False
+    axis: dict,
+    previous: dict,
+    previous_period: dict,
+    ctx: _Context,
+    comparative: bool = False,
+    first_items: dict[str, float] | None = None,
 ) -> None:
     """Set `change` on one axis and its members against the same axis a year earlier (#683).
 
@@ -1599,6 +1772,9 @@ def add_changes(
             shares_change = total_change
     if added or removed:
         notes.append({"code": "members_change", "params": {"added": added, "removed": removed}})
+    notes.extend(
+        _conflict_notes(ctx.rename_conflicts(axis["axis"]), removed, added, was_key, now_key)
+    )
     if not (axis["adds_up"] and previous["adds_up"]):
         notes.append(
             {
@@ -1635,6 +1811,9 @@ def add_changes(
             offsetting.append(name)
     if offsetting:
         notes.append({"code": "offsetting_changes", "params": {"members": offsetting}})
+    removed_items, gap_change = _items_change(
+        axis, previous, first_items, basis_ok, not (added or removed), notes
+    )
     axis["change"] = {
         "previous_period": previous_period["period"],
         "previous_period_end": previous_period["period_end"],
@@ -1655,15 +1834,121 @@ def add_changes(
             for m in previous["members"]
             if m["member"] in removed
         ],
+        "previous_gap": previous["gap"],
+        "gap_change": gap_change,
+        "previous_reconciled": previous["reconciled"],
+        "removed_items": removed_items,
         "notes": notes,
     }
 
 
+def _unreconciled_reason_of(axis: dict) -> str | None:
+    note = next((n for n in axis["notes"] if n["code"] == "split_not_reconciled"), None)
+    return note["params"]["reason"] if note else None
+
+
+ITEM_CHANGE_NOTE_CODES = (  # #703 item 9: why an item's change amount is missing
+    "item_not_reconciling",  # item note: a sum or netted item in either year: counted elsewhere
+    "previous_item_differs",  # item note: the year earlier's own filing gave another value
+)
+# item_not_reconciling params {role, previous_role}; previous_item_differs params
+# {previous_value (the comparative column's), own_value (the year earlier's own filing's), allowed}
+
+
+def _item_change(item: dict, old: dict, own: float | None, basis_ok: bool, allowed: float) -> dict:
+    """One item against the same item a year earlier (#703 item 9). The amount is given only
+    when the item explains the gap in its own right in both years (role `reconciling`: a sum of
+    segments or of items, or an elimination already netted out of the members, would count
+    money that sits in the members), when no recast lies between, and when the year earlier's
+    own filing gives the same value (a later filing's comparative column can differ: a sign
+    flipped, analyst)."""
+    notes = []
+    if item["role"] != "reconciling" or old["role"] != "reconciling":
+        notes.append(
+            {
+                "code": "item_not_reconciling",
+                "params": {"role": item["role"], "previous_role": old["role"]},
+            }
+        )
+    if own is not None and abs(own - old["value"]) > allowed:
+        notes.append(
+            {
+                "code": "previous_item_differs",
+                "params": {
+                    "previous_value": old["value"],
+                    "own_value": own,
+                    "allowed": allowed,
+                },
+            }
+        )
+    return {
+        "previous_value": old["value"],
+        "amount": (fm.difference(item["value"], old["value"]) if basis_ok and not notes else None),
+        "previous_in_reconciliation": old["in_reconciliation"],
+        "previous_role": old["role"],
+        "notes": notes,
+    }
+
+
+def _items_change(
+    axis: dict,
+    previous: dict,
+    first_items: dict[str, float] | None,
+    basis_ok: bool,
+    same_members: bool,
+    notes: list[dict],
+):
+    """Each reconciling item against the same item a year earlier, the gap's change, and
+    `reconciled_in_one_year` when the filing's items close the gap in one year only (#703 item
+    9). Items are matched by name (no rename map: a relabelled item reads as removed and
+    added). An amount only, no growth (eliminations are negative) and no share (shares are of
+    the split's members). `first_items` are the items the year earlier's first filing gave, when
+    `previous` is a later filing's comparative column. The gap's change needs the same members
+    on both sides. Returns the removed items and the gap's change."""
+    before = {i["item"]: i for i in previous["reconciling_items"]}
+    own_items = first_items or {}
+    allowed = _rounding(axis) + _rounding(previous)
+    for item in axis["reconciling_items"]:
+        old = before.get(item["item"])
+        item["change"] = (
+            None
+            if old is None
+            else _item_change(item, old, own_items.get(item["item"]), basis_ok, allowed)
+        )
+    now = {i["item"] for i in axis["reconciling_items"]}
+    removed_items = [
+        {"item": i["item"], "previous_value": i["value"]}
+        for i in previous["reconciling_items"]  # already largest first by size
+        if i["item"] not in now
+    ]
+    gap, previous_gap = axis["gap"], previous["gap"]
+    # a member that became an item (or the reverse) moves the gap with no money moving
+    gap_change = (
+        fm.difference(gap, previous_gap)
+        if basis_ok and same_members and gap is not None and previous_gap is not None
+        else None
+    )
+    sides = (axis["reconciled"], previous["reconciled"])
+    if None not in sides and sides[0] != sides[1]:
+        off = axis if not sides[0] else previous
+        notes.append(
+            {
+                "code": "reconciled_in_one_year",
+                "params": {
+                    "reconciled": sides[0],
+                    "previous_reconciled": sides[1],
+                    "reason": _unreconciled_reason_of(off),
+                },
+            }
+        )
+    return removed_items, gap_change
+
+
 def _period_length_note(period: Period, earlier: Period | None) -> dict | None:
     """`period_length_differs` when the two periods' lengths differ by LENGTH_NOTE_DAYS or more
-    (a 14-week quarter against 13, a 53-week year against 52), with the reported figures' rule
-    and params, so every view of one quarter agrees (#696, analyst). The change is still given,
-    as reported. None when a start is unknown."""
+    (a 14-week quarter against 13, a 53-week year against 52, an end moved by half a week,
+    #700), with the reported figures' rule and params, so every view of one quarter agrees
+    (#696, analyst). The change is still given, as reported. None when a start is unknown."""
     if earlier is None or period.days is None or earlier.days is None:
         return None
     if abs(period.days - earlier.days) < LENGTH_NOTE_DAYS:
@@ -1687,13 +1972,22 @@ def _with_changes(
     for axis in result["axes"]:
         before = _comparative(axis, period, earlier, ctx) if earlier else None
         if before is not None or axis["axis"] in own:
-            add_changes(axis, before or own[axis["axis"]], previous, ctx, before is not None)
+            add_changes(
+                axis,
+                before or own[axis["axis"]],
+                previous,
+                ctx,
+                before is not None,
+                _first_items(before, earlier, ctx) if before is not None else None,
+            )
             note = _period_length_note(period, earlier)
             if note is not None:
                 axis["change"]["notes"].append(note)
             continue
         for member in axis["members"]:
             member["change"] = None
+        for item in axis["reconciling_items"]:
+            item["change"] = None
         code = "no_previous_axis" if previous else "no_previous_period"
         axis["change"] = {
             "previous_period": previous["period"] if previous else None,
@@ -1711,6 +2005,10 @@ def _with_changes(
             "added": [],
             "removed": [],
             "removed_members": [],
+            "previous_gap": None,
+            "gap_change": None,
+            "previous_reconciled": None,
+            "removed_items": [],
             "notes": [{"code": code, "params": {}}],
         }
     return result
