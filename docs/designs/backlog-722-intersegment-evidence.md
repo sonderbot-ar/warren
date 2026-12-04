@@ -2,7 +2,7 @@
 
 Issue: https://github.com/sonderbot-ar/warren/issues/722 (follow-ups from the review of PR #721, backlog #708 item 1) · Branch `backlog-722-intersegment-signal` · Version v0.10.91 when merged.
 
-Status: In progress (dec.04.2026).
+Status: Done (dec.04.2026). Merged as v0.10.91 (PR #724, merge `971ebfa`); gatekeeper GO; CI green. Items 3 and 4 stay open on #722. Gatekeeper follow-ups (non-blocking): a test that an axis over the member or item caps gives `null` evidence, and one that a plural `IntersegmentEliminations` falls to the other-name codes.
 
 ## Problem
 
