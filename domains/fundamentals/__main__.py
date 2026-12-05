@@ -232,7 +232,8 @@ def cmd_revenue_parts_halves(args: argparse.Namespace) -> int:
     return 0
 
 
-def main(argv: list[str] | None = None) -> int:
+def build_parser() -> argparse.ArgumentParser:
+    """The whole command line, built without parsing anything (tests read it, #744)."""
     parser = argparse.ArgumentParser(prog="python -m domains.fundamentals")
     commands = parser.add_subparsers(dest="command", required=True)
     for name, func in (("ingest", cmd_ingest), ("report", cmd_report)):
@@ -266,7 +267,11 @@ def main(argv: list[str] | None = None) -> int:
     )
     halves.add_argument("--json", action="store_true")
     halves.set_defaults(func=cmd_revenue_parts_halves)
-    args = parser.parse_args(argv)
+    return parser
+
+
+def main(argv: list[str] | None = None) -> int:
+    args = build_parser().parse_args(argv)
     return args.func(args)
 
 

@@ -84,3 +84,23 @@ def test_the_walk_finds_the_options_it_should(monkeypatch):
     assert found[("fundamentals", "report", "--as-of")] is day
     assert found[("orchestration", "run", "--as-of")] is day
     assert len(found) >= 20
+
+
+PROGS = {
+    "domains.fundamentals.__main__": "python -m domains.fundamentals",
+    "domains.analysis.__main__": "python -m domains.analysis",
+    "domains.evaluation.__main__": "python -m domains.evaluation",
+    "domains.news.__main__": "python -m domains.news",
+    "domains.market.__main__": "python -m domains.market",
+    "domains.llm.__main__": "python -m domains.llm",
+    "domains.orchestration.__main__": "python main.py",
+    "webapp.__main__": "python -m webapp",
+}
+
+
+@pytest.mark.parametrize("module_name", MODULES)
+def test_each_command_line_builds_its_parser_without_parsing(module_name):
+    """Backlog #744 Step 1: `build_parser()` is public and parses nothing."""
+    parser = importlib.import_module(module_name).build_parser()
+    assert isinstance(parser, argparse.ArgumentParser)
+    assert parser.prog == PROGS[module_name]
