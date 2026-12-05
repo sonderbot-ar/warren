@@ -2,7 +2,7 @@
 
 Issue: https://github.com/sonderbot-ar/warren/issues/741 (from the gatekeeper on PR #740, `docs/designs/backlog-738-as-of-everywhere.md`) · Branch `backlog-741-cli-types` · Version v0.10.97 when merged.
 
-Status: In progress (dec.05.2026). Steps 0–2 built; PR open.
+Status: Done (dec.05.2026). Merged as v0.10.97 (PR #743, merge `807909c`); gatekeeper GO (3,581 passed, 10 skipped; ruff clean); CI green. Follow-up #744.
 
 ## Problem
 
