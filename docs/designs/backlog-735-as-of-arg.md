@@ -2,7 +2,7 @@
 
 Issue: https://github.com/sonderbot-ar/warren/issues/735 (from the gatekeeper on PR #734, `docs/designs/backlog-732-spelling-followups.md`) · Branch `backlog-735-as-of-arg` · Version v0.10.95 when merged.
 
-Status: In progress (dec.05.2026).
+Status: Done (dec.05.2026). Merged as v0.10.95 (PR #737, merge `faaec59`); gatekeeper GO (206 passed in the revenue-parts file, ruff clean; full suite 3,421 passed, 10 skipped); CI green. Follow-up #738.
 
 ## Problem
 
