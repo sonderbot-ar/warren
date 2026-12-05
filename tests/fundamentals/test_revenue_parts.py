@@ -3228,3 +3228,20 @@ def test_show_passes_a_good_as_of_on_as_a_date(monkeypatch):
     monkeypatch.setattr(cli, "revenue_parts_series", fake_series)
     assert cli.main(["revenue-parts", "show", "--ticker", "XOM", "--as-of", "2019-06-30"]) == 0
     assert seen == [date(2019, 6, 30)]
+
+
+def test_show_with_a_period_passes_a_good_as_of_on_as_a_date(monkeypatch, capsys):
+    """Backlog #738 item 2: `revenue-parts show --period … --as-of` hands `revenue_parts` a date."""
+    seen = []
+
+    def fake_parts(conn, ticker, year, period, as_of):
+        seen.append((ticker, year, period, as_of))
+        return {}
+
+    monkeypatch.setattr(cli, "get_db_connection", lambda: nullcontext(None))
+    monkeypatch.setattr(cli, "revenue_parts", fake_parts)
+    args = ["revenue-parts", "show", "--ticker", "XOM", "--period", "FY2019", "--as-of",
+            "2019-06-30", "--json"]  # fmt: skip
+    assert cli.main(args) == 0
+    assert json.loads(capsys.readouterr().out) == {}
+    assert seen == [("XOM", 2019, "FY", date(2019, 6, 30))]
