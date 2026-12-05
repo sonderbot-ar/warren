@@ -17,6 +17,8 @@ import importlib
 
 import pytest
 
+from shared_kernel.cli import day, utc_instant
+
 MODULES = [
     "domains.fundamentals.__main__",
     "domains.analysis.__main__",
@@ -156,6 +158,8 @@ def _built(module_name):
             return action
 
         container.add_argument = add_argument
+        nested = container.add_mutually_exclusive_group  # a group inside an argument group
+        container.add_mutually_exclusive_group = lambda *a, **k: watched(nested(*a, **k), prog)
         return container
 
     parser_add = argparse.ArgumentParser.add_argument
@@ -183,7 +187,7 @@ def _built(module_name):
     return root.prog, found
 
 
-def _options(module_name, monkeypatch):
+def _options(module_name):
     """{(command line, command, option): action}, the command as typed after the root."""
     root, built = _built(module_name)
     out = {}
@@ -194,10 +198,10 @@ def _options(module_name, monkeypatch):
     return out
 
 
-def _all_options(monkeypatch):
+def _all_options():
     out = {}
     for module_name in MODULES:
-        out.update(_options(module_name, monkeypatch))
+        out.update(_options(module_name))
     return out
 
 
@@ -213,58 +217,74 @@ def test_each_command_line_builds_its_parser_without_parsing(module_name):
     assert parser.prog == PROGS[module_name]
 
 
-def test_every_plain_text_option_is_declared(monkeypatch):
-    """Rule A: a value option with no type and no choices is listed, and nothing listed is gone."""
-    plain = {
+def _plain(options):
+    """The value options read as plain text: no type (or `str`, the same) and no choices."""
+    return {
         key
-        for key, action in _all_options(monkeypatch).items()
-        if action.nargs != 0 and action.type is None and action.choices is None
+        for key, action in options.items()
+        if action.nargs != 0 and action.type in (None, str) and action.choices is None
     }
+
+
+def test_every_plain_text_option_is_declared():
+    """Rule A: a value option with no type and no choices is listed, and nothing listed is gone."""
+    plain = _plain(_all_options())
     listed = _free_text()
     assert sorted(plain - listed) == [], "give these a type, or list them in FREE_TEXT"
     assert sorted(listed - plain) == [], "these are typed or gone: take them out of FREE_TEXT"
     assert {name for _, _, name in listed} <= WHY.keys()
 
 
-def test_every_date_option_uses_a_shared_check(monkeypatch):
+def test_every_date_option_uses_a_shared_check():
     """Rule B: date names and `YYYY-MM` help texts take a check from `shared_kernel.cli`."""
     unchecked = [
         " ".join(key)
-        for key, action in _all_options(monkeypatch).items()
+        for key, action in _all_options().items()
         if (DATE_NAMES & set(action.option_strings) or "YYYY-MM" in (action.help or ""))
         and not _is_shared_check(action.type)
     ]
     assert unchecked == []
 
 
-def test_the_walk_finds_the_options_it_should(monkeypatch):
-    found = _all_options(monkeypatch)
+def test_the_walk_finds_the_options_it_should():
+    found = _all_options()
     dated = {k: a.type for k, a in found.items() if DATE_NAMES & set(a.option_strings)}
-    assert dated[("analysis", "dcf", "--as-of")].__name__ == "day"
-    assert dated[("evaluation", "backtest", "--actuals-as-of")].__name__ == "day"
-    assert dated[("evaluation", "ranges origins", "--from")].__name__ == "day"
-    assert dated[("evaluation", "run-grid", "--since")].__name__ == "utc_instant"
+    assert dated[("analysis", "dcf", "--as-of")] is day
+    assert dated[("evaluation", "backtest", "--actuals-as-of")] is day
+    assert dated[("evaluation", "ranges origins", "--from")] is day
+    assert dated[("evaluation", "run-grid", "--since")] is utc_instant
     assert _is_shared_check(dated[("fundamentals", "revenue-parts fetch", "--since")])
-    assert dated[("fundamentals", "report", "--as-of")].__name__ == "day"  # added after its group
-    assert dated[("orchestration", "run", "--as-of")].__name__ == "day"
+    assert dated[("fundamentals", "report", "--as-of")] is day  # added after its group
+    assert dated[("orchestration", "run", "--as-of")] is day
     assert len(dated) == 21
     # options inside a mutually exclusive group are seen, with their command
     assert ("fundamentals", "ingest", "--all") in found
     assert ("webapp", "", "--port") in found
 
 
-def test_rule_a_catches_a_new_untyped_option(monkeypatch):
-    """A new `--start` with no type fails Rule A whatever its name or help says."""
-    real = importlib.import_module("domains.market.__main__").build_parser
+def test_a_group_inside_a_group_is_seen(monkeypatch):
+    module = importlib.import_module("domains.market.__main__")
+    real = module.build_parser
+
+    def with_nested():
+        parser = real()
+        parser.add_argument_group("g").add_mutually_exclusive_group().add_argument("--start")
+        return parser
+
+    monkeypatch.setattr(module, "build_parser", with_nested)
+    assert ("market", "", "--start") in _options("domains.market.__main__")
+
+
+@pytest.mark.parametrize("type_", [None, str])
+def test_rule_a_catches_a_new_plain_text_option(type_, monkeypatch):
+    """A new `--start` read as plain text is caught by Rule A, whatever its name or help says."""
+    module = importlib.import_module("domains.market.__main__")
+    real = module.build_parser
 
     def with_start():
         parser = real()
-        parser.add_argument("--start", help="first day")
+        parser.add_argument("--start", type=type_, help="first day")
         return parser
 
-    monkeypatch.setattr(
-        importlib.import_module("domains.market.__main__"), "build_parser", with_start
-    )
-    options = _options("domains.market.__main__", monkeypatch)
-    action = options[("market", "", "--start")]
-    assert action.type is None and ("market", "", "--start") not in _free_text()
+    monkeypatch.setattr(module, "build_parser", with_start)
+    assert _plain(_options("domains.market.__main__")) - _free_text() == {("market", "", "--start")}

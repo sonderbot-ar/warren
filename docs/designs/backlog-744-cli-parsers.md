@@ -55,6 +55,10 @@ v0.10.97 added `tests/shared_kernel/test_cli_options.py`, which fails when a dat
 
 - **Explainer**: three blockers, all taken. (1) Wrapping `Action.__init__` would also see the placeholder argparse makes for a sub-command's help (`_ChoicesPseudoAction`, untyped); (2) the positional `event_run_id` has no option name to key by; (3) an `Action` does not know its parser, so the command could not be named. Fixed by watching `add_argument` (and the two group methods) instead, keyed by the parser's `prog`, positionals by `dest`. Also taken: the `is month` check moves to "a shared check"; Rule B reads `__module__` with a default; orchestration's `prog` is `python main.py`; the date count is exact (21), not a floor; the refusal path is `ArgumentTypeError`; FREE_TEXT is keyed per command, so a new `--ticker` elsewhere fails too; the listing date is cited. Noted, not changed: an option with its own type (`int`, `Path`) passes Rule A by design.
 - Analyst and professor not run: argument parsing on engine-only command lines, no number or method.
+
+## PR review (dec.05.2026)
+
+- **Gatekeeper: GO** (3,602 passed, 10 skipped; ruff clean), with five small notes on the new test, all taken in the PR: `type=str` counts as plain text in Rule A; the sanity test checks `is day` and `is utc_instant` again, not names; the `--start` test runs Rule A itself, with no type and with `str`; a mutually exclusive group inside an argument group is watched too; the unused `monkeypatch` arguments are gone.
 - On merge: `docs/versions.md`, `docs/team-sync.md`. The build plan has no row for backlog items.
 
 ## Product impact
