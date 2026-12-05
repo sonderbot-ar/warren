@@ -2,7 +2,7 @@
 
 Issue: https://github.com/sonderbot-ar/warren/issues/744 (from the gatekeeper on PR #743, `docs/designs/backlog-741-cli-types.md`) · Branch `backlog-744-cli-parsers` · Version v0.10.98 when merged.
 
-Status: In progress (dec.05.2026).
+Status: Done (dec.05.2026). Merged as v0.10.98 (PR #746, merge `7f4bbef`); gatekeeper GO (3,604 passed, 10 skipped; ruff clean); CI green. No follow-up issue: every review note was taken in the PR.
 
 ## Problem
 
