@@ -1,6 +1,8 @@
 """Revenue by product, segment and region (backlog #472): loading, axes, the split, Q4, reads."""
 
 import calendar
+import json
+from contextlib import nullcontext
 from dataclasses import replace
 from datetime import UTC, date, datetime
 
@@ -8,6 +10,7 @@ import pytest
 from hypothesis import given
 from hypothesis import strategies as st
 
+import domains.fundamentals.__main__ as cli
 from domains.analysis.reported import LENGTH_NOTE_DAYS
 from domains.fundamentals import revenue_parts as rp
 from domains.fundamentals.fsn_client import Filtered
@@ -3123,3 +3126,41 @@ def test_unpaired_flat_halves_lists_lone_halves_and_spellings_the_rule_misses(co
     ]  # fmt: skip
     assert found[1]["ticker"] == "AAPL" and found[1]["first_filed"] == "2019-05-01"
     assert found[1]["last_filed"] == "2019-08-01"
+
+
+def test_unpaired_flat_halves_reads_only_filings_on_or_before_as_of(conn):
+    kw = {"end": "2019-03-31", "quarters": 1, "form": "10-Q"}
+    _store(conn, [
+        row("q", "BusinessSegments=UpstreamUnitedStates;", 20, filed="2019-05-01", **kw),
+        row("q2", "BusinessSegments=UpstreamNonUs;", 30, filed="2019-08-01", **kw),  # partner later
+        row("q3", "BusinessSegments=ChemicalNonus;", 7, filed="2019-09-01", **kw),
+        row("q4", "BusinessSegments=SamsClubUS;", 9, filed="2026-12-05", **kw),  # after the default
+    ])  # fmt: skip
+    # as of 2019-06-30 the US half has no partner yet, and the later spelling is not seen
+    early = rp.unpaired_flat_halves(conn, as_of="2019-06-30")
+    assert [(f["member"], f["reason"], f["last_filed"]) for f in early] == [
+        ("UpstreamUnitedStates", "no_partner", "2019-05-01"),
+    ]
+    # on the day the partner is filed both halves exist, but in different filings: still unpaired
+    mid = rp.unpaired_flat_halves(conn, as_of=date(2019, 8, 1))
+    assert [(f["member"], f["reason"]) for f in mid] == [
+        ("UpstreamNonUs", "no_partner"),
+        ("UpstreamUnitedStates", "no_partner"),
+    ]
+    # the default is the last day ended in New York (2026-12-04 here): the filing of 2026-12-05
+    # is not read
+    late = rp.unpaired_flat_halves(conn, now=lambda: datetime(2026, 12, 5, 12, tzinfo=UTC))
+    assert [f["member"] for f in late] == [
+        "ChemicalNonus", "UpstreamNonUs", "UpstreamUnitedStates",
+    ]  # fmt: skip
+
+
+def test_halves_command_takes_an_as_of(conn, monkeypatch, capsys):
+    kw = {"end": "2019-03-31", "quarters": 1, "form": "10-Q"}
+    _store(conn, [
+        row("q", "BusinessSegments=WalmartUS;", 60, filed="2019-05-01", **kw),
+        row("q2", "BusinessSegments=SamsClubUS;", 9, filed="2019-08-01", **kw),
+    ])  # fmt: skip
+    monkeypatch.setattr(cli, "get_db_connection", lambda: nullcontext(conn))
+    assert cli.main(["revenue-parts", "halves", "--as-of", "2019-06-30", "--json"]) == 0
+    assert [f["member"] for f in json.loads(capsys.readouterr().out)] == ["WalmartUS"]
