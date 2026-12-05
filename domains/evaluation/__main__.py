@@ -66,7 +66,7 @@ from domains.evaluation.guidance import guidance_sha256, load_guides
 from domains.evaluation.harness import run_batch
 from domains.evaluation.report import load_rows, summary, write_report
 from shared_kernel.calendar import last_ended_day
-from shared_kernel.cli import day
+from shared_kernel.cli import day, utc_instant
 from shared_kernel.config import PROJECT_ROOT
 from shared_kernel.database import apply_migrations, get_db_connection
 
@@ -456,8 +456,9 @@ def main(argv: list[str] | None = None) -> int:
     rgr.add_argument("--from", dest="start", type=day, help="first grid date, YYYY-MM-DD")
     rgr.add_argument("--to", dest="end", type=day, help="last grid date, YYYY-MM-DD")
     rgr.add_argument("--dry-run", action="store_true", help="list what would run and its cost")
-    rgr.add_argument("--since", help="count AI spend from this UTC time (YYYY-MM-DDTHH:MM:SSZ), so "
-                     "a restarted run stays under the same cap; default: now")  # fmt: skip
+    rgr.add_argument("--since", type=utc_instant, help="count AI spend from this UTC time "
+                     "(YYYY-MM-DDTHH:MM:SSZ), so a restarted run stays under the same cap; "
+                     "default: now")  # fmt: skip
     rgr.set_defaults(func=cmd_run_grid)
 
     rn = rcmd.add_parser("run", help="a stored run's range and the range's track record")
