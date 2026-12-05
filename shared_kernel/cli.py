@@ -3,11 +3,13 @@
 `day` is the argparse type for every day typed on a command line (`--as-of`, `--actuals-as-of`,
 `--from`, `--to`, `--end`), so a mistyped date is a usage error, refused before any database work
 (backlogs #735, #738). `utc_instant` and `month` do the same for the two dates that are not days:
-`run-grid --since` and `revenue-parts fetch --since` (backlog #741).
+`run-grid --since` and `revenue-parts fetch --since` (backlog #741). `month_from` adds a first
+month to `month`, for a source that starts on a known date (backlog #744).
 """
 
 import argparse
 import re
+from collections.abc import Callable
 from datetime import UTC, date, datetime
 
 _DAY = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}")
@@ -60,3 +62,20 @@ def month(text: str) -> str:
     if _MONTH.fullmatch(text):
         return text
     raise argparse.ArgumentTypeError(f"expected YYYY-MM, got {text!r}")
+
+
+def month_from(first: str, why: str) -> Callable[[str], str]:
+    """A month type that also refuses any month before `first` (YYYY-MM), saying `why`.
+
+    `month` checks the form first, so the two texts compare in time order.
+    """
+    month(first)
+
+    def checked(text: str) -> str:
+        if month(text) < first:
+            raise argparse.ArgumentTypeError(f"{text!r} is before {first}: {why}")
+        return text
+
+    checked.__name__ = "month"
+    checked.__qualname__ = f"month_from({first!r})"
+    return checked
