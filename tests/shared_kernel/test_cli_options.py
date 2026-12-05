@@ -227,7 +227,7 @@ def _plain(options):
 
 
 def test_every_plain_text_option_is_declared():
-    """Rule A: a value option with no type and no choices is listed, and nothing listed is gone."""
+    """Rule A: a value option with no type (or `str`) and no choices is listed; none is stale."""
     plain = _plain(_all_options())
     listed = _free_text()
     assert sorted(plain - listed) == [], "give these a type, or list them in FREE_TEXT"

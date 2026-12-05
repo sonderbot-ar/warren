@@ -50,6 +50,7 @@ v0.10.97 added `tests/shared_kernel/test_cli_options.py`, which fails when a dat
 - The eight `__main__.py` modules listed in Step 1.
 - `shared_kernel/cli.py`, `domains/fundamentals/fsn_client.py`.
 - Tests: `tests/shared_kernel/test_cli_options.py`, `tests/shared_kernel/test_cli.py`, `tests/fundamentals/test_cli_dates.py`.
+- On merge: `docs/versions.md`, `docs/team-sync.md`. The build plan has no row for backlog items.
 
 ## Design review (dec.05.2026)
 
@@ -58,8 +59,7 @@ v0.10.97 added `tests/shared_kernel/test_cli_options.py`, which fails when a dat
 
 ## PR review (dec.05.2026)
 
-- **Gatekeeper: GO** (3,602 passed, 10 skipped; ruff clean), with five small notes on the new test, all taken in the PR: `type=str` counts as plain text in Rule A; the sanity test checks `is day` and `is utc_instant` again, not names; the `--start` test runs Rule A itself, with no type and with `str`; a mutually exclusive group inside an argument group is watched too; the unused `monkeypatch` arguments are gone.
-- On merge: `docs/versions.md`, `docs/team-sync.md`. The build plan has no row for backlog items.
+- **Gatekeeper: GO** (3,602 passed, 10 skipped; ruff clean), with five small notes on the new test, all taken in the PR: `type=str` counts as plain text in Rule A; the sanity test checks `is day` and `is utc_instant` again, not names; the `--start` test runs Rule A itself, with no type and with `str`; a mutually exclusive group inside an argument group is watched too; the unused `monkeypatch` arguments are gone. Re-checked on the fix commit: GO.
 
 ## Product impact
 
