@@ -2,7 +2,7 @@
 
 Issue: https://github.com/sonderbot-ar/warren/issues/741 (from the gatekeeper on PR #740, `docs/designs/backlog-738-as-of-everywhere.md`) · Branch `backlog-741-cli-types` · Version v0.10.97 when merged.
 
-Status: In progress (dec.05.2026).
+Status: In progress (dec.05.2026). Steps 0–2 built; PR open.
 
 ## Problem
 
@@ -29,7 +29,7 @@ v0.10.96 gave every typed day one check in the parser (`shared_kernel.cli.day`).
 - For each command line (`domains.{fundamentals,analysis,evaluation,news,market,llm,orchestration}.__main__` and `webapp.__main__`), patch `argparse.ArgumentParser.parse_args` to record the parser it is called on and stop, then call `main([])`. Every command line builds its whole parser before its one `parse_args` call (checked: one call per module), so this sees the full tree without refactoring `main`.
 - The patch raises a private exception, caught by the test. Root `main.py` only calls the orchestration `main`, so it is covered there. Walk the parser and its sub-parsers (`_SubParsersAction.choices`, recursively). Fail on any option named `--as-of`, `--actuals-as-of`, `--from`, `--to`, `--end` or `--since` whose `type` is not one of `day`, `month`, `utc_instant`; and on any option whose help text contains the substring `YYYY-MM` without one of those types. The failure names the module, the command and the option. A new day option under another name (`--start`) with a help text that says `YYYY-MM-DD`, as every day option does today, is caught by the help rule; one with no form in its help is not, and the doc for that option would be the miss.
 - A sanity test that the walk finds the options #738 and Step 1 typed (for example `dcf --as-of`, `run-grid --since`, `revenue-parts fetch --since`), so a walk that silently finds nothing cannot pass.
-- Exit: suite green; temporarily removing `type=day` from one option makes the test fail (checked by hand, not committed).
+- Exit: suite green; temporarily removing `type=day` from one option makes the test fail (checked by hand dec.05.2026: the first `--as-of` of the analysis command line as `type=str` failed both tests; not committed).
 
 ## Alternatives considered
 
