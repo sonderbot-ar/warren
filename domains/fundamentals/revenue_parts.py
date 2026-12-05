@@ -9,7 +9,9 @@ filed in `revenue_part_facts`. Reading them (design: docs/designs/backlog-472-se
    Elimination (sales to outside customers, Caterpillar); a member filed in several forms is
    read one-axis first, then outside sales, then OperatingSegments (#680 item 6). Every other
    axis or pair is left out, and listed. A segment filed only as two pairs with the regions
-   US and NonUs, which split the world in two, is read as their sum (Exxon, #708 item 1).
+   US and NonUs, which split the world in two, is read as their sum (Exxon, #708 item 1), and
+   so is a segment filed only as two one-axis members named for it and those halves
+   (Exxon's 10-Qs of 2018-2022: UpstreamNonUs and UpstreamUnitedStates, #722 item 4).
 2. For each axis and period, the newest filing as of `as_of` that reports any member on it wins,
    and all its members and its total come from that one filing (a recast replaces the split).
 3. In that filing, the split's tag is the revenue tag with the most members on the axis (ties:
@@ -32,6 +34,10 @@ filed in `revenue_part_facts`. Reading them (design: docs/designs/backlog-472-se
    the first presentation. When no cut-off works the axis is not derived and a note says why.
    A derived member lists the four values it came from, each with the filing whose figure is
    subtracted (the newest as of the cut-off) and the filing that first gave that split (#682).
+   Names that differ only in letter case or a trailing "Member" (`spelling_key`) are one member
+   wherever two filings are compared, under the newest filing's spelling, unless a filing gives
+   two of them side by side (#727: Exxon's 10-Ks and 10-Qs spell its corporate line three
+   ways); a series gives each such member one `series_member` name across its periods.
 6. The split: the largest set of members that adds up to the total within rounding.
 7. A member equal to the sum of others is a subtotal only when the same sum holds in another
    period the company filed and fails in none (#680 item 3): one period's match can be chance.
@@ -83,6 +89,10 @@ SEGMENT_SUMS = {OPERATING_SEGMENTS[1], OUTSIDE_SALES[1]}  # not reconciling item
 # two region members that together are the whole world by their definitions: srt:NonUsMember
 # is every country but the United States (#708 item 1)
 REGION_HALVES = ("NonUs", "US")
+# the endings a one-axis segment member names a half with, as Exxon's 10-Qs of 2018-2022 file
+# them (`UpstreamNonUs`, `ChemicalNonUS`, `UpstreamUnitedStates`); NonUs is checked first,
+# since "NonUS" also ends in "US" (#722 item 4)
+FLAT_HALF_ENDINGS = (("NonUs", ("NonUs", "NonUS")), ("US", ("UnitedStates", "US")))
 LABEL_DAYS = 7  # FSN dates are rounded to the nearest month end
 MAX_MEMBERS = 20  # the split search tries every subset: 2^20 sums at most
 MAX_ITEMS = 12  # item roles try every subset per item: 12 x 2^11 sums at most (#703 item 5)
@@ -243,6 +253,76 @@ def region_half(text: str) -> tuple[str, str, str] | None:
     return others[0][0], others[0][1], regions[0]
 
 
+def flat_half(member: str) -> tuple[str, str] | None:
+    """(segment, region) for a one-axis member whose name is a segment's name and one of the
+    halves' endings (#722 item 4): 'UpstreamNonUs' -> ('Upstream', 'NonUs'); None otherwise.
+    A name alone is never read: `_flat_halves` needs both halves of one segment in one filing."""
+    for region, endings in FLAT_HALF_ENDINGS:
+        for ending in endings:
+            if member.endswith(ending) and len(member) > len(ending):
+                return member[: -len(ending)], region
+    return None
+
+
+HALF_LIKE_ENDINGS = ("nonus", "unitedstates")  # case-folded: a half `flat_half` may miss (#727)
+
+
+def unpaired_flat_halves(
+    conn: sqlite3.Connection,
+    as_of: date | str | None = None,
+    now: Callable[[], datetime] = lambda: datetime.now(UTC),
+) -> list[dict]:
+    """One-axis segment members, in every filing stored and filed on or before `as_of` (default
+    the last day ended in New York, #732 item 5), that look like a half but are never read as
+    one (#727 item 3), so a new spelling shows up instead of passing silently:
+    `no_partner`, a name `flat_half` reads (`WalmartUS`) that no filing gives beside its other
+    half on the same tag and period; `spelling_not_read`, a name ending, case-folded, in "NonUs"
+    or "UnitedStates" that `flat_half` does not read (`UpstreamNonus`). A list for the engine
+    team; nothing here changes what `revenue_parts` reads. A half is paired only by a filing
+    on or before `as_of`, so a partner filed later never hides a lone half."""
+    day = _as_of(as_of, now)
+    tickers = dict(conn.execute("SELECT cik, ticker FROM companies"))
+    seen: dict[tuple, dict] = {}  # (cik, axis, member) -> filings
+    regions: dict[tuple, set[str]] = defaultdict(set)  # one filing, tag, period, segment
+    for cik, accession, filed, tag, end, quarters, segments in conn.execute(
+        "SELECT cik, accession_no, filed_at, xbrl_concept, period_end, quarters, segments "
+        "FROM revenue_part_facts WHERE segments != '' AND filed_at <= ?",
+        (day.isoformat(),),
+    ):
+        pairs = parse_segments(segments)
+        if len(pairs) != 1 or AXES.get(pairs[0][0], ("",))[0] != "segment":
+            continue
+        axis, member = pairs[0]
+        half = flat_half(member)
+        if half is None and not member.casefold().endswith(HALF_LIKE_ENDINGS):
+            continue
+        seen.setdefault((cik, axis, member), {"filings": set()})["filings"].add((filed, accession))
+        if half is not None:
+            regions[(cik, accession, tag, end, quarters, axis, half[0])].add(half[1])
+    paired = {(k[0], k[5], k[6]) for k, got in regions.items() if got == set(REGION_HALVES)}
+    out = []
+    for (cik, axis, member), info in sorted(seen.items()):
+        half = flat_half(member)
+        if half is not None and (cik, axis, half[0]) in paired:
+            continue
+        filings = sorted(info["filings"])
+        out.append(
+            {
+                "ticker": tickers.get(cik),
+                "cik": cik,
+                "axis": axis,
+                "member": member,
+                "reason": "no_partner" if half else "spelling_not_read",
+                "segment": half[0] if half else None,
+                "region": half[1] if half else None,
+                "filings": len(filings),
+                "first_filed": filings[0][0],
+                "last_filed": filings[-1][0],
+            }
+        )
+    return out
+
+
 def row_form(text: str) -> int:
     """How a member's row is read when a filing gives it more than once (#680 item 6): 0 the
     one-axis row, 1 the outside-sales pair, 2 the `OperatingSegments` pair (which may include
@@ -389,6 +469,27 @@ def _halves(rows: Iterable[Row], axis: str, accession: str) -> dict[str, dict[st
     for (tag, member, _end, _q), got in sorted(found.items(), key=lambda kv: kv[0][2:]):
         if all(len(got.get(region, [])) == 1 for region in REGION_HALVES):
             out[tag][member] = tuple(got[region][0] for region in REGION_HALVES)
+    return out
+
+
+def _flat_halves(forms: dict[str, dict[int, Row]]) -> dict[str, tuple]:
+    """In one filing's members on one tag (`_filing_view`), the segments filed only as two
+    one-axis members named for their halves (#722 item 4): segment -> (NonUs row, US row).
+    Both halves must be one-axis rows of one period, and the segment's own name must not be
+    filed on the tag, so a member such as Walmart's `WalmartUS` (no `WalmartNonUs`) stays as
+    filed, and a segment filed whole is never summed again."""
+    found: dict[str, dict[str, list[str]]] = defaultdict(lambda: defaultdict(list))
+    for member, got in forms.items():
+        half = flat_half(member)
+        if half is not None and set(got) == {0}:
+            found[half[0]][half[1]].append(member)
+    out = {}
+    for segment, regions in sorted(found.items()):
+        if segment in forms or any(len(regions.get(r, [])) != 1 for r in REGION_HALVES):
+            continue
+        rows = tuple(forms[regions[r][0]][0] for r in REGION_HALVES)
+        if len({(h.period_end, h.quarters) for h in rows}) == 1:
+            out[segment] = rows
     return out
 
 
@@ -661,6 +762,14 @@ def _filing_view(rows: list[Row], axis: str, accession: str) -> AxisView:
             if not forms[tag].get(member):
                 forms[tag][member][SUMMED_FORM] = _sum_of_halves(halves, axis, member)
                 summed[tag][member] = halves
+    # a segment filed only as two one-axis members named for its halves (#722 item 4); a
+    # segment axis only, as for the pairs: a region named "...ExcludingUS" is no half
+    for tag, found in forms.items() if AXES[axis][0] == "segment" else ():
+        for segment, halves in _flat_halves(found).items():
+            for h in halves:
+                del found[parse_segments(h.segments)[0][1]]
+            found[segment][SUMMED_FORM] = _sum_of_halves(halves, axis, segment)
+            summed[tag][segment] = halves
     eliminated = {  # a member's sales to other segments, filed as its own pair (negative)
         (r.xbrl_concept, m): r.value
         for r in rows
@@ -958,7 +1067,77 @@ def _renames(histories: list[list[Step]]) -> dict[str, str]:
                     newest[name] = n
             newest[r] = n
             newest.pop(n, None)  # the newest name is its own
-    return {r: n for r, n in newest.items() if r != n}
+    relabels = {r: n for r, n in newest.items() if r != n}
+    return _with_spellings(relabels, _spellings(histories))
+
+
+def spelling_key(member: str) -> str:
+    """A member's name compared across spellings (#727 item 1): case-folded, without a trailing
+    "Member" (Exxon's `Corporateandfinancingmember`, `CorporateAndFinancingMember` and
+    `CorporateAndFinancing` share the key `corporateandfinancing`)."""
+    key = member.casefold()
+    return key[: -len("member")] if key.endswith("member") and len(key) > len("member") else key
+
+
+def _spellings(histories: list[list[Step]]) -> dict[str, str]:
+    """Names on one axis that are one member spelled differently (`spelling_key`), each older
+    spelling -> the spelling of the newest filing that uses one (#727 item 1). A filing names a
+    member however it likes (the SEC checks no spelling), and XBRL compares names exactly, so
+    Exxon's corporate line, spelled one way in its 10-Ks and another in its 10-Qs, looked like
+    two members and no fourth quarter could be derived. Two spellings that any one filing's view
+    gives side by side are two members, and are not folded; nor are spellings that the newest
+    filing day using one gives both of (filings on one day are not ordered, #711)."""
+    seen: dict[str, dict[str, tuple[date, int]]] = defaultdict(dict)
+    together: set[str] = set()
+    for h in histories:
+        for step in h:
+            when = (step.filing.filed_at, step.filing.tier)
+            keys = [spelling_key(m) for m in step.view.members]
+            together |= {k for k in keys if keys.count(k) > 1}
+            for member, key in zip(step.view.members, keys, strict=True):
+                seen[key][member] = max(seen[key].get(member, when), when)
+    out: dict[str, str] = {}
+    for key, names in seen.items():
+        if len(names) < 2 or key in together:
+            continue
+        last = max(names.values())
+        newest = [m for m, when in names.items() if when == last]
+        if len(newest) == 1:
+            out.update({m: newest[0] for m in names if m != newest[0]})
+    return out
+
+
+def _with_spellings(relabels: dict[str, str], spellings: dict[str, str]) -> dict[str, str]:
+    """Relabels (`_renames`) and respellings (`_spellings`) as one map, old name -> newest
+    name: a name is relabelled as filed or under its newest spelling, then respelled, until
+    nothing changes. A name the two maps would send round a loop keeps its own. When the two
+    maps contradict each other (respellings X -> Y, relabels Y -> X), the relabel wins: Y -> X,
+    and X keeps its own (#732 item 1). A relabel is a filing that gives one period under a new
+    name, which says more than the order the spellings were filed in."""
+    out = {}
+    for name in set(relabels) | set(spellings):
+        now, path = name, {name}
+        while True:
+            nxt = relabels.get(now) or relabels.get(spellings.get(now, now)) or spellings.get(now)
+            if nxt is None or nxt == now:
+                break
+            if nxt in path:
+                now = name
+                break
+            now = nxt
+            path.add(now)
+        if now != name:
+            out[name] = now
+    return out
+
+
+def _rename_note(member: str, filed_as: str) -> dict:
+    """`member_renamed`: `respelled` true when the two names differ only in spelling (#727)."""
+    respelled = spelling_key(member) == spelling_key(filed_as)
+    return {
+        "code": "member_renamed",
+        "params": {"member": member, "filed_as": filed_as, "respelled": respelled},
+    }
 
 
 def _rename_conflicts(histories: list[list[Step]]) -> list[tuple[date, list[str]]]:
@@ -985,7 +1164,7 @@ def _renamed(view: AxisView, renames: dict[str, str]) -> AxisView:
     for m, value in view.members.items():
         name = renames.get(m, m)
         if name != m and name not in view.members:
-            notes.append({"code": "member_renamed", "params": {"member": name, "filed_as": m}})
+            notes.append(_rename_note(name, m))
             members[name] = value
         else:
             members[m] = value
@@ -1196,14 +1375,26 @@ def _member_parts(view: AxisView, member: str, fiscal_year: int, company_cik: st
 
 
 def _summed_from(view: AxisView, member: str) -> list[dict] | None:
-    """The two halves a segment was read from, NonUs then US (#708 item 1); None otherwise."""
+    """The two halves a segment was read from, NonUs then US (#708 item 1); None otherwise.
+    `member` is the half's region; `filed_as` is the filed member's own name when the half was
+    a one-axis member named for it (#722 item 4, `axis` then the segment axis), else None."""
     halves = view.summed.get(member)
     if halves is None:
         return None
-    return [
-        {"axis": "Geographical", "member": region, "value": h.value, "decimals": h.decimals}
-        for region, h in zip(REGION_HALVES, halves, strict=True)
-    ]
+    out = []
+    for region, h in zip(REGION_HALVES, halves, strict=True):
+        pairs = parse_segments(h.segments)
+        flat = len(pairs) == 1
+        out.append(
+            {
+                "axis": pairs[0][0] if flat else "Geographical",
+                "member": region,
+                "filed_as": pairs[0][1] if flat else None,
+                "value": h.value,
+                "decimals": h.decimals,
+            }
+        )
+    return out
 
 
 def _item_parts(view: AxisView, item: str, fiscal_year: int, company_cik: str) -> list[dict]:
@@ -1651,30 +1842,58 @@ def revenue_parts(
         _period_dict(earlier, periods, rows, cik, ticker, day, skips, history) if earlier else None
     )
     _with_changes(result, period, previous, earlier, _Context(rows, cik, history))
+    _series_names([result])  # one period: every member's `series_member` is its filed name
     return {**result, "rows_outside_fiscal_periods": _outside(rows, periods)}
 
 
+def _series_names(results: list[dict]) -> None:
+    """Set `series_member` on every member of a series: its filed name, or, for a member the
+    series' periods spell differently (`spelling_key`), the spelling of the newest period that
+    uses one (#727), so one member keeps one name, place and colour across the series. A key
+    that any one period gives twice on one axis is two members, each under its own name.
+    "Newest" is the series' period order (by period end), not the filing date (#732 item 2):
+    where a later filing restates an earlier period, the earlier period's spelling still loses to
+    a later period's."""
+    for name in {a["axis"] for r in results for a in r["axes"]}:
+        newest: dict[str, str] = {}
+        twice: set[str] = set()
+        for result in results:  # oldest first, so the last spelling seen is the newest
+            for axis in (a for a in result["axes"] if a["axis"] == name):
+                keys = [spelling_key(m["member"]) for m in axis["members"]]
+                twice |= {k for k in keys if keys.count(k) > 1}
+                for member, key in zip(axis["members"], keys, strict=True):
+                    newest[key] = member["member"]
+        for result in results:
+            for axis in (a for a in result["axes"] if a["axis"] == name):
+                for member in axis["members"]:
+                    key = spelling_key(member["member"])
+                    member["series_member"] = member["member"] if key in twice else newest[key]
+
+
 def _member_order(results: list[dict]) -> dict[str, list[str]]:
-    """Per axis, every member in one order across the series: newest period first, then by
-    size within a period, so a member keeps its place (and colour) in every chart."""
+    """Per axis, every member (`series_member`) in one order across the series: newest period
+    first, then by size within a period, so a member keeps its place (and colour) in every
+    chart."""
     order: dict[str, list[str]] = {}
     for result in reversed(results):
         for axis in result["axes"]:
             seen = order.setdefault(axis["axis"], [])
-            seen.extend(m["member"] for m in axis["members"] if m["member"] not in seen)
+            seen.extend(
+                m["series_member"] for m in axis["members"] if m["series_member"] not in seen
+            )
     return order
 
 
 def _members_change(results: list[dict]) -> list[dict]:
-    """Each axis's first period (quarters and years apart) whose member set differs from the
-    period before it on that axis."""
+    """Each axis's first period (quarters and years apart) whose member set (`series_member`,
+    so a respelling is no change, #727) differs from the period before it on that axis."""
     notes = []
     for years in (False, True):
         chain = [r for r in results if (r["fiscal_period"] == "FY") == years]
         last: dict[str, tuple[str, set]] = {}
         for result in chain:
             for axis in result["axes"]:
-                members = {m["member"] for m in axis["members"]}
+                members = {m["series_member"] for m in axis["members"]}
                 before = last.get(axis["axis"])
                 if before is not None and before[1] != members:
                     notes.append(
@@ -1924,10 +2143,7 @@ def add_changes(
     added = sorted(set(now_key) - set(matched))
     removed = sorted(n for n, k in was_key.items() if k not in seen)
     filed_as = {n: old["member"] for n, old in matched.items() if old["member"] != n}
-    notes.extend(
-        {"code": "member_renamed", "params": {"member": n, "filed_as": old}}
-        for n, old in sorted(filed_as.items())
-    )
+    notes.extend(_rename_note(n, old) for n, old in sorted(filed_as.items()))
     for side, members in (("current", axis["members"]), ("previous", previous["members"])):
         clashes = _rename_clashes([m["member"] for m in members], renames)
         notes.extend(
@@ -1988,9 +2204,7 @@ def add_changes(
         )
         member["change"]["previous_derived_from"] = old["derived_from"]
         if name in filed_as:
-            member["change"]["notes"].append(
-                {"code": "member_renamed", "params": {"member": name, "filed_as": filed_as[name]}}
-            )
+            member["change"]["notes"].append(_rename_note(name, filed_as[name]))
         share = member["change"]["share_of_change"]
         if name in in_split and share is not None and not 0 <= share <= 1:
             offsetting.append(name)
@@ -2239,6 +2453,7 @@ def revenue_parts_series(
     for p, r in zip(chosen, results, strict=True):
         key = (p.fiscal_year, p.fiscal_period)
         _with_changes(r, p, previous[key], earlier[key], ctx)
+    _series_names(results)
     return {
         "ticker": ticker.upper(),
         "cik": cik,

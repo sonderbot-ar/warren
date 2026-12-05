@@ -7,6 +7,7 @@
     python -m domains.fundamentals revenue-parts fetch [--since 2018-03] [--refresh]
     python -m domains.fundamentals revenue-parts show --ticker AAPL [--period FY2025|FY2025Q3]
         [--as-of D] [--years 5] [--json]
+    python -m domains.fundamentals revenue-parts halves [--as-of YYYY-MM-DD] [--json]
 
 `report` writes data/reports/quality/<TICKER>.md and exits 1 if any gap is unexplained.
 """
@@ -27,6 +28,7 @@ from domains.fundamentals.revenue_parts import (
     load_file,
     revenue_parts,
     revenue_parts_series,
+    unpaired_flat_halves,
 )
 from domains.fundamentals.universe import PHASE1_UNIVERSE, get_universe_company
 from shared_kernel.config import REPORTS_DIR
@@ -214,6 +216,22 @@ def cmd_revenue_parts_show(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_revenue_parts_halves(args: argparse.Namespace) -> int:
+    """Half-like segment names never read as a half (#727 item 3): a list, never an error."""
+    with get_db_connection() as conn:
+        found = unpaired_flat_halves(conn, args.as_of)
+    if args.json:
+        print(json.dumps(found, indent=2))
+        return 0
+    for f in found:
+        print(
+            f"{f['ticker'] or f['cik']} {f['axis']}={f['member']}: {f['reason']}, "
+            f"{f['filings']} filings {f['first_filed']} to {f['last_filed']}"
+        )
+    print(f"{len(found)} half-like names not read as a half")
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="python -m domains.fundamentals")
     commands = parser.add_subparsers(dest="command", required=True)
@@ -238,6 +256,10 @@ def main(argv: list[str] | None = None) -> int:
     show.add_argument("--years", type=int, default=5)
     show.add_argument("--json", action="store_true")
     show.set_defaults(func=cmd_revenue_parts_show)
+    halves = actions.add_parser("halves", help="segment names that look like a half (#727)")
+    halves.add_argument("--as-of", help="YYYY-MM-DD (default: the last day ended in New York)")
+    halves.add_argument("--json", action="store_true")
+    halves.set_defaults(func=cmd_revenue_parts_halves)
     args = parser.parse_args(argv)
     return args.func(args)
 
