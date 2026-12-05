@@ -85,8 +85,21 @@ def test_a_missing_key_exits_2_before_anything_runs(wired, monkeypatch, capsys):
     assert wired.client.requests == []
 
 
-def test_a_bad_date_exits_2(wired):
-    assert cli.main(["run", "--ticker", "TST", "--as-of", "jun.30.2020"]) == 2
+def test_a_bad_date_exits_2(wired, capsys):
+    with pytest.raises(SystemExit) as exit_:
+        cli.main(["run", "--ticker", "TST", "--as-of", "jun.30.2020"])
+    assert exit_.value.code == 2
+    err = capsys.readouterr().err
+    assert "error: argument --as-of: expected YYYY-MM-DD, got 'jun.30.2020'" in err
+    assert wired.conn.execute("SELECT COUNT(*) FROM pipeline_runs").fetchone()[0] == 0
+
+
+@pytest.mark.parametrize("bad", ["2020-13-01", "20200630", "2020-W26-2", ""])
+def test_other_forms_and_impossible_days_are_refused_too(wired, bad, capsys):
+    with pytest.raises(SystemExit) as exit_:
+        cli.main(["run", "--ticker", "TST", "--as-of", bad])
+    assert exit_.value.code == 2
+    assert f"expected YYYY-MM-DD, got {bad!r}" in capsys.readouterr().err
 
 
 def test_run_without_a_date_takes_the_last_day_ended_in_new_york(wired, capsys):

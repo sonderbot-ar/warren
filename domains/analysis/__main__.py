@@ -78,6 +78,7 @@ from domains.analysis.whatif import Change, WhatIf, WhatIfError, revalue
 from domains.fundamentals.universe import PHASE1_UNIVERSE, get_universe_company
 from domains.market.store import MarketDataError
 from shared_kernel.calendar import known_by, last_ended_day
+from shared_kernel.cli import day
 from shared_kernel.config import PROJECT_ROOT
 from shared_kernel.database import apply_migrations, get_db_connection
 
@@ -129,7 +130,7 @@ def cmd_dcf(args: argparse.Namespace) -> int:
     failed = 0
     with get_db_connection() as conn:
         apply_migrations(conn)
-        days = [date.fromisoformat(d) for d in args.as_of or []]
+        days = list(args.as_of or [])  # dates, parsed by `day`
         if not days:
             days = [last_ended_day(now())]
             print("\n".join(chosen_day_notes(conn, tickers, days[0])))
@@ -223,7 +224,7 @@ def cmd_reproduce(args: argparse.Namespace) -> int:
 
 
 def cmd_fallbacks(args: argparse.Namespace) -> int:
-    as_of = date.fromisoformat(args.as_of) if args.as_of else last_ended_day(datetime.now(UTC))
+    as_of = args.as_of if args.as_of is not None else last_ended_day(datetime.now(UTC))
     with get_db_connection() as conn:
         for check in fallback_backtest(conn, as_of):
             worst = check.worst
@@ -243,7 +244,7 @@ def cmd_fallbacks(args: argparse.Namespace) -> int:
 def cmd_debt_checks(args: argparse.Namespace) -> int:
     from domains.analysis.debt_checks import all_debt_checks, line
 
-    as_of = date.fromisoformat(args.as_of) if args.as_of else last_ended_day(datetime.now(UTC))
+    as_of = args.as_of if args.as_of is not None else last_ended_day(datetime.now(UTC))
     with get_db_connection() as conn:
         for check in all_debt_checks(conn, as_of, args.ticker):
             if check.near_miss or not args.near_misses:
@@ -254,7 +255,7 @@ def cmd_debt_checks(args: argparse.Namespace) -> int:
 def cmd_misdated_scan(args: argparse.Namespace) -> int:
     from domains.analysis.misdated_facts import scan, scan_lines
 
-    as_of = date.fromisoformat(args.as_of) if args.as_of else last_ended_day(datetime.now(UTC))
+    as_of = args.as_of if args.as_of is not None else last_ended_day(datetime.now(UTC))
     tickers = [args.ticker.upper()] if args.ticker else None
     with get_db_connection() as conn:
         try:
@@ -400,11 +401,11 @@ def render_reported(r: ReportedPeriod) -> str:
 
 
 def cmd_reported(args: argparse.Namespace) -> int:
-    as_of = date.fromisoformat(args.as_of) if args.as_of else last_ended_day(now())
+    as_of = args.as_of if args.as_of is not None else last_ended_day(now())
     results = []
     with get_db_connection() as conn:
         apply_migrations(conn)
-        if not args.as_of:  # to standard error, so --json output stays plain JSON
+        if args.as_of is None:  # to standard error, so --json output stays plain JSON
             print("\n".join(chosen_day_notes(conn, [args.ticker], as_of)), file=sys.stderr)
         try:
             results = [reported_period(conn, args.ticker, p, as_of) for p in args.period]
@@ -439,10 +440,10 @@ def render_series(s: ReportedSeries) -> str:
 
 
 def cmd_series(args: argparse.Namespace) -> int:
-    as_of = date.fromisoformat(args.as_of) if args.as_of else last_ended_day(now())
+    as_of = args.as_of if args.as_of is not None else last_ended_day(now())
     with get_db_connection() as conn:
         apply_migrations(conn)
-        if not args.as_of:  # to standard error, so --json output stays plain JSON
+        if args.as_of is None:  # to standard error, so --json output stays plain JSON
             print("\n".join(chosen_day_notes(conn, [args.ticker], as_of)), file=sys.stderr)
         try:
             series = reported_series(conn, args.ticker, args.period, as_of)
@@ -797,6 +798,7 @@ def main(argv: list[str] | None = None) -> int:
     target.add_argument("--all", action="store_true", help="the Phase 1 universe")
     dcf.add_argument(
         "--as-of",
+        type=day,
         action="append",
         help="YYYY-MM-DD, repeatable (default: the last day that has ended in New York)",
     )
@@ -812,7 +814,9 @@ def main(argv: list[str] | None = None) -> int:
     rep.set_defaults(func=cmd_reproduce)
 
     fb = commands.add_parser("fallbacks", help="compare each fallback with its primary item")
-    fb.add_argument("--as-of", help="YYYY-MM-DD (default: today)")
+    fb.add_argument(
+        "--as-of", type=day, help="YYYY-MM-DD (default: the last day ended in New York)"
+    )
     fb.set_defaults(func=cmd_fallbacks)
 
     sim = commands.add_parser("simulate", help="Monte Carlo of a stored run under shocks")
@@ -836,6 +840,7 @@ def main(argv: list[str] | None = None) -> int:
     )
     rp.add_argument(
         "--as-of",
+        type=day,
         help="YYYY-MM-DD: only filings public by then (default: the last day ended in New York)",
     )
     rp.add_argument("--json", action="store_true", help="print JSON for the app")
@@ -852,6 +857,7 @@ def main(argv: list[str] | None = None) -> int:
     )
     rs.add_argument(
         "--as-of",
+        type=day,
         help="YYYY-MM-DD: only filings public by then (default: the last day ended in New York)",
     )
     rs.add_argument("--json", action="store_true", help="print JSON for the app")
@@ -921,7 +927,7 @@ def main(argv: list[str] | None = None) -> int:
         "debt-checks", help="where the debt-due-within-a-year rules fire or nearly do (#421)"
     )
     dc.add_argument("--ticker", help="one company (default: every company)")
-    dc.add_argument("--as-of", help="YYYY-MM-DD (default: the last ended New York day)")
+    dc.add_argument("--as-of", type=day, help="YYYY-MM-DD (default: the last ended New York day)")
     dc.add_argument("--near-misses", action="store_true", help="only the near misses")
     dc.set_defaults(func=cmd_debt_checks)
 
@@ -929,7 +935,7 @@ def main(argv: list[str] | None = None) -> int:
         "misdated-scan", help="figures a filing may have put under the wrong year (#613)"
     )
     ms.add_argument("--ticker", help="one company (default: every company)")
-    ms.add_argument("--as-of", help="YYYY-MM-DD (default: the last ended New York day)")
+    ms.add_argument("--as-of", type=day, help="YYYY-MM-DD (default: the last ended New York day)")
     ms.set_defaults(func=cmd_misdated_scan)
 
     fr = commands.add_parser(

@@ -287,7 +287,7 @@ def test_a_fixed_actuals_date_is_refused_until_it_has_ended():
     assert _actuals_as_of(None) is None
     night_of_16th_ny = datetime(2026, 11, 17, 4, 59, tzinfo=UTC)  # 23:59 on the 16th in New York
     with pytest.raises(SystemExit, match="has not ended yet"):
-        _actuals_as_of("2026-11-16", night_of_16th_ny)
+        _actuals_as_of(date(2026, 11, 16), night_of_16th_ny)
     monday_over = datetime(2026, 11, 17, 5, 0, tzinfo=UTC)
-    assert _actuals_as_of("2026-11-16", monday_over) == date(2026, 11, 16)
-    assert _actuals_as_of("2026-11-15", monday_over) == date(2026, 11, 15)
+    assert _actuals_as_of(date(2026, 11, 16), monday_over) == date(2026, 11, 16)
+    assert _actuals_as_of(date(2026, 11, 15), monday_over) == date(2026, 11, 15)

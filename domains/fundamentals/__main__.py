@@ -16,7 +16,6 @@ import argparse
 import json
 import re
 import sys
-from datetime import date
 
 from domains.fundamentals import fsn_client
 from domains.fundamentals.concepts import load_concept_map
@@ -31,6 +30,7 @@ from domains.fundamentals.revenue_parts import (
     unpaired_flat_halves,
 )
 from domains.fundamentals.universe import PHASE1_UNIVERSE, get_universe_company
+from shared_kernel.cli import day
 from shared_kernel.config import REPORTS_DIR
 from shared_kernel.database import apply_migrations, get_db_connection
 
@@ -83,7 +83,7 @@ def cmd_ingest(args: argparse.Namespace) -> int:
 def cmd_report(args: argparse.Namespace) -> int:
     out_dir = REPORTS_DIR / "quality"
     out_dir.mkdir(parents=True, exist_ok=True)
-    as_of = args.as_of  # a date or None, parsed by `_day`
+    as_of = args.as_of  # a date or None, parsed by `day`
     total_unexplained = 0
     with get_db_connection() as conn:
         for company in _companies(args):
@@ -232,24 +232,6 @@ def cmd_revenue_parts_halves(args: argparse.Namespace) -> int:
     return 0
 
 
-_DAY = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}")
-
-
-def _day(text: str) -> date:
-    """An --as-of value: exactly YYYY-MM-DD and a real calendar day (backlog #735).
-
-    Refused here, as a usage error, rather than as a traceback deep in a query; and stricter than
-    `date.fromisoformat`, which also reads `20191201` or `2019-W48-7`. An empty value is refused
-    too: leave the option out to get the default day.
-    """
-    try:
-        if _DAY.fullmatch(text):
-            return date.fromisoformat(text)
-    except ValueError:
-        pass
-    raise argparse.ArgumentTypeError(f"expected YYYY-MM-DD, got {text!r}")
-
-
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="python -m domains.fundamentals")
     commands = parser.add_subparsers(dest="command", required=True)
@@ -260,9 +242,7 @@ def main(argv: list[str] | None = None) -> int:
         target.add_argument("--all", action="store_true", help="the Phase 1 universe")
         sub.set_defaults(func=func)
     commands.choices["ingest"].add_argument("--refresh", action="store_true")
-    commands.choices["report"].add_argument(
-        "--as-of", type=_day, help="YYYY-MM-DD (default: today)"
-    )
+    commands.choices["report"].add_argument("--as-of", type=day, help="YYYY-MM-DD (default: today)")
     parts = commands.add_parser("revenue-parts", help="revenue by product, segment, region (#472)")
     actions = parts.add_subparsers(dest="action", required=True)
     fetch = actions.add_parser("fetch", help="download and load the SEC's notes data sets")
@@ -273,14 +253,14 @@ def main(argv: list[str] | None = None) -> int:
     show.add_argument("--ticker", required=True)
     show.add_argument("--period", help="FY2025 or FY2025Q3 (default: the last --years years)")
     show.add_argument(
-        "--as-of", type=_day, help="YYYY-MM-DD (default: the last day ended in New York)"
+        "--as-of", type=day, help="YYYY-MM-DD (default: the last day ended in New York)"
     )
     show.add_argument("--years", type=int, default=5)
     show.add_argument("--json", action="store_true")
     show.set_defaults(func=cmd_revenue_parts_show)
     halves = actions.add_parser("halves", help="segment names that look like a half (#727)")
     halves.add_argument(
-        "--as-of", type=_day, help="YYYY-MM-DD (default: the last day ended in New York)"
+        "--as-of", type=day, help="YYYY-MM-DD (default: the last day ended in New York)"
     )
     halves.add_argument("--json", action="store_true")
     halves.set_defaults(func=cmd_revenue_parts_halves)
