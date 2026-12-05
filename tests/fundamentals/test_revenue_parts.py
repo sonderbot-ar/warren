@@ -3164,3 +3164,67 @@ def test_halves_command_takes_an_as_of(conn, monkeypatch, capsys):
     monkeypatch.setattr(cli, "get_db_connection", lambda: nullcontext(conn))
     assert cli.main(["revenue-parts", "halves", "--as-of", "2019-06-30", "--json"]) == 0
     assert [f["member"] for f in json.loads(capsys.readouterr().out)] == ["WalmartUS"]
+
+
+# --- backlog #735: a mistyped --as-of is a usage error, refused before any database work ---
+
+_AS_OF_COMMANDS = [
+    ["report", "--ticker", "XOM"],
+    ["revenue-parts", "show", "--ticker", "XOM"],
+    ["revenue-parts", "halves"],
+]
+
+
+def _no_db():
+    raise AssertionError("the database was opened for a refused date")
+
+
+@pytest.mark.parametrize("command", _AS_OF_COMMANDS)
+@pytest.mark.parametrize(
+    "bad", ["2019-13-01", "2019-02-30", "20191201", "2019-W48-7", "", "١٢٣٤-01-01"]
+)
+def test_a_mistyped_as_of_is_one_usage_error(command, bad, monkeypatch, capsys):
+    monkeypatch.setattr(cli, "get_db_connection", _no_db)
+    with pytest.raises(SystemExit) as exit_:
+        cli.main([*command, "--as-of", bad])
+    assert exit_.value.code == 2
+    out, err = capsys.readouterr()
+    assert out == ""
+    assert f"argument --as-of: expected YYYY-MM-DD, got {bad!r}" in err
+    assert "Traceback" not in err
+
+
+def test_report_passes_a_good_as_of_on_as_a_date(monkeypatch, tmp_path):
+    seen = []
+
+    class _Report:
+        ticker = "XOM"
+        unexplained: list = []
+        explained: list = []
+
+        def to_markdown(self):
+            return ""
+
+    def fake_build_report(conn, ticker, as_of=None):
+        seen.append(as_of)
+        return _Report()
+
+    monkeypatch.setattr(cli, "get_db_connection", lambda: nullcontext(None))
+    monkeypatch.setattr(cli, "build_report", fake_build_report)
+    monkeypatch.setattr(cli, "REPORTS_DIR", tmp_path / "data" / "reports")
+    assert cli.main(["report", "--ticker", "XOM", "--as-of", "2019-06-30"]) == 0
+    assert cli.main(["report", "--ticker", "XOM"]) == 0
+    assert seen == [date(2019, 6, 30), None]
+
+
+def test_show_passes_a_good_as_of_on_as_a_date(monkeypatch):
+    seen = []
+
+    def fake_series(conn, ticker, as_of, years=5):
+        seen.append(as_of)
+        return {"periods": [], "notes": [], "rows_outside_fiscal_periods": {"rows": 0}}
+
+    monkeypatch.setattr(cli, "get_db_connection", lambda: nullcontext(None))
+    monkeypatch.setattr(cli, "revenue_parts_series", fake_series)
+    assert cli.main(["revenue-parts", "show", "--ticker", "XOM", "--as-of", "2019-06-30"]) == 0
+    assert seen == [date(2019, 6, 30)]
