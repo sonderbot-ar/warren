@@ -30,7 +30,7 @@ from domains.fundamentals.revenue_parts import (
     unpaired_flat_halves,
 )
 from domains.fundamentals.universe import PHASE1_UNIVERSE, get_universe_company
-from shared_kernel.cli import day
+from shared_kernel.cli import day, month
 from shared_kernel.config import REPORTS_DIR
 from shared_kernel.database import apply_migrations, get_db_connection
 
@@ -246,7 +246,9 @@ def main(argv: list[str] | None = None) -> int:
     parts = commands.add_parser("revenue-parts", help="revenue by product, segment, region (#472)")
     actions = parts.add_subparsers(dest="action", required=True)
     fetch = actions.add_parser("fetch", help="download and load the SEC's notes data sets")
-    fetch.add_argument("--since", default="2018-03", help="YYYY-MM, the last month a file covers")
+    fetch.add_argument(
+        "--since", default="2018-03", type=month, help="YYYY-MM, the last month a file covers"
+    )
     fetch.add_argument("--refresh", action="store_true")
     fetch.set_defaults(func=cmd_revenue_parts_fetch)
     show = actions.add_parser("show")

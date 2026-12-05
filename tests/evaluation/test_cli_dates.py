@@ -71,3 +71,36 @@ def test_rescore_hands_its_actuals_day_on_as_a_date(monkeypatch):
     with pytest.raises(RuntimeError, match="stub"):
         cli.main(["rescore", "--actuals-as-of", "2026-11-16"])
     assert seen == [date(2026, 11, 16)]
+
+
+# run-grid --since is a UTC time, checked in the parser (backlog #741)
+
+
+@pytest.mark.parametrize("bad", ["2026-11-20t09:00:00z", "yesterday", "2026-11-20", ""])
+def test_a_mistyped_since_is_one_usage_error(bad, monkeypatch, capsys):
+    monkeypatch.setattr(cli, "get_db_connection", _no_db)
+    monkeypatch.setattr(cli, "load_cases", _no_db)
+    with pytest.raises(SystemExit) as exit_:
+        cli.main(["run-grid", "--max-usd", "1", "--since", bad])
+    assert exit_.value.code == 2
+    out, err = capsys.readouterr()
+    assert out == ""
+    assert err.startswith("usage: ")
+    assert f"error: argument --since: expected YYYY-MM-DDTHH:MM:SSZ (UTC), got {bad!r}" in err
+    assert "Traceback" not in err
+
+
+def test_a_future_since_is_refused_before_anything_runs(monkeypatch, capsys):
+    monkeypatch.setattr(cli, "get_db_connection", _no_db)
+    with pytest.raises(SystemExit) as exit_:
+        cli.main(["run-grid", "--max-usd", "1", "--since", "9999-01-01T00:00:00Z"])
+    assert exit_.value.code == 2
+    assert "is in the future: AI spend since then is always $0" in capsys.readouterr().err
+
+
+def test_a_good_since_reaches_the_grid_run_unchanged(monkeypatch):
+    seen = []
+    monkeypatch.setattr(cli, "cmd_run_grid", lambda args: seen.append(args.since) or 0)
+    assert cli.main(["run-grid", "--max-usd", "1", "--since", "2026-11-20T09:00:00Z"]) == 0
+    assert cli.main(["run-grid", "--max-usd", "1"]) == 0
+    assert seen == ["2026-11-20T09:00:00Z", None]

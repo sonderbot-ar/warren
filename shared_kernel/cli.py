@@ -2,14 +2,22 @@
 
 `day` is the argparse type for every day typed on a command line (`--as-of`, `--actuals-as-of`,
 `--from`, `--to`, `--end`), so a mistyped date is a usage error, refused before any database work
-(backlogs #735, #738).
+(backlogs #735, #738). `utc_instant` and `month` do the same for the two dates that are not days:
+`run-grid --since` and `revenue-parts fetch --since` (backlog #741).
 """
 
 import argparse
 import re
-from datetime import date
+from datetime import UTC, date, datetime
 
 _DAY = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}")
+_INSTANT = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z")
+_MONTH = re.compile(r"[0-9]{4}-(0[1-9]|1[0-2])")
+
+
+def _now() -> datetime:
+    """The clock `utc_instant` checks against; tests pin it."""
+    return datetime.now(UTC)
 
 
 def day(text: str) -> date:
@@ -24,3 +32,31 @@ def day(text: str) -> date:
     except ValueError:
         pass
     raise argparse.ArgumentTypeError(f"expected YYYY-MM-DD, got {text!r}")
+
+
+def utc_instant(text: str) -> str:
+    """A typed UTC time: exactly YYYY-MM-DDTHH:MM:SSZ, a real time, and not in the future.
+
+    The form `llm_calls.created_at` is stored in, so `grid_run.spent_usd` can compare text with
+    text; the text is returned unchanged. A future time is refused: no AI call is made after it
+    yet, so the spend counted would be $0 and the spending cap would not hold.
+    """
+    try:
+        if _INSTANT.fullmatch(text):
+            instant = datetime.fromisoformat(text[:-1]).replace(tzinfo=UTC)
+            if instant > _now():
+                raise argparse.ArgumentTypeError(
+                    f"{text!r} is in the future: AI spend since then is always $0, "
+                    "so the cap would not hold"
+                )
+            return text
+    except ValueError:
+        pass
+    raise argparse.ArgumentTypeError(f"expected YYYY-MM-DDTHH:MM:SSZ (UTC), got {text!r}")
+
+
+def month(text: str) -> str:
+    """A typed month: exactly YYYY-MM in ASCII digits, month 01 to 12; returned unchanged."""
+    if _MONTH.fullmatch(text):
+        return text
+    raise argparse.ArgumentTypeError(f"expected YYYY-MM, got {text!r}")
