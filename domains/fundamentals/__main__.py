@@ -30,7 +30,7 @@ from domains.fundamentals.revenue_parts import (
     unpaired_flat_halves,
 )
 from domains.fundamentals.universe import PHASE1_UNIVERSE, get_universe_company
-from shared_kernel.cli import day, month
+from shared_kernel.cli import day, month_from
 from shared_kernel.config import REPORTS_DIR
 from shared_kernel.database import apply_migrations, get_db_connection
 
@@ -232,7 +232,8 @@ def cmd_revenue_parts_halves(args: argparse.Namespace) -> int:
     return 0
 
 
-def main(argv: list[str] | None = None) -> int:
+def build_parser() -> argparse.ArgumentParser:
+    """The whole command line, built without parsing anything (tests read it, #744)."""
     parser = argparse.ArgumentParser(prog="python -m domains.fundamentals")
     commands = parser.add_subparsers(dest="command", required=True)
     for name, func in (("ingest", cmd_ingest), ("report", cmd_report)):
@@ -247,7 +248,10 @@ def main(argv: list[str] | None = None) -> int:
     actions = parts.add_subparsers(dest="action", required=True)
     fetch = actions.add_parser("fetch", help="download and load the SEC's notes data sets")
     fetch.add_argument(
-        "--since", default="2018-03", type=month, help="YYYY-MM, the last month a file covers"
+        "--since",
+        default="2018-03",
+        type=month_from(fsn_client.FIRST_MONTH, "the SEC's notes data sets start in 2009"),
+        help="YYYY-MM, the last month a file covers",
     )
     fetch.add_argument("--refresh", action="store_true")
     fetch.set_defaults(func=cmd_revenue_parts_fetch)
@@ -266,7 +270,11 @@ def main(argv: list[str] | None = None) -> int:
     )
     halves.add_argument("--json", action="store_true")
     halves.set_defaults(func=cmd_revenue_parts_halves)
-    args = parser.parse_args(argv)
+    return parser
+
+
+def main(argv: list[str] | None = None) -> int:
+    args = build_parser().parse_args(argv)
     return args.func(args)
 
 

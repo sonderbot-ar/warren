@@ -35,6 +35,9 @@ LISTING_URL = (
 )
 FILE_URL = "https://www.sec.gov/files/dera/data/financial-statement-notes-data-sets/{name}.zip"
 FSN_DIR = RAW_EDGAR_DIR / "fsn"
+# The first file on the SEC's listing is 2009q1_notes (checked dec.05.2026): a --since before
+# 2009 can only be a typo, such as 0018-03 (backlog #744).
+FIRST_MONTH = "2009-01"
 
 # 10-K and 10-Q filings and their amendments, as the companyfacts ingest keeps (ingest.FORMS).
 FORMS = frozenset({"10-K", "10-Q", "10-K/A", "10-Q/A"})

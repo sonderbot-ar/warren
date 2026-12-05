@@ -405,7 +405,8 @@ def cmd_rescore(args: argparse.Namespace) -> int:
     return 0
 
 
-def main(argv: list[str] | None = None) -> int:
+def build_parser() -> argparse.ArgumentParser:
+    """The whole command line, built without parsing anything (tests read it, #744)."""
     parser = argparse.ArgumentParser(prog="python -m domains.evaluation")
     commands = parser.add_subparsers(dest="command", required=True)
     run = commands.add_parser("run", help="score the baseline on the case library")
@@ -481,7 +482,11 @@ def main(argv: list[str] | None = None) -> int:
     rs.add_argument("--ticker", action="append", help="a ticker (repeatable); default: all")
     rs.add_argument("--actuals-as-of", type=day, help="first-reported actuals known by this day")
     rs.set_defaults(func=cmd_rescore)
-    args = parser.parse_args(argv)
+    return parser
+
+
+def main(argv: list[str] | None = None) -> int:
+    args = build_parser().parse_args(argv)
     return args.func(args)
 
 

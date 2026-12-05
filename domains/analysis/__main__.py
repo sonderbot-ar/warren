@@ -788,7 +788,8 @@ def cmd_inputs(args: argparse.Namespace) -> int:
     return 0
 
 
-def main(argv: list[str] | None = None) -> int:
+def build_parser() -> argparse.ArgumentParser:
+    """The whole command line, built without parsing anything (tests read it, #744)."""
     parser = argparse.ArgumentParser(prog="python -m domains.analysis")
     commands = parser.add_subparsers(dest="command", required=True)
 
@@ -972,7 +973,11 @@ def main(argv: list[str] | None = None) -> int:
     ib.add_argument("--json", action="store_true", help="print JSON for the app")
     ib.set_defaults(func=cmd_inputs)
 
-    args = parser.parse_args(argv)
+    return parser
+
+
+def main(argv: list[str] | None = None) -> int:
+    args = build_parser().parse_args(argv)
     return args.func(args)
 
 

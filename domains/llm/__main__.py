@@ -232,7 +232,8 @@ def cmd_report(args) -> int:
     return 0
 
 
-def main(argv: list[str] | None = None) -> int:
+def build_parser() -> argparse.ArgumentParser:
+    """The whole command line, built without parsing anything (tests read it, #744)."""
     parser = argparse.ArgumentParser(prog="python -m domains.llm")
     sub = parser.add_subparsers(dest="command", required=True)
 
@@ -256,7 +257,11 @@ def main(argv: list[str] | None = None) -> int:
     calling(sub.add_parser("check-headlines"))
     calling(sub.add_parser("stability"))
     sub.add_parser("report")
-    args = parser.parse_args(argv)
+    return parser
+
+
+def main(argv: list[str] | None = None) -> int:
+    args = build_parser().parse_args(argv)
     commands = {"classify": cmd_classify, "propose": cmd_propose, "review": cmd_review,
                 "check-headlines": cmd_check_headlines, "stability": cmd_stability,
                 "report": cmd_report}  # fmt: skip

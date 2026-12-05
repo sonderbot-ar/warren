@@ -248,7 +248,8 @@ def cmd_simulations(args) -> int:
     return 1 if any(s.reproduces is False for s in out.simulations) else 0
 
 
-def main(argv: list[str] | None = None) -> int:
+def build_parser() -> argparse.ArgumentParser:
+    """The whole command line, built without parsing anything (tests read it, #744)."""
     parser = argparse.ArgumentParser(prog="python main.py")
     sub = parser.add_subparsers(dest="command", required=True)
     run = sub.add_parser("run", help="filings to report for one company and date")
@@ -283,7 +284,11 @@ def main(argv: list[str] | None = None) -> int:
     sims.add_argument("--check", action="store_true", help="reproduce each to the cent")
     sims.add_argument("--json", action="store_true")
     sims.set_defaults(func=cmd_simulations)
-    args = parser.parse_args(argv)
+    return parser
+
+
+def main(argv: list[str] | None = None) -> int:
+    args = build_parser().parse_args(argv)
     return args.func(args)
 
 

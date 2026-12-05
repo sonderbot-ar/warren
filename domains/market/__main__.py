@@ -36,13 +36,18 @@ def cmd_load(args: argparse.Namespace) -> int:
     return 0
 
 
-def main(argv: list[str] | None = None) -> int:
+def build_parser() -> argparse.ArgumentParser:
+    """The whole command line, built without parsing anything (tests read it, #744)."""
     parser = argparse.ArgumentParser(prog="python -m domains.market")
     sub = parser.add_subparsers(dest="command", required=True)
     load = sub.add_parser("load", help="download prices and the risk-free yield")
     load.add_argument("--refresh", action="store_true", help="download again even if stored")
     load.set_defaults(func=cmd_load)
-    args = parser.parse_args(argv)
+    return parser
+
+
+def main(argv: list[str] | None = None) -> int:
+    args = build_parser().parse_args(argv)
     return args.func(args)
 
 

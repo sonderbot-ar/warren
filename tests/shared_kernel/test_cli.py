@@ -1,4 +1,4 @@
-"""The date types every command line uses (backlogs #735, #738, #741)."""
+"""The date types every command line uses (backlogs #735, #738, #741, #744)."""
 
 import argparse
 from datetime import UTC, date, datetime
@@ -6,7 +6,7 @@ from datetime import UTC, date, datetime
 import pytest
 
 from shared_kernel import cli
-from shared_kernel.cli import day, month, utc_instant
+from shared_kernel.cli import day, month, month_from, utc_instant
 
 
 @pytest.mark.parametrize(
@@ -85,3 +85,33 @@ def test_any_other_month_is_refused_with_the_form(bad):
     with pytest.raises(argparse.ArgumentTypeError) as refused:
         month(bad)
     assert str(refused.value) == f"expected YYYY-MM, got {bad!r}"
+
+
+@pytest.mark.parametrize("text", ["2009-01", "2009-02", "2009-03", "2018-03", "2026-12"])
+def test_a_month_on_or_after_the_first_is_returned_unchanged(text):
+    assert month_from("2009-01", "the data starts in 2009")(text) == text
+
+
+@pytest.mark.parametrize("early", ["0001-01", "0018-03", "1018-03", "2008-12"])
+def test_a_month_before_the_first_is_refused_with_the_reason(early):
+    with pytest.raises(argparse.ArgumentTypeError) as refused:
+        month_from("2009-01", "the data starts in 2009")(early)
+    assert str(refused.value) == f"{early!r} is before 2009-01: the data starts in 2009"
+
+
+@pytest.mark.parametrize("bad", ["2018-3", "", "0018-3"])
+def test_the_form_is_checked_before_the_floor(bad):
+    with pytest.raises(argparse.ArgumentTypeError) as refused:
+        month_from("2009-01", "the data starts in 2009")(bad)
+    assert str(refused.value) == f"expected YYYY-MM, got {bad!r}"
+
+
+def test_a_floor_in_the_wrong_form_is_refused_when_built():
+    with pytest.raises(argparse.ArgumentTypeError):
+        month_from("2009-1", "a typo in the code")
+
+
+def test_the_floored_month_reads_as_a_month_and_a_shared_check():
+    checked = month_from("2009-01", "the data starts in 2009")
+    assert checked.__name__ == "month"
+    assert checked.__module__ == "shared_kernel.cli"
