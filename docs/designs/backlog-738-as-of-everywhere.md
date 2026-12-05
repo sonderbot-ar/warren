@@ -2,7 +2,7 @@
 
 Issue: https://github.com/sonderbot-ar/warren/issues/738 (from PR #737, `docs/designs/backlog-735-as-of-arg.md`, and its gatekeeper) · Branch `backlog-738-as-of-everywhere` · Version v0.10.96 when merged.
 
-Status: In review (dec.05.2026): Steps 0–2 built; full suite 3,525 passed, 10 skipped; ruff clean.
+Status: Done (dec.05.2026). Merged as v0.10.96 (PR #740, merge `97c17b7`); gatekeeper GO (3,525 passed, 10 skipped; ruff clean); CI green. Follow-up #741.
 
 ## Problem
 
