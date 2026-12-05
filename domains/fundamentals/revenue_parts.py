@@ -267,19 +267,27 @@ def flat_half(member: str) -> tuple[str, str] | None:
 HALF_LIKE_ENDINGS = ("nonus", "unitedstates")  # case-folded: a half `flat_half` may miss (#727)
 
 
-def unpaired_flat_halves(conn: sqlite3.Connection) -> list[dict]:
-    """One-axis segment members, in every stored filing, that look like a half but are never
-    read as one (#727 item 3), so a new spelling shows up instead of passing silently:
+def unpaired_flat_halves(
+    conn: sqlite3.Connection,
+    as_of: date | str | None = None,
+    now: Callable[[], datetime] = lambda: datetime.now(UTC),
+) -> list[dict]:
+    """One-axis segment members, in every filing stored and filed on or before `as_of` (default
+    the last day ended in New York, #732 item 5), that look like a half but are never read as
+    one (#727 item 3), so a new spelling shows up instead of passing silently:
     `no_partner`, a name `flat_half` reads (`WalmartUS`) that no filing gives beside its other
     half on the same tag and period; `spelling_not_read`, a name ending, case-folded, in "NonUs"
     or "UnitedStates" that `flat_half` does not read (`UpstreamNonus`). A list for the engine
-    team; nothing here changes what `revenue_parts` reads."""
+    team; nothing here changes what `revenue_parts` reads. A half is paired only by a filing
+    on or before `as_of`, so a partner filed later never hides a lone half."""
+    day = _as_of(as_of, now)
     tickers = dict(conn.execute("SELECT cik, ticker FROM companies"))
     seen: dict[tuple, dict] = {}  # (cik, axis, member) -> filings
     regions: dict[tuple, set[str]] = defaultdict(set)  # one filing, tag, period, segment
     for cik, accession, filed, tag, end, quarters, segments in conn.execute(
         "SELECT cik, accession_no, filed_at, xbrl_concept, period_end, quarters, segments "
-        "FROM revenue_part_facts WHERE segments != ''"
+        "FROM revenue_part_facts WHERE segments != '' AND filed_at <= ?",
+        (day.isoformat(),),
     ):
         pairs = parse_segments(segments)
         if len(pairs) != 1 or AXES.get(pairs[0][0], ("",))[0] != "segment":
@@ -1102,7 +1110,10 @@ def _spellings(histories: list[list[Step]]) -> dict[str, str]:
 def _with_spellings(relabels: dict[str, str], spellings: dict[str, str]) -> dict[str, str]:
     """Relabels (`_renames`) and respellings (`_spellings`) as one map, old name -> newest
     name: a name is relabelled as filed or under its newest spelling, then respelled, until
-    nothing changes. A name the two maps would send round a loop keeps its own."""
+    nothing changes. A name the two maps would send round a loop keeps its own. When the two
+    maps contradict each other (respellings X -> Y, relabels Y -> X), the relabel wins: Y -> X,
+    and X keeps its own (#732 item 1). A relabel is a filing that gives one period under a new
+    name, which says more than the order the spellings were filed in."""
     out = {}
     for name in set(relabels) | set(spellings):
         now, path = name, {name}
@@ -1839,7 +1850,10 @@ def _series_names(results: list[dict]) -> None:
     """Set `series_member` on every member of a series: its filed name, or, for a member the
     series' periods spell differently (`spelling_key`), the spelling of the newest period that
     uses one (#727), so one member keeps one name, place and colour across the series. A key
-    that any one period gives twice on one axis is two members, each under its own name."""
+    that any one period gives twice on one axis is two members, each under its own name.
+    "Newest" is the series' period order (by period end), not the filing date (#732 item 2):
+    where a later filing restates an earlier period, the earlier period's spelling still loses to
+    a later period's."""
     for name in {a["axis"] for r in results for a in r["axes"]}:
         newest: dict[str, str] = {}
         twice: set[str] = set()
