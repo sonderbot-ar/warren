@@ -2,7 +2,7 @@
 
 Issue: https://github.com/sonderbot-ar/warren/issues/730 (from the paper review of scout #729, import-linter, NO-GO) · Branch `backlog-730-import-layers` · Version v0.10.99 when merged.
 
-Status: In progress (dec.06.2026).
+Status: PR open (dec.06.2026).
 
 ## Problem
 
