@@ -2,28 +2,10 @@
 hard-coded in logic"): the app owns the words; `text` is the English fallback."""
 
 import warnings
-from dataclasses import dataclass
 
 from domains.analysis.statutory_tax import JURISDICTIONS
+from shared_kernel.coded import Coded, require_code  # noqa: F401 (re-exported, backlog #749)
 from shared_kernel.data_warnings import DataWarning
-
-
-@dataclass(frozen=True)
-class Coded:
-    """A gap, note or warning as a stable code with parameters; `text` is an English fallback."""
-
-    code: str
-    params: dict
-    text: str
-
-
-def require_code(code: str | None, allowed: frozenset, kind: str) -> None:
-    """Refuse a code outside its set (backlog #519): a `RuntimeError`, never an `assert` (which
-    `python -O` drops) or a `ValueError` (which callers catch as a data refusal), because an
-    unknown code is a slip in Warren's code that the app's text catalogue can't cover."""
-    if code is not None and code not in allowed:
-        raise RuntimeError(f"unknown {kind} code {code!r}")
-
 
 # Every code a run's notes can carry (backlog #172): build warnings, post-checks, missing bounds,
 # and `note_text` for a stored line without one. The app's text catalogue covers this set.
