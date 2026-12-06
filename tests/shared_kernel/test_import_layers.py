@@ -235,10 +235,6 @@ LEAF = "domains.analysis.financial_math"
 # every import that points to the same or a higher level today, each with how it goes away; the
 # list only shrinks: a new one fails, and so does one that no longer exists
 BACK_EDGES = {
-    ("domains.market", "domains.analysis"): (
-        "store.py reads its refusal codes from analysis.coded; the codes module moves below the "
-        "sources"
-    ),
     ("domains.news", "domains.analysis"): (
         "cluster.py reads runs.code_version; the code-version helper moves to shared_kernel"
     ),
@@ -318,6 +314,16 @@ def test_fundamentals_no_longer_imports_analysis(crossings):
     # but revenue_parts still uses the calculator, which is not an edge
     assert any(
         here == "domains.fundamentals" and target == "domains.analysis" and _is_leaf(names)
+        for here, target, names, _ in crossings
+    )
+
+
+def test_market_no_longer_imports_analysis(crossings):
+    # closed by backlog #749: store.py reads Coded and require_code from shared_kernel
+    assert ("domains.market", "domains.analysis") not in edges(crossings)
+    # but erp.py and yields.py still use the calculator, which is not an edge
+    assert any(
+        here == "domains.market" and target == "domains.analysis" and _is_leaf(names)
         for here, target, names, _ in crossings
     )
 
