@@ -2,7 +2,7 @@
 
 Analysis runs, evaluation batches, range builds, forecast origins, pipeline runs and news
 clustering runs all record it, so it lives in the kernel rather than in any one layer
-(backlog #750). Standard library only: the kernel imports no other package.
+(backlog #750). Standard library only; it imports no Warren package.
 """
 
 import subprocess

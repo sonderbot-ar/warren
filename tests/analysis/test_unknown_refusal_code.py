@@ -15,14 +15,14 @@ from domains.analysis.coded import (
 from domains.analysis.math_engine import EngineError
 from domains.analysis.montecarlo import SimulationError
 from domains.evaluation.ranges import RangeError
-from domains.market.store import MarketDataError
+from domains.market.store import MARKET_REFUSAL_CODES, MarketDataError
 from domains.orchestration import simulations
 
 CLASSES = [
     (RangeError, RANGE_REFUSAL_CODES),
     (SimulationError, SIMULATION_REFUSAL_CODES),
     (EngineError, ENGINE_REFUSAL_CODES),
-    (MarketDataError, ENGINE_REFUSAL_CODES),
+    (MarketDataError, MARKET_REFUSAL_CODES),  # backlog #749: market owns its codes
 ]
 
 
