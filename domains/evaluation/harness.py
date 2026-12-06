@@ -15,11 +15,12 @@ import json
 import re
 import sqlite3
 import warnings
-from dataclasses import dataclass
 from datetime import UTC, date, datetime, timedelta
 
+from domains.analysis.actuals import ITEMS, Actual, ActualsError, ebit_alternative, label
+from domains.analysis.actuals import first_reported as _first_reported
 from domains.analysis.dcf import YEARS
-from domains.analysis.math_engine import CHAINS, EngineError, UserChoice, step_quarter, trace
+from domains.analysis.math_engine import CHAINS, EngineError, UserChoice, step_quarter
 from domains.analysis.montecarlo import (
     DEFAULT_SAMPLES,
     SimulationError,
@@ -46,7 +47,6 @@ DIRECTION_BAND = 0.005  # a change within ±0.5% of the prior year counts as fla
 # a year-earlier figure in the actual's own filing this far from the run's is a change of basis
 BASIS_TOLERANCE = 0.005
 ACCESSION = re.compile(r"\b\d{10}-\d{2}-\d{6}\b")
-ITEMS = sorted({"revenue", *(item for alt in CHAINS["ebit"] for item in alt)})
 # with_shocks only where guidance exists (M4); llm_* only where the AI's set holds shocks (M8)
 VARIANTS = ("baseline", "naive_srw", "with_shocks", "llm_named", "llm_masked")
 SHOCKED = ("with_shocks", "llm_named", "llm_masked")
@@ -69,10 +69,6 @@ def parse_label(label: str) -> tuple[int, int]:
     if match is None:
         raise EvaluationError(f"not a fiscal quarter label: {label}")
     return int(match.group(1)), int(match.group(2))
-
-
-def label(fiscal_year: int, quarter: int) -> str:
-    return f"FY{fiscal_year}Q{quarter}"
 
 
 # -- guards ------------------------------------------------------------------------------------
@@ -150,14 +146,11 @@ def guard_coverage(case: Case) -> None:
 
 
 def _alternative(method: str) -> int:
-    """Which EBIT alternative a history:ebit row used (0 primary, i for the i-th fallback)."""
-    if not method.startswith("fallback: "):
-        return 0
-    items = tuple(method.removeprefix("fallback: ").split(" = ", 1)[0].split(" + "))
+    """Which EBIT alternative a history:ebit row used (`actuals.ebit_alternative`)."""
     try:
-        return CHAINS["ebit"].index(items)
-    except ValueError as e:
-        raise EvaluationError(f"unrecognised EBIT method: {method[:80]}") from e
+        return ebit_alternative(method)
+    except ActualsError as e:
+        raise EvaluationError(str(e)) from e
 
 
 def _quarterly(conn, cik: str, as_of: date | str, mode: str) -> dict[tuple, Fact]:
@@ -167,50 +160,15 @@ def _quarterly(conn, cik: str, as_of: date | str, mode: str) -> dict[tuple, Fact
     return {(f.canonical_name, f.fiscal_year, f.fiscal_period): f for f in facts}
 
 
-@dataclass(frozen=True)
-class Actual:
-    revenue: Fact
-    ebit: float
-    ebit_facts: list[Fact]
-    filed_at: date
-
-    @property
-    def derived(self) -> bool:
-        return self.revenue.derived or any(f.derived for f in self.ebit_facts)
-
-    @property
-    def method(self) -> str:
-        return "; ".join(trace(f) for f in [self.revenue, *self.ebit_facts])
-
-
 def first_reported(
     facts: dict[tuple, Fact], fiscal_year: int, quarter: int, alternative: int
 ) -> Actual | None:
-    """A quarter's revenue and EBIT as first reported, EBIT on the run's own definition.
-
-    None when the quarter isn't reported yet. Fails when it is reported but only under another
-    EBIT definition, so forecast and actual are never on different definitions.
-    """
-    period = f"Q{quarter}"
-    revenue = facts.get(("revenue", fiscal_year, period))
-    if revenue is None:
-        return None
-    alternatives = CHAINS["ebit"]
-    chosen = [facts.get((item, fiscal_year, period)) for item in alternatives[alternative]]
-    if any(f is None for f in chosen):
-        others = [
-            " + ".join(alt)
-            for i, alt in enumerate(alternatives)
-            if i != alternative and all(facts.get((n, fiscal_year, period)) for n in alt)
-        ]
-        detail = f"reported only as {', '.join(others)}" if others else "not reported"
-        raise EvaluationError(
-            f"EBIT for {label(fiscal_year, quarter)} on the run's definition "
-            f"({' + '.join(alternatives[alternative])}) is {detail}"
-        )
-    used = [f for f in chosen if f is not None]
-    filed = max(f.filed_at for f in [revenue, *used])
-    return Actual(revenue, sum(f.value for f in used), used, filed)
+    """A quarter's actual as first reported (`actuals.first_reported`); fails with an
+    EvaluationError when it is reported only under another EBIT definition."""
+    try:
+        return _first_reported(facts, fiscal_year, quarter, alternative)
+    except ActualsError as e:
+        raise EvaluationError(str(e)) from e
 
 
 def basis_change(row: dict) -> bool | None:

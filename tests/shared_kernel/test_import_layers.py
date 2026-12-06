@@ -236,10 +236,6 @@ LEAF = "domains.analysis.financial_math"
 # every import that points to the same or a higher level today, each with how it goes away; the
 # list only shrinks: a new one fails, and so does one that no longer exists
 BACK_EDGES = {
-    ("domains.llm", "domains.evaluation"): (
-        "propose.py reads harness.ITEMS, _alternative and first_reported, and llm's command line "
-        "the case list; both move to a module below llm"
-    ),
     ("domains.evaluation", "domains.orchestration"): (
         "evaluation's run-grid command runs the pipeline; the command moves to orchestration's "
         "command line"
@@ -330,8 +326,8 @@ def test_a_new_wrong_way_edge_fails(crossings):
 
 def test_a_listed_edge_that_is_gone_fails(crossings):
     graph = edges(crossings)
-    del graph[("domains.llm", "domains.evaluation")]
-    assert drift(graph) == {"gone": ["domains.llm -> domains.evaluation"]}
+    del graph[("domains.evaluation", "domains.orchestration")]
+    assert drift(graph) == {"gone": ["domains.evaluation -> domains.orchestration"]}
 
 
 def test_news_no_longer_imports_analysis(crossings):
@@ -375,3 +371,10 @@ def test_news_reads_the_case_list_from_below(crossings):
 def test_the_case_package_reads_only_the_kernel_and_fundamentals(crossings):
     targets = {target for here, target, *_ in crossings if here == "domains.cases"}
     assert targets == {"shared_kernel", "domains.fundamentals"}
+
+
+def test_llm_no_longer_imports_evaluation(crossings):
+    # closed by backlog #751 Step 2: propose.py reads actuals from domains/analysis/actuals.py
+    graph = edges(crossings)
+    assert ("domains.llm", "domains.evaluation") not in graph
+    assert ("domains.llm", "domains.cases") in graph
