@@ -5,8 +5,8 @@ from datetime import date
 
 import pytest
 
-from domains.evaluation import grid
-from domains.evaluation.cases import COLUMNS, CaseError, load_cases
+from domains.cases import grid
+from domains.cases.library import COLUMNS, CaseError, load_cases
 from domains.evaluation.harness import EvaluationError, guard_coverage
 from domains.fundamentals.universe import UniverseCompany
 
@@ -146,7 +146,7 @@ def test_a_grid_date_shared_with_a_hand_picked_case_stays_and_is_listed(tmp_path
 
 
 def test_storing_a_grid_case_never_overwrites_a_hand_picked_one(company, tmp_path):
-    from domains.evaluation.cases import Case, store_cases
+    from domains.cases.library import Case, store_cases
 
     ticker = company.execute("SELECT ticker FROM companies LIMIT 1").fetchone()[0]
     hand = Case(f"{ticker}_2020-05-15", ticker, date(2020, 5, 15), "guidance", "Hand", 4,
@@ -167,7 +167,7 @@ def test_storing_a_grid_case_never_overwrites_a_hand_picked_one(company, tmp_pat
 
 def test_storing_a_grid_case_again_updates_its_horizon(company):
     # #591: the grid rule lengthened Exxon's cases (#582); the stored row follows the rule
-    from domains.evaluation.cases import Case, store_cases
+    from domains.cases.library import Case, store_cases
 
     ticker = company.execute("SELECT ticker FROM companies LIMIT 1").fetchone()[0]
     first = Case(f"{ticker}_2025-05-15", ticker, date(2025, 5, 15), "grid", grid.DESCRIPTION, 3,

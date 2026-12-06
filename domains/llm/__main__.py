@@ -25,7 +25,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 from domains.analysis.runs import run_baseline
-from domains.evaluation.cases import CASES_PATH, Case, load_cases
+from domains.cases.library import CASES_PATH, Case, load_cases
 from domains.llm import calls, extract, headlines, propose, report, review
 from domains.llm.client import AnthropicClient, LLMError, Reply
 from domains.news.matching import load_aliases, load_headline_rule

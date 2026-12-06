@@ -26,7 +26,7 @@ from langgraph.graph import END, START, StateGraph
 from langgraph.types import Command
 
 from domains.analysis.runs import code_version
-from domains.evaluation.cases import CASES_PATH, load_cases
+from domains.cases.library import CASES_PATH, load_cases
 from domains.llm import calls
 from domains.orchestration import nodes, report
 from domains.orchestration.state import PipelineState

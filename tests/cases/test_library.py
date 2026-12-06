@@ -2,7 +2,7 @@
 
 import pytest
 
-from domains.evaluation.cases import CASES_PATH, COLUMNS, CaseError, load_cases, store_cases
+from domains.cases.library import CASES_PATH, COLUMNS, CaseError, load_cases, store_cases
 from shared_kernel.database import apply_migrations, get_db_connection
 
 GOOD = {

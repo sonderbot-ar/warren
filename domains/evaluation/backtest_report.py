@@ -11,8 +11,8 @@ import statistics
 from collections import defaultdict
 from pathlib import Path
 
+from domains.cases import grid
 from domains.evaluation import backtest as bt
-from domains.evaluation import grid
 from domains.evaluation import grid_report as gr
 from domains.evaluation.backtest_batch import LLM_VARIANTS, batch_notes
 from domains.evaluation.report import REPORTS_DIR, load_rows

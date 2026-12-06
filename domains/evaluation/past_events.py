@@ -22,8 +22,8 @@ from pathlib import Path
 
 from domains.analysis.financial_math import ratio
 from domains.analysis.reported import Coded, Filing
+from domains.cases.library import CASES_PATH, EVENT_TYPES, Case, cases_sha256, load_cases
 from domains.evaluation import run_ranges as RN
-from domains.evaluation.cases import CASES_PATH, EVENT_TYPES, Case, cases_sha256, load_cases
 from domains.evaluation.harness import EvaluationError, label, parse_label, score
 from domains.evaluation.hindsight import Hindsight, against_actuals
 from domains.evaluation.track_record import ITEMS, MIN_QUARTERS, _group_rows

@@ -14,8 +14,8 @@ from datetime import date
 
 import numpy as np
 
+from domains.cases import grid
 from domains.evaluation import backtest as bt
-from domains.evaluation import grid
 
 BLOCK = 4  # consecutive dates per block in the moving-block sensitivity (Künsch 1989)
 GROUPS = ("A", "B", "C")

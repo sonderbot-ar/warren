@@ -3,10 +3,11 @@
 from contextlib import contextmanager
 from datetime import date
 
+from domains.cases import library as cases
 from domains.evaluation import __main__ as cli
-from domains.evaluation import cases, harness, report
+from domains.evaluation import harness, report
+from tests.cases.test_library import GOOD, write
 from tests.evaluation.conftest import CHOICES
-from tests.evaluation.test_cases import GOOD, write
 
 TODAY = date(2020, 6, 30)
 
