@@ -125,7 +125,8 @@ def cmd_report(args) -> int:
     return 0
 
 
-def main(argv: list[str] | None = None) -> int:
+def build_parser() -> argparse.ArgumentParser:
+    """The whole command line, built without parsing anything (tests read it, #744)."""
     parser = argparse.ArgumentParser(prog="python -m domains.news")
     commands = parser.add_subparsers(dest="command", required=True)
 
@@ -153,7 +154,11 @@ def main(argv: list[str] | None = None) -> int:
     with_cases(commands.add_parser("report", help="coverage and precision")).set_defaults(
         func=cmd_report, all_cases=True
     )
-    args = parser.parse_args(argv)
+    return parser
+
+
+def main(argv: list[str] | None = None) -> int:
+    args = build_parser().parse_args(argv)
     return args.func(args)
 
 

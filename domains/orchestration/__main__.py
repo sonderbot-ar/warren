@@ -24,7 +24,6 @@ for review.
 
 import argparse
 import sys
-from datetime import date
 
 from domains.analysis.montecarlo import reproduce_simulation
 from domains.analysis.runs import reproduce
@@ -33,6 +32,7 @@ from domains.llm import calls
 from domains.llm.client import AnthropicClient
 from domains.orchestration import graph, nodes, report
 from shared_kernel.calendar import last_ended_day
+from shared_kernel.cli import day
 from shared_kernel.config import DATA_DIR, REPORTS_DIR, ConfigError, anthropic_api_key
 from shared_kernel.database import apply_migrations, get_db_connection
 
@@ -103,11 +103,7 @@ def _finish(out: graph.Outcome, deps: nodes.Deps, review: str) -> int:
 
 
 def cmd_run(args) -> int:
-    try:
-        as_of = date.fromisoformat(args.as_of) if args.as_of else None
-    except ValueError:
-        print(f"--as-of must be YYYY-MM-DD, got {args.as_of!r}", file=sys.stderr)
-        return 2
+    as_of = args.as_of  # a date or None, parsed by `day`
     if not args.offline:
         try:
             anthropic_api_key()  # before anything runs, so a missing key costs nothing
@@ -252,12 +248,15 @@ def cmd_simulations(args) -> int:
     return 1 if any(s.reproduces is False for s in out.simulations) else 0
 
 
-def main(argv: list[str] | None = None) -> int:
+def build_parser() -> argparse.ArgumentParser:
+    """The whole command line, built without parsing anything (tests read it, #744)."""
     parser = argparse.ArgumentParser(prog="python main.py")
     sub = parser.add_subparsers(dest="command", required=True)
     run = sub.add_parser("run", help="filings to report for one company and date")
     run.add_argument("--ticker", required=True)
-    run.add_argument("--as-of", help="YYYY-MM-DD (default: the last day ended in New York)")
+    run.add_argument(
+        "--as-of", type=day, help="YYYY-MM-DD (default: the last day ended in New York)"
+    )
     run.add_argument("--variant", choices=("named", "masked", "both"),
                      help="default: both for an eval case, else named")  # fmt: skip
     run.add_argument("--review", choices=("auto", "manual", "later"),
@@ -285,7 +284,11 @@ def main(argv: list[str] | None = None) -> int:
     sims.add_argument("--check", action="store_true", help="reproduce each to the cent")
     sims.add_argument("--json", action="store_true")
     sims.set_defaults(func=cmd_simulations)
-    args = parser.parse_args(argv)
+    return parser
+
+
+def main(argv: list[str] | None = None) -> int:
+    args = build_parser().parse_args(argv)
     return args.func(args)
 
 

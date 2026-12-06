@@ -66,6 +66,7 @@ from domains.evaluation.guidance import guidance_sha256, load_guides
 from domains.evaluation.harness import run_batch
 from domains.evaluation.report import load_rows, summary, write_report
 from shared_kernel.calendar import last_ended_day
+from shared_kernel.cli import day, utc_instant
 from shared_kernel.config import PROJECT_ROOT
 from shared_kernel.database import apply_migrations, get_db_connection
 
@@ -130,15 +131,17 @@ def _guides(args: argparse.Namespace):
     return load_guides(Path(args.guidance)), guidance_sha256(Path(args.guidance))
 
 
-def _actuals_as_of(text: str | None, now: datetime | None = None) -> date | None:
-    """A fixed actuals date, refused until it has ended (nothing filed later can count)."""
-    if text is None:
+def _actuals_as_of(chosen: date | None, now: datetime | None = None) -> date | None:
+    """A fixed actuals date, refused until it has ended (nothing filed later can count).
+
+    The parser has already read it with `day`, so a mistyped date never gets here.
+    """
+    if chosen is None:
         return None
-    day = date.fromisoformat(text)
     last = last_ended_day(now or datetime.now(UTC))
-    if day > last:
-        raise SystemExit(f"--actuals-as-of {day} has not ended yet (last ended day: {last})")
-    return day
+    if chosen > last:
+        raise SystemExit(f"--actuals-as-of {chosen} has not ended yet (last ended day: {last})")
+    return chosen
 
 
 def cmd_backtest(args: argparse.Namespace) -> int:
@@ -178,12 +181,11 @@ def cmd_reproduce(args: argparse.Namespace) -> int:
 
 
 def cmd_ranges_origins(args: argparse.Namespace) -> int:
-    from datetime import date
 
     from domains.evaluation import ranges
 
-    start = date.fromisoformat(args.start) if args.start else ranges.FIRST_ORIGIN
-    end = date.fromisoformat(args.end) if args.end else ranges.LAST_ORIGIN
+    start = args.start if args.start is not None else ranges.FIRST_ORIGIN
+    end = args.end if args.end is not None else ranges.LAST_ORIGIN
     with get_db_connection() as conn:
         apply_migrations(conn)
         counts = ranges.build_origins(conn, args.ticker, start, end)
@@ -246,11 +248,10 @@ def cmd_ranges_reproduce(args: argparse.Namespace) -> int:
 
 def cmd_grid(args) -> int:
     """Write or check the grid file (M10): every company on every rule-picked date."""
-    from datetime import date
 
     from domains.evaluation import grid
 
-    end = date.fromisoformat(args.end) if args.end else grid.GRID_END
+    end = args.end if args.end is not None else grid.GRID_END
     if args.write:
         cases = grid.write_grid(end=end)
         print(f"wrote {len(cases)} grid cases to {grid.GRID_PATH}")
@@ -273,17 +274,16 @@ def cmd_grid(args) -> int:
 
 def cmd_run_grid(args) -> int:
     """Run the grid cases through the pipeline (M10), under one spending cap."""
-    from datetime import date
 
     from domains.evaluation import grid, grid_run
 
     cases = grid.load_grid()
     if args.ticker:
         cases = [c for c in cases if c.ticker in {t.upper() for t in args.ticker}]
-    if args.start:
-        cases = [c for c in cases if c.event_date >= date.fromisoformat(args.start)]
-    if args.end:
-        cases = [c for c in cases if c.event_date <= date.fromisoformat(args.end)]
+    if args.start is not None:
+        cases = [c for c in cases if c.event_date >= args.start]
+    if args.end is not None:
+        cases = [c for c in cases if c.event_date <= args.end]
     with get_db_connection() as conn:
         apply_migrations(conn)
         todo, done = grid_run.pending(conn, cases)
@@ -340,12 +340,11 @@ def cmd_ranges_run(args: argparse.Namespace) -> int:
 
 def cmd_track_record(args: argparse.Namespace) -> int:
     import json
-    from datetime import date
 
     from domains.evaluation import track_record
     from domains.evaluation.harness import EvaluationError
 
-    as_of = date.fromisoformat(args.as_of) if args.as_of else None
+    as_of = args.as_of  # a date or None, parsed by `day`
     with get_db_connection() as conn:
         apply_migrations(conn)
         try:
@@ -362,12 +361,11 @@ def cmd_track_record(args: argparse.Namespace) -> int:
 
 def cmd_past_events(args: argparse.Namespace) -> int:
     import json
-    from datetime import date
 
     from domains.evaluation import past_events
     from domains.evaluation.harness import EvaluationError
 
-    as_of = date.fromisoformat(args.as_of) if args.as_of else None
+    as_of = args.as_of  # a date or None, parsed by `day`
     with get_db_connection() as conn:
         apply_migrations(conn)
         try:
@@ -385,7 +383,7 @@ def cmd_past_events(args: argparse.Namespace) -> int:
 def cmd_rescore(args: argparse.Namespace) -> int:
     from domains.evaluation import rescore
 
-    actuals = date.fromisoformat(args.actuals_as_of) if args.actuals_as_of else None
+    actuals = args.actuals_as_of  # a date or None, parsed by `day`
     with get_db_connection() as conn:
         result = rescore.hindsight_rescore(conn, args.ticker, actuals)
     path = rescore.write_report(
@@ -407,7 +405,8 @@ def cmd_rescore(args: argparse.Namespace) -> int:
     return 0
 
 
-def main(argv: list[str] | None = None) -> int:
+def build_parser() -> argparse.ArgumentParser:
+    """The whole command line, built without parsing anything (tests read it, #744)."""
     parser = argparse.ArgumentParser(prog="python -m domains.evaluation")
     commands = parser.add_subparsers(dest="command", required=True)
     run = commands.add_parser("run", help="score the baseline on the case library")
@@ -422,7 +421,9 @@ def main(argv: list[str] | None = None) -> int:
     bt.add_argument("--case", action="append", help="a case id (repeatable); default: all")
     bt.add_argument("--cases-file", default=str(CASES_PATH))
     bt.add_argument("--guidance", help="transcribed company guidance (M4); default: none")
-    bt.add_argument("--actuals-as-of", help="score actuals public by this ended day (M10)")
+    bt.add_argument(
+        "--actuals-as-of", type=day, help="score actuals public by this ended day (M10)"
+    )
     bt.set_defaults(func=cmd_backtest)
     rp = commands.add_parser("reproduce", help="score a stored backtest batch again")
     rp.add_argument("--batch", required=True)
@@ -433,8 +434,8 @@ def main(argv: list[str] | None = None) -> int:
     rcmd = rg.add_subparsers(dest="ranges_command", required=True)
     ro = rcmd.add_parser("origins", help="run the baseline monthly and store its misses")
     ro.add_argument("--ticker", action="append", help="a ticker (repeatable); default: all")
-    ro.add_argument("--from", dest="start", help="first origin month, YYYY-MM-DD")
-    ro.add_argument("--to", dest="end", help="last origin month, YYYY-MM-DD")
+    ro.add_argument("--from", dest="start", type=day, help="first origin day, YYYY-MM-DD")
+    ro.add_argument("--to", dest="end", type=day, help="last origin day, YYYY-MM-DD")
     ro.set_defaults(func=cmd_ranges_origins)
     rt = rcmd.add_parser("test", help="build every range and write the report")
     rt.add_argument("--batch", help="an M8 backtest batch whose cases to range")
@@ -446,16 +447,19 @@ def main(argv: list[str] | None = None) -> int:
     rr.set_defaults(func=cmd_ranges_reproduce)
     gr = commands.add_parser("grid", help="write or check the rule-dated grid cases (M10)")
     gr.add_argument("--write", action="store_true", help="regenerate the file from the rule")
-    gr.add_argument("--end", help="the last grid date, YYYY-MM-DD; default: grid.GRID_END")
+    gr.add_argument(
+        "--end", type=day, help="the last grid date, YYYY-MM-DD; default: grid.GRID_END"
+    )
     gr.set_defaults(func=cmd_grid)
     rgr = commands.add_parser("run-grid", help="run the grid cases through the pipeline (M10)")
     rgr.add_argument("--max-usd", type=float, required=True, help="the spending cap for AI calls")
     rgr.add_argument("--ticker", action="append", help="a ticker (repeatable); default: all")
-    rgr.add_argument("--from", dest="start", help="first grid date, YYYY-MM-DD")
-    rgr.add_argument("--to", dest="end", help="last grid date, YYYY-MM-DD")
+    rgr.add_argument("--from", dest="start", type=day, help="first grid date, YYYY-MM-DD")
+    rgr.add_argument("--to", dest="end", type=day, help="last grid date, YYYY-MM-DD")
     rgr.add_argument("--dry-run", action="store_true", help="list what would run and its cost")
-    rgr.add_argument("--since", help="count AI spend from this UTC time (YYYY-MM-DDTHH:MM:SSZ), so "
-                     "a restarted run stays under the same cap; default: now")  # fmt: skip
+    rgr.add_argument("--since", type=utc_instant, help="count AI spend from this UTC time "
+                     "(YYYY-MM-DDTHH:MM:SSZ), so a restarted run stays under the same cap; "
+                     "default: now")  # fmt: skip
     rgr.set_defaults(func=cmd_run_grid)
 
     rn = rcmd.add_parser("run", help="a stored run's range and the range's track record")
@@ -465,20 +469,24 @@ def main(argv: list[str] | None = None) -> int:
     rn.set_defaults(func=cmd_ranges_run)
     tr = commands.add_parser("track-record", help="how well Warren has forecast one company")
     tr.add_argument("--ticker", required=True)
-    tr.add_argument("--as-of", help="YYYY-MM-DD; default: the last day ended in New York")
+    tr.add_argument("--as-of", type=day, help="YYYY-MM-DD; default: the last day ended in New York")
     tr.add_argument("--json", action="store_true", help="print JSON for the app")
     tr.set_defaults(func=cmd_track_record)
     pe = commands.add_parser("past-events", help="past cases of an event type, chosen by rule")
     pe.add_argument("--ticker", required=True, help="the company the question is about")
     pe.add_argument("--event-type", required=True, help="e.g. guidance, m_and_a, policy")
-    pe.add_argument("--as-of", help="YYYY-MM-DD; default: the last day ended in New York")
+    pe.add_argument("--as-of", type=day, help="YYYY-MM-DD; default: the last day ended in New York")
     pe.add_argument("--json", action="store_true", help="print JSON for the app")
     pe.set_defaults(func=cmd_past_events)
     rs = commands.add_parser("rescore", help="hindsight: the M9 origins on the fresh runs")
     rs.add_argument("--ticker", action="append", help="a ticker (repeatable); default: all")
-    rs.add_argument("--actuals-as-of", help="first-reported actuals known by this day")
+    rs.add_argument("--actuals-as-of", type=day, help="first-reported actuals known by this day")
     rs.set_defaults(func=cmd_rescore)
-    args = parser.parse_args(argv)
+    return parser
+
+
+def main(argv: list[str] | None = None) -> int:
+    args = build_parser().parse_args(argv)
     return args.func(args)
 
 

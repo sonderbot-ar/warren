@@ -12,6 +12,7 @@ from hypothesis import strategies as st
 
 import domains.fundamentals.__main__ as cli
 from domains.analysis.reported import LENGTH_NOTE_DAYS
+from domains.fundamentals import period_lengths
 from domains.fundamentals import revenue_parts as rp
 from domains.fundamentals.fsn_client import Filtered
 from domains.fundamentals.revenue_parts import (
@@ -1374,6 +1375,8 @@ def test_the_length_rule_is_the_reported_figures_rule(conn, monkeypatch, previou
     # 3 days since #700 (it was 7, which missed Coca-Cola's moved quarter ends): one constant for
     # the reported figures, the input charts and the revenue-part changes
     assert LENGTH_NOTE_DAYS == 3
+    # one object, defined with the data layer, so revenue_parts need not import analysis (#730)
+    assert LENGTH_NOTE_DAYS is period_lengths.LENGTH_NOTE_DAYS
     _years_with_starts(monkeypatch, previous_start)
     _one_table(conn)
     axis, _ = _change(conn)
@@ -3164,3 +3167,84 @@ def test_halves_command_takes_an_as_of(conn, monkeypatch, capsys):
     monkeypatch.setattr(cli, "get_db_connection", lambda: nullcontext(conn))
     assert cli.main(["revenue-parts", "halves", "--as-of", "2019-06-30", "--json"]) == 0
     assert [f["member"] for f in json.loads(capsys.readouterr().out)] == ["WalmartUS"]
+
+
+# --- backlog #735: a mistyped --as-of is a usage error, refused before any database work ---
+
+_AS_OF_COMMANDS = [
+    ["report", "--ticker", "XOM"],
+    ["revenue-parts", "show", "--ticker", "XOM"],
+    ["revenue-parts", "halves"],
+]
+
+
+def _no_db():
+    raise AssertionError("the database was opened for a refused date")
+
+
+@pytest.mark.parametrize("command", _AS_OF_COMMANDS)
+@pytest.mark.parametrize(
+    "bad", ["2019-13-01", "2019-02-30", "20191201", "2019-W48-7", "", "١٢٣٤-01-01"]
+)
+def test_a_mistyped_as_of_is_one_usage_error(command, bad, monkeypatch, capsys):
+    monkeypatch.setattr(cli, "get_db_connection", _no_db)
+    with pytest.raises(SystemExit) as exit_:
+        cli.main([*command, "--as-of", bad])
+    assert exit_.value.code == 2
+    out, err = capsys.readouterr()
+    assert out == ""
+    assert f"argument --as-of: expected YYYY-MM-DD, got {bad!r}" in err
+    assert "Traceback" not in err
+
+
+def test_report_passes_a_good_as_of_on_as_a_date(monkeypatch, tmp_path):
+    seen = []
+
+    class _Report:
+        ticker = "XOM"
+        unexplained: list = []
+        explained: list = []
+
+        def to_markdown(self):
+            return ""
+
+    def fake_build_report(conn, ticker, as_of=None):
+        seen.append(as_of)
+        return _Report()
+
+    monkeypatch.setattr(cli, "get_db_connection", lambda: nullcontext(None))
+    monkeypatch.setattr(cli, "build_report", fake_build_report)
+    monkeypatch.setattr(cli, "REPORTS_DIR", tmp_path / "data" / "reports")
+    assert cli.main(["report", "--ticker", "XOM", "--as-of", "2019-06-30"]) == 0
+    assert cli.main(["report", "--ticker", "XOM"]) == 0
+    assert seen == [date(2019, 6, 30), None]
+
+
+def test_show_passes_a_good_as_of_on_as_a_date(monkeypatch):
+    seen = []
+
+    def fake_series(conn, ticker, as_of, years=5):
+        seen.append(as_of)
+        return {"periods": [], "notes": [], "rows_outside_fiscal_periods": {"rows": 0}}
+
+    monkeypatch.setattr(cli, "get_db_connection", lambda: nullcontext(None))
+    monkeypatch.setattr(cli, "revenue_parts_series", fake_series)
+    assert cli.main(["revenue-parts", "show", "--ticker", "XOM", "--as-of", "2019-06-30"]) == 0
+    assert seen == [date(2019, 6, 30)]
+
+
+def test_show_with_a_period_passes_a_good_as_of_on_as_a_date(monkeypatch, capsys):
+    """Backlog #738 item 2: `revenue-parts show --period … --as-of` hands `revenue_parts` a date."""
+    seen = []
+
+    def fake_parts(conn, ticker, year, period, as_of):
+        seen.append((ticker, year, period, as_of))
+        return {}
+
+    monkeypatch.setattr(cli, "get_db_connection", lambda: nullcontext(None))
+    monkeypatch.setattr(cli, "revenue_parts", fake_parts)
+    args = ["revenue-parts", "show", "--ticker", "XOM", "--period", "FY2019", "--as-of",
+            "2019-06-30", "--json"]  # fmt: skip
+    assert cli.main(args) == 0
+    assert json.loads(capsys.readouterr().out) == {}
+    assert seen == [("XOM", 2019, "FY", date(2019, 6, 30))]
