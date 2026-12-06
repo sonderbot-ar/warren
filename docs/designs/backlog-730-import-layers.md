@@ -21,7 +21,7 @@ Measured on `main` at `5262159` (dec.06.2026), counting imports at module level 
 
 Every other pair points one way. `shared_kernel` imports no other package, `domains.market` and `domains.news` never import each other, and no engine package imports `webapp`.
 
-The table counts pairs only. A cycle can also run through three packages: `domains/news/__main__.py:21,30` imports `evaluation` (the case list, the grid), `evaluation` imports `llm`, and `llm` imports `news`; and `domains/news/cluster.py:26` imports `analysis.runs.code_version`. Step 2 therefore pins the edges that point the wrong way against a declared order, which catches a cycle of any length (any cycle has at least one such edge). In all, 231 import statements cross between packages today (the issue's 44 counted only those inside functions).
+The table counts pairs only. A cycle can also run through three packages: `domains/news/__main__.py:21,30` imports `evaluation` (the case list, the grid), `evaluation` imports `llm`, and `llm` imports `news`; and `domains/news/cluster.py:26` imports `analysis.runs.code_version`. Step 2 therefore pins the edges that point the wrong way against a declared order, which catches a cycle of any length (any cycle has at least one such edge). In all, 235 crossings (one per imported package per import statement) cross between packages today (the issue's 44 counted only those inside functions).
 
 ## Plan
 
@@ -36,7 +36,7 @@ The table counts pairs only. A cycle can also run through three packages: `domai
   - **R2.** `domains.market` and `domains.news` never import each other (guardrail 1).
   - **R3.** Nothing in `domains`, `shared_kernel` or `main.py` imports `webapp` (guardrail 4: the app calls the engine, never the reverse).
 - Mutation tests on small source strings: each rule catches a direct import, a `from domains import news`, an import inside a function, a relative import, and an `importlib.import_module("domains.news.gdelt")`; a non-literal `import_module(name)` fails; a stdlib `import calendar` is ignored.
-- A sanity test: the walk finds at least 200 cross-package import statements (231 today) and sees `domains/market/store.py` importing `shared_kernel`, so a walk that reads nothing cannot pass.
+- A sanity test: the walk finds at least 200 crossings (235 today) and sees `domains/market/store.py` importing `shared_kernel`, so a walk that reads nothing cannot pass.
 - Exit: the rules pass on today's code; each mutation fails; suite, `ruff check .`, `ruff format --check .` green.
 
 Ruff's `TID251` (banned imports) was the other zero-dependency route. Not taken: its ban list is per configuration, so a per-folder rule needs a nested config in each package, and it cannot express rule 2's "either way" or the list in Step 2.
@@ -85,5 +85,9 @@ None needed: source code only.
 
 ## Design review (dec.06.2026)
 
-- **Explainer**: no blockers, 16 notes. Taken: the table's columns named; the 44 figure explained (inside functions only) and the real total given (231); the sanity floor set from it (200); how `_source_files` is imported; relative names, `main.py` and the stdlib rule stated; R1–R3 alone let a new wrong-way one-way edge pass, and pairs miss longer cycles (news → evaluation → llm → news exists): Step 2 now declares an order and pins every wrong-way edge, which catches both; `BACK_EDGES`'s shape and the stale check stated; the Step 2 exit is the in-memory mutation tests; directions written as "from → to" with each module located; Step 0 has an exit; Step 3's file changes said exactly. Item 14 checked: `financial_math.py` imports only `math`, `collections.abc`, `dataclasses` and `typing`, and Step 2's test enforces it.
+- **Explainer**: no blockers, 16 notes. Taken: the table's columns named; the 44 figure explained (inside functions only) and the real total given (235); the sanity floor set from it (200); how `_source_files` is imported; relative names, `main.py` and the stdlib rule stated; R1–R3 alone let a new wrong-way one-way edge pass, and pairs miss longer cycles (news → evaluation → llm → news exists): Step 2 now declares an order and pins every wrong-way edge, which catches both; `BACK_EDGES`'s shape and the stale check stated; the Step 2 exit is the in-memory mutation tests; directions written as "from → to" with each module located; Step 0 has an exit; Step 3's file changes said exactly. Item 14 checked: `financial_math.py` imports only `math`, `collections.abc`, `dataclasses` and `typing`, and Step 2's test enforces it.
 - Analyst and professor not run: code structure only, no number or method.
+
+## PR review (dec.06.2026)
+
+- **Gatekeeper: GO** (309 passed on the touched tests, full suite 3,634 passed, 10 skipped; ruff clean). It listed the live wrong-way edges and found exactly the five in `BACK_EDGES`. Notes taken in the PR: an aliased `from importlib import import_module as load` is now followed (mutation cases added); the count is 235 crossings, not 231; `package_of` says that `domains` alone has no package (R1 and R3 skip it, the level test refuses it). Not taken: `exec`, `runpy` and loading by file path are not followed (none in the code; a walk cannot read every string it runs); a new top-level folder must be added to `_source_files()` (`tests/shared_kernel/test_calendar.py:27-29`) to be seen, as for the day-end scan. The five follow-ups are filed at merge, one per listed edge.

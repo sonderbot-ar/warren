@@ -43,7 +43,16 @@ def imports_of(source: str, module: str, is_package: bool = False, where: str = 
     """Every import in one file as (imported names, line). A `from a import b` gives both `a`
     and `a.b`, since `b` may be a module (`from domains import news`)."""
     out: list[tuple[list[str], int]] = []
-    for node in ast.walk(ast.parse(source)):
+    tree = ast.parse(source)
+    # `from importlib import import_module as load` binds a new name for the same call
+    dynamic = DYNAMIC | {
+        a.asname
+        for node in ast.walk(tree)
+        if isinstance(node, ast.ImportFrom) and node.module == "importlib"
+        for a in node.names
+        if a.name == "import_module" and a.asname
+    }
+    for node in ast.walk(tree):
         if isinstance(node, ast.Import):
             out += [([a.name], node.lineno) for a in node.names]
         elif isinstance(node, ast.ImportFrom):
@@ -52,7 +61,7 @@ def imports_of(source: str, module: str, is_package: bool = False, where: str = 
         elif isinstance(node, ast.Call):
             func = node.func
             name = func.attr if isinstance(func, ast.Attribute) else getattr(func, "id", None)
-            if name not in DYNAMIC:
+            if name not in dynamic:
                 continue
             arg = node.args[0] if node.args else None
             literal = isinstance(arg, ast.Constant) and isinstance(arg.value, str)
@@ -63,6 +72,8 @@ def imports_of(source: str, module: str, is_package: bool = False, where: str = 
 
 
 def package_of(name: str) -> str | None:
+    """The package a name belongs to, or None for stdlib and third party. `domains` alone (or
+    `domains/__init__.py`) has no package: R1 and R3 skip it, and the level test refuses it."""
     parts = name.split(".")
     if parts[0] not in FIRST_PARTY:
         return None
@@ -122,7 +133,8 @@ def test_the_three_rules_hold(crossings):
 
 
 def test_the_walk_reads_the_real_imports(crossings):
-    # a walk that read nothing could not pass: 231 crossings on dec.06.2026
+    # a walk that read nothing could not pass: 235 crossings (one per imported package per
+    # statement) on dec.06.2026
     assert len(crossings) >= 200
     store = [c for c in crossings if c[3].startswith("domains/market/store.py:")]
     assert any(target == "shared_kernel" for _, target, _, _ in store)
@@ -149,6 +161,11 @@ def _breaks(source: str, module: str, is_package: bool = False) -> dict[str, lis
             "R2",
         ),
         ("__import__('domains.market')", "domains.news.cluster", "R2"),
+        (
+            "from importlib import import_module as load\nload('domains.news')",
+            "domains.market.x",
+            "R2",
+        ),
         ("from webapp.app import create_app", "domains.analysis.runs", "R3"),
         ("import webapp", "main", "R3"),
         ("from . import x", "shared_kernel", "none"),  # inside the kernel's own package
@@ -169,6 +186,7 @@ def test_each_rule_catches_its_import(source, module, rule):
         "import importlib\nimportlib.import_module(name)",
         "import importlib\nimportlib.import_module('.gdelt', 'domains.news')",
         "__import__(f'domains.{x}')",
+        "from importlib import import_module as load\nload(name)",
     ],
 )
 def test_an_import_the_walk_cannot_follow_fails(source):
