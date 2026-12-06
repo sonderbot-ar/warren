@@ -2,7 +2,7 @@
 
 Issue: https://github.com/sonderbot-ar/warren/issues/757 (from the PR #756 gatekeeper, backlog #751) · Branch `backlog-757-test-fixtures` · Version v0.10.103 when merged.
 
-Status: PR open (dec.06.2026).
+Status: Done (dec.06.2026). Merged as v0.10.103 (PR #760, merge `baccc00`); gatekeeper GO (3,673 passed, 10 skipped; ruff clean); CI green. Follow-up #759.
 
 ## Problem
 
