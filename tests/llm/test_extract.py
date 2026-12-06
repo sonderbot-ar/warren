@@ -10,14 +10,14 @@ from domains.llm import extract
 from domains.llm.client import FakeClient
 from domains.news import cluster, matching, store
 from domains.news.gdelt import ArticleRecord
-from tests.news.test_store import MSFT, NOW, conn  # noqa: F401 - the conn fixture
+from tests.news.test_store import MSFT, NOW
 
 DAY = date(2022, 6, 2)
 T0 = datetime(2022, 6, 2, 15, tzinfo=UTC)
 MSFT_CO = extract.Company(MSFT, "MSFT", "MICROSOFT CORP")
 
 
-def add(conn, n, title, seen_at=T0, source=None):  # noqa: F811
+def add(conn, n, title, seen_at=T0, source=None):
     aliases = matching.load_aliases(conn)
     file_url = f"f{n}"
     conn.execute(
@@ -32,7 +32,7 @@ def add(conn, n, title, seen_at=T0, source=None):  # noqa: F811
     conn.commit()
 
 
-def story(conn, first=0, count=3, hours=0):  # noqa: F811
+def story(conn, first=0, count=3, hours=0):
     titles = ["Microsoft cuts quarterly revenue forecast on strong dollar",
               "Microsoft lowers quarterly revenue forecast citing strong dollar",
               "Strong dollar: Microsoft cuts revenue forecast for quarter"]  # fmt: skip
@@ -56,18 +56,18 @@ def answer(event_type="guidance", about=True):
     return respond
 
 
-def classify(conn, client, variants=("named",)):  # noqa: F811
+def classify(conn, client, variants=("named",)):
     aliases = matching.load_aliases(conn)
     rule = matching.load_headline_rule(conn, aliases)
     return extract.classify_case(conn, client, "MSFT_2022-06-02", "MSFT", DAY, aliases, rule,
                                  variants, "test")  # fmt: skip
 
 
-def rows(conn):  # noqa: F811
+def rows(conn):
     return conn.execute("SELECT * FROM event_classifications ORDER BY classification_id").fetchall()
 
 
-def test_a_valid_answer_is_stored_with_article_ids_not_prompt_ids(conn):  # noqa: F811
+def test_a_valid_answer_is_stored_with_article_ids_not_prompt_ids(conn):
     story(conn)
     out = classify(conn, FakeClient(answer()))
     [row] = rows(conn)
@@ -80,7 +80,7 @@ def test_a_valid_answer_is_stored_with_article_ids_not_prompt_ids(conn):  # noqa
     assert (status["events_total"], status["events_chosen"]) == (1, 1)
 
 
-def test_a_rerun_reuses_the_stored_answer_and_pays_nothing(conn):  # noqa: F811
+def test_a_rerun_reuses_the_stored_answer_and_pays_nothing(conn):
     story(conn)
     classify(conn, FakeClient(answer()))
     client = FakeClient(answer())
@@ -88,7 +88,7 @@ def test_a_rerun_reuses_the_stored_answer_and_pays_nothing(conn):  # noqa: F811
     assert client.requests == [] and len(rows(conn)) == 1
 
 
-def test_a_failed_event_is_stored_failed_then_tried_again(conn):  # noqa: F811
+def test_a_failed_event_is_stored_failed_then_tried_again(conn):
     story(conn)
     classify(conn, FakeClient([{"event_type": "weather"}] * 3))
     assert [r["status"] for r in rows(conn)] == ["failed"]
@@ -118,7 +118,7 @@ def test_out_of_taxonomy_unknown_or_missing_headlines_are_refused():
             check(extract.EventClassification(**(good.model_dump() | change)))
 
 
-def test_a_number_added_by_the_model_is_an_invalid_answer(conn):  # noqa: F811
+def test_a_number_added_by_the_model_is_an_invalid_answer(conn):
     story(conn)
 
     def with_number(system, user):
@@ -128,7 +128,7 @@ def test_a_number_added_by_the_model_is_an_invalid_answer(conn):  # noqa: F811
     assert [r["status"] for r in rows(conn)] == ["failed"]
 
 
-def test_no_headline_about_the_company_makes_the_event_not_about_company(conn):  # noqa: F811
+def test_no_headline_about_the_company_makes_the_event_not_about_company(conn):
     story(conn)
     classify(conn, FakeClient(answer("not_about_company", about=False)))
     [row] = rows(conn)
@@ -137,7 +137,7 @@ def test_no_headline_about_the_company_makes_the_event_not_about_company(conn): 
     )
 
 
-def test_masking_removes_every_alias_the_name_and_the_ticker(conn):  # noqa: F811
+def test_masking_removes_every_alias_the_name_and_the_ticker(conn):
     pattern = extract.mask_pattern(matching.load_aliases(conn), MSFT_CO)
     title = "MSFT: Microsoft Corp's forecast cut; MICROSOFT shares fall (msft.com not touched)"
     masked = extract.mask(title, pattern)
@@ -145,7 +145,7 @@ def test_masking_removes_every_alias_the_name_and_the_ticker(conn):  # noqa: F81
     assert masked.startswith("the Company: the Company's forecast cut; the Company shares")
 
 
-def test_the_masked_prompt_has_no_name_domain_or_date(conn):  # noqa: F811
+def test_the_masked_prompt_has_no_name_domain_or_date(conn):
     story(conn)
     client = FakeClient(answer())
     classify(conn, client, ("named", "masked"))
@@ -158,7 +158,7 @@ def test_the_masked_prompt_has_no_name_domain_or_date(conn):  # noqa: F811
     assert variants == ["named", "masked"]
 
 
-def test_an_article_seen_after_the_as_of_date_is_never_an_input(conn):  # noqa: F811
+def test_an_article_seen_after_the_as_of_date_is_never_an_input(conn):
     story(conn)
     add(conn, 9, "Microsoft forecast cut: what comes next", T0 + timedelta(days=2))
     client = FakeClient(answer())
@@ -166,7 +166,7 @@ def test_an_article_seen_after_the_as_of_date_is_never_an_input(conn):  # noqa: 
     assert "what comes next" not in client.requests[0]["user"]
 
 
-def test_single_source_events_are_skipped_and_counted(conn):  # noqa: F811
+def test_single_source_events_are_skipped_and_counted(conn):
     for n in range(3):
         add(conn, n, "Microsoft cuts quarterly revenue forecast", T0, source="same.com")
     client = FakeClient(answer())
@@ -230,7 +230,7 @@ def test_only_events_running_in_the_case_window_are_chosen():
     assert [e["event_id"] for e in chosen] == ["own", "late"]
 
 
-def test_a_case_classifies_none_of_another_windows_news(conn):  # noqa: F811
+def test_a_case_classifies_none_of_another_windows_news(conn):
     story(conn, hours=-24 * 30)  # the same story a month before the case window
     client = FakeClient(answer())
     assert classify(conn, client) == {"named": []}

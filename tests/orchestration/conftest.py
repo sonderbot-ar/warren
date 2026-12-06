@@ -17,7 +17,7 @@ from domains.orchestration.nodes import Deps
 from domains.orchestration.state import PipelineState
 from tests.analysis.conftest import AS_OF, make_db
 from tests.fundamentals.conftest import FakeEdgar
-from tests.news.test_store import COMPANIES
+from tests.news.conftest import COMPANIES
 
 NOW = datetime(2026, 11, 1, 20, 0, tzinfo=UTC)
 STORY = [  # one story from four outlets, on 2020-06-29 (New York), inside the case window

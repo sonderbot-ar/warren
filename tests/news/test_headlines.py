@@ -9,7 +9,7 @@ import pytest
 from domains.news import cluster, matching, report
 from domains.news.matching import AliasError, about_headline
 from tests.news.test_cluster import add
-from tests.news.test_store import AAPL, MSFT, WMT, conn  # noqa: F401 - the conn fixture
+from tests.news.test_store import AAPL, MSFT, WMT
 
 PG, JNJ, CAT = "0000080424", "0000200406", "0000018230"
 DAY = date(2022, 6, 2)
@@ -17,7 +17,7 @@ T0 = datetime(2022, 6, 2, 15, tzinfo=UTC)
 
 
 @pytest.fixture
-def rule(conn):  # noqa: F811
+def rule(conn):
     return matching.load_headline_rule(conn, matching.load_aliases(conn))
 
 
@@ -72,7 +72,7 @@ def test_a_subsidiary_counts_only_from_its_date(rule):
     assert about_headline(rule, MSFT, title, date(2023, 10, 13))
 
 
-def test_headline_rows_never_change_the_matching_hash(conn, tmp_path):  # noqa: F811
+def test_headline_rows_never_change_the_matching_hash(conn, tmp_path):
     aliases = matching.load_aliases(conn)
     extra = tmp_path / "headlines.csv"
     extra.write_text("ticker,name,note\nMSFT,msft,short form\n")
@@ -83,14 +83,14 @@ def test_headline_rows_never_change_the_matching_hash(conn, tmp_path):  # noqa: 
     assert about_headline(more, MSFT, "MSFT beats estimates", DAY)
 
 
-def test_a_headline_row_for_an_unknown_company_is_refused(conn, tmp_path):  # noqa: F811
+def test_a_headline_row_for_an_unknown_company_is_refused(conn, tmp_path):
     bad = tmp_path / "headlines.csv"
     bad.write_text("ticker,name,note\nGOOG,goog,\n")
     with pytest.raises(AliasError, match="GOOG"):
         matching.load_headline_rule(conn, matching.load_aliases(conn), bad)
 
 
-def test_events_read_only_passing_articles_and_matches_stay_stored(conn, rule):  # noqa: F811
+def test_events_read_only_passing_articles_and_matches_stay_stored(conn, rule):
     aliases = matching.load_aliases(conn)
     add(conn, "https://a.com/1", "Microsoft cuts forecast", T0, "f1", aliases)
     add(conn, "https://b.com/2", "Nasdaq slips as yields rise", T0, "f2", aliases)
@@ -109,7 +109,7 @@ def test_events_read_only_passing_articles_and_matches_stay_stored(conn, rule): 
     assert params["headlines_sha256"] == rule.sha256
 
 
-def test_rebuild_names_a_changed_or_missing_headline_rule(conn, rule):  # noqa: F811
+def test_rebuild_names_a_changed_or_missing_headline_rule(conn, rule):
     aliases = matching.load_aliases(conn)
     add(conn, "https://a.com/1", "Microsoft cuts forecast", T0, "f1", aliases)
     run = cluster.run_events(conn, MSFT, DAY, aliases, rule=rule)
@@ -122,7 +122,7 @@ def test_rebuild_names_a_changed_or_missing_headline_rule(conn, rule):  # noqa: 
 
 
 def test_draw_candidates_keep_passing_articles_mark_dropped_ones_and_skip_earlier_draws(
-    conn,  # noqa: F811
+    conn,
     rule,
 ):
     aliases = matching.load_aliases(conn)

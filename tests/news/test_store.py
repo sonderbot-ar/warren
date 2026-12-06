@@ -14,33 +14,11 @@ from domains.news import matching, store
 from domains.news.gdelt import ArticleRecord, MasterEntry
 from domains.news.matching import AliasError, normalise
 from shared_kernel.database import MIGRATIONS_DIR, apply_migrations, get_db_connection
+from tests.news.conftest import COMPANIES
 
-COMPANIES = [
-    ("0000320193", "AAPL", ["Apple Inc.", "APPLE INC"]),
-    ("0000789019", "MSFT", ["MICROSOFT CORP"]),
-    ("0000104169", "WMT", ["Walmart Inc.", "WAL MART STORES INC"]),
-    ("0000021344", "KO", ["COCA COLA CO"]),
-    ("0000080424", "PG", ["PROCTER & GAMBLE Co"]),
-    ("0000200406", "JNJ", ["JOHNSON & JOHNSON"]),
-    ("0000018230", "CAT", ["CATERPILLAR INC"]),
-    ("0000034088", "XOM", ["EXXON MOBIL CORP"]),
-]
 AAPL, MSFT, WMT, KO = "0000320193", "0000789019", "0000104169", "0000021344"
 NOW = datetime(2026, 10, 30, tzinfo=UTC)
 T0 = datetime(2022, 6, 2, 15, tzinfo=UTC)
-
-
-@pytest.fixture
-def conn(db_path):
-    with get_db_connection(db_path) as conn:
-        apply_migrations(conn)
-        for cik, ticker, names in COMPANIES:
-            conn.execute(
-                "INSERT INTO companies (cik, ticker, name, aliases_json) VALUES (?, ?, ?, ?)",
-                (cik, ticker, names[0], json.dumps(names)),
-            )
-        conn.commit()
-        yield conn
 
 
 @pytest.fixture

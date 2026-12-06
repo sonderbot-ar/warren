@@ -8,7 +8,8 @@ import pytest
 from domains.news import __main__ as cli
 from domains.news import gdelt, report
 from shared_kernel.database import apply_migrations, get_db_connection
-from tests.news.test_store import COMPANIES, gkg_file, gkg_line
+from tests.news.conftest import COMPANIES
+from tests.news.test_store import gkg_file, gkg_line
 
 
 def test_wilson_interval_matches_published_values():

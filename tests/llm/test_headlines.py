@@ -4,7 +4,6 @@ import re
 
 from domains.llm import headlines
 from domains.llm.client import FakeClient
-from tests.news.test_store import conn  # noqa: F401 - the conn fixture
 
 D = headlines.RULE_DRAW
 
@@ -51,7 +50,7 @@ def respond(system, user):
     return {"headlines": [{"id": i, "about": True} for i in ids]}
 
 
-def test_labels_are_never_in_a_prompt_and_a_rerun_asks_nothing(conn):  # noqa: F811
+def test_labels_are_never_in_a_prompt_and_a_rerun_asks_nothing(conn):
     rows = [row(n, "about") | {"title": f"Microsoft story {n}", "reason": "SECRET"}
             for n in range(1, 26)]  # fmt: skip
     client = FakeClient(respond)
@@ -64,7 +63,7 @@ def test_labels_are_never_in_a_prompt_and_a_rerun_asks_nothing(conn):  # noqa: F
     assert headlines.check_headlines(conn, again, rows) == (0, 0) and again.requests == []
 
 
-def test_a_rejected_batch_is_skipped_and_asked_again(conn):  # noqa: F811
+def test_a_rejected_batch_is_skipped_and_asked_again(conn):
     rows = [row(n, "about") for n in range(1, 26)]
     first = FakeClient(lambda system, user: "not json" if "h6 |" in user else respond(system, user))
     assert headlines.check_headlines(conn, first, rows) == (5, 1)  # the 20-headline batch fails
