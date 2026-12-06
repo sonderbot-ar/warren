@@ -2,7 +2,7 @@
 
 Issue: https://github.com/sonderbot-ar/warren/issues/751 (from #730, PR #748, `docs/designs/backlog-730-import-layers.md`) · Branch `backlog-751-case-list-layer` · Version v0.10.102 when merged.
 
-Status: PR open (dec.06.2026). Steps 1–3 built on the branch.
+Status: Done (dec.06.2026). Merged as v0.10.102 (PR #756, merge `bc6b37f`); gatekeeper GO after one fix (3,667 passed, 10 skipped; ruff clean); CI green. Follow-up: #757.
 
 ## Problem
 
