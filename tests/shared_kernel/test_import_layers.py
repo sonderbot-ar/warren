@@ -193,3 +193,149 @@ def test_stdlib_and_third_party_are_ignored():
         )
         == []
     )
+
+
+# --- Step 2: a declared order, and today's wrong-way edges pinned ----------------------------
+
+# lowest first; a package may import only packages on a lower level (backlog #730)
+LAYERS = [
+    {"shared_kernel"},
+    {"domains.fundamentals"},  # the universe is company data every source reads
+    {"domains.market", "domains.news"},  # sources, side by side (R2)
+    {"domains.analysis"},
+    {"domains.llm"},
+    {"domains.evaluation"},
+    {"domains.orchestration"},
+    {"webapp", "main"},
+]
+LEVEL = {package: i for i, level in enumerate(LAYERS) for package in level}
+
+# the shared calculator every package may use: it imports no Warren module, so importing it ties
+# no package to the analysis layer (CLAUDE.md: it computes every number)
+LEAF = "domains.analysis.financial_math"
+
+# every import that points to the same or a higher level today, each with how it goes away; the
+# list only shrinks: a new one fails, and so does one that no longer exists
+BACK_EDGES = {
+    ("domains.market", "domains.analysis"): (
+        "store.py reads its refusal codes from analysis.coded; the codes module moves below the "
+        "sources"
+    ),
+    ("domains.news", "domains.analysis"): (
+        "cluster.py reads runs.code_version; the code-version helper moves to shared_kernel"
+    ),
+    ("domains.news", "domains.evaluation"): (
+        "news's command line reads the case list (evaluation/cases.py) and runs the grid; the "
+        "case list moves below news, the grid command up to orchestration"
+    ),
+    ("domains.llm", "domains.evaluation"): (
+        "propose.py reads harness.ITEMS, _alternative and first_reported, and llm's command line "
+        "the case list; both move to a module below llm"
+    ),
+    ("domains.evaluation", "domains.orchestration"): (
+        "evaluation's run-grid command runs the pipeline; the command moves to orchestration's "
+        "command line"
+    ),
+}
+
+
+def _is_leaf(names: list[str]) -> bool:
+    """`import domains.analysis.financial_math`, `from domains.analysis import financial_math`
+    and `from domains.analysis.financial_math import x` name the leaf; `from domains.analysis
+    import financial_math, runs` names `runs` too, so it is an edge."""
+    first, rest = names[0], names[1:]
+    if first == LEAF or first.startswith(LEAF + "."):
+        return True
+    return bool(rest) and all(n == LEAF for n in rest)
+
+
+def edges(crossings) -> dict[tuple[str, str], list[str]]:
+    out: dict[tuple[str, str], list[str]] = defaultdict(list)
+    for here, target, names, where in crossings:
+        if target == "domains.analysis" and _is_leaf(names):
+            continue
+        out[(here, target)].append(where)
+    return dict(out)
+
+
+def wrong_way(graph: dict[tuple[str, str], list[str]]) -> dict[tuple[str, str], list[str]]:
+    """Every edge to the same or a higher level; an unknown package counts as wrong-way, so a new
+    package must be given its level first."""
+    return {
+        (a, b): where
+        for (a, b), where in graph.items()
+        if a not in LEVEL or b not in LEVEL or LEVEL[b] >= LEVEL[a]
+    }
+
+
+def drift(graph) -> dict[str, list]:
+    found = wrong_way(graph)
+    new = {f"{a} -> {b}": where for (a, b), where in found.items() if (a, b) not in BACK_EDGES}
+    gone = sorted(f"{a} -> {b}" for (a, b) in BACK_EDGES if (a, b) not in found)
+    return {k: v for k, v in (("new", new), ("gone", gone)) if v}
+
+
+def test_every_package_has_a_level(crossings):
+    seen = {here for here, *_ in crossings} | {target for _, target, *_ in crossings}
+    assert seen - set(LEVEL) == set()
+    for (a, b), why in BACK_EDGES.items():
+        assert a in LEVEL and b in LEVEL and LEVEL[b] >= LEVEL[a] and why
+
+
+def test_the_wrong_way_edges_are_exactly_the_listed_ones(crossings):
+    assert drift(edges(crossings)) == {}
+
+
+def test_the_leaf_imports_no_warren_module():
+    path = ROOT / (LEAF.replace(".", "/") + ".py")
+    names = imports_of(path.read_text(encoding="utf-8"), LEAF)
+    assert [n for n, _ in names if any(package_of(x) for x in n)] == []
+    assert names  # it does import the standard library: the walk read the file
+
+
+def test_fundamentals_no_longer_imports_analysis(crossings):
+    # closed in Step 3: LENGTH_NOTE_DAYS lives in domains/fundamentals/period_lengths.py
+    graph = edges(crossings)
+    assert ("domains.fundamentals", "domains.analysis") not in graph
+    # but revenue_parts still uses the calculator, which is not an edge
+    assert any(
+        here == "domains.fundamentals" and target == "domains.analysis" and _is_leaf(names)
+        for here, target, names, _ in crossings
+    )
+
+
+def test_a_new_wrong_way_edge_fails(crossings):
+    for extra in [("domains.news", "domains.market"), ("domains.fundamentals", "domains.llm")]:
+        graph = {**edges(crossings), extra: ["x.py:1"]}
+        assert drift(graph) == {"new": {f"{extra[0]} -> {extra[1]}": ["x.py:1"]}}
+
+
+def test_a_listed_edge_that_is_gone_fails(crossings):
+    graph = edges(crossings)
+    del graph[("domains.news", "domains.analysis")]
+    assert drift(graph) == {"gone": ["domains.news -> domains.analysis"]}
+
+
+def test_a_package_with_no_level_fails(crossings):
+    graph = {**edges(crossings), ("domains.ifrs", "shared_kernel"): ["x.py:1"]}
+    assert "domains.ifrs -> shared_kernel" in drift(graph)["new"]
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        "import domains.analysis.financial_math",
+        "from domains.analysis import financial_math as fm",
+        "from domains.analysis.financial_math import ratio",
+        "def f():\n    from domains.analysis.financial_math import ratio\n",
+    ],
+)
+def test_an_import_of_the_leaf_is_no_edge(source):
+    found = [(h, t, n, "x") for h, t, n, _ in _crossings(source, "domains.market.erp", False, "x")]
+    assert found and edges(found) == {}
+
+
+def test_an_import_of_analysis_beside_the_leaf_is_an_edge():
+    source = "from domains.analysis import financial_math, runs"
+    found = [(h, t, n, "x") for h, t, n, _ in _crossings(source, "domains.market.erp", False, "x")]
+    assert edges(found) == {("domains.market", "domains.analysis"): ["x"]}
