@@ -12,6 +12,7 @@ from hypothesis import strategies as st
 
 import domains.fundamentals.__main__ as cli
 from domains.analysis.reported import LENGTH_NOTE_DAYS
+from domains.fundamentals import period_lengths
 from domains.fundamentals import revenue_parts as rp
 from domains.fundamentals.fsn_client import Filtered
 from domains.fundamentals.revenue_parts import (
@@ -1374,6 +1375,8 @@ def test_the_length_rule_is_the_reported_figures_rule(conn, monkeypatch, previou
     # 3 days since #700 (it was 7, which missed Coca-Cola's moved quarter ends): one constant for
     # the reported figures, the input charts and the revenue-part changes
     assert LENGTH_NOTE_DAYS == 3
+    # one object, defined with the data layer, so revenue_parts need not import analysis (#730)
+    assert LENGTH_NOTE_DAYS is period_lengths.LENGTH_NOTE_DAYS
     _years_with_starts(monkeypatch, previous_start)
     _one_table(conn)
     axis, _ = _change(conn)

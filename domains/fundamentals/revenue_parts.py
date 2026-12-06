@@ -68,9 +68,9 @@ from itertools import combinations
 from typing import NamedTuple
 
 from domains.analysis import financial_math as fm
-from domains.analysis.reported import LENGTH_NOTE_DAYS
 from domains.fundamentals.facts import get_facts
 from domains.fundamentals.fsn_client import Filtered
+from domains.fundamentals.period_lengths import LENGTH_NOTE_DAYS
 from domains.fundamentals.universe import PHASE1_UNIVERSE, get_universe_company
 from shared_kernel.calendar import last_ended_day
 

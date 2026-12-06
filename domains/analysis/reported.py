@@ -70,16 +70,13 @@ from domains.fundamentals.facts import (
     tag_meaning_changes,
     version_dates,
 )
+from domains.fundamentals.period_lengths import LENGTH_NOTE_DAYS
 from domains.fundamentals.schemas import Fact
 from domains.fundamentals.universe import PHASE1_UNIVERSE, warn_if_beyond_history
 
 LATEST_QUARTER, LATEST_YEAR = "latest-quarter", "latest-year"
 PERIOD_FORMS = f"FY2025, FY2025Q4, {LATEST_QUARTER} or {LATEST_YEAR}"
 _PERIOD = re.compile(r"FY(?P<year>\d{4})(?:Q(?P<quarter>[1-4]))?")
-# a period and its year-earlier twin differing by this many days or more are flagged: a 14-week
-# quarter or 53-week year (7 days), and an end that moved by half a week (Coca-Cola's Friday
-# quarter ends, 4 to 6 days); a calendar quarter or year differs by 1 at most (#700)
-LENGTH_NOTE_DAYS = 3
 EXTRA_WEEK_DAYS = 7
 EDGAR_ARCHIVE = "https://www.sec.gov/Archives/edgar/data/{cik}/{accession}/"
 
