@@ -2,11 +2,11 @@
 
 Issue: https://github.com/sonderbot-ar/warren/issues/757 (from the PR #756 gatekeeper, backlog #751) · Branch `backlog-757-test-fixtures` · Version v0.10.103 when merged.
 
-Status: In progress (dec.06.2026).
+Status: PR open (dec.06.2026).
 
 ## Problem
 
-Test Corp, the made-up company most engine tests run on, is built by `make_db` in `tests/analysis/conftest.py`. Its two pytest fixtures, `company` (a database holding Test Corp) and `make_company` (Test Corp with edited filings), are defined twice, word for word: in `tests/analysis/conftest.py:180-199` and again in `tests/evaluation/conftest.py:8-28`. Three other places borrow them by importing a fixture from another package's conftest:
+Test Corp, the made-up company most engine tests run on, is built by `make_db` in `tests/analysis/conftest.py`. Its two pytest fixtures, `company` (a database holding Test Corp) and `make_company` (Test Corp with edited filings), are defined twice, word for word: in `tests/analysis/conftest.py:180-199` and again in `tests/evaluation/conftest.py:8-27`. Three other places borrow them by importing a fixture from another package's conftest:
 
 - `tests/cases/conftest.py:3` imports `company` from `tests.evaluation.conftest` (added by #751, which the gatekeeper flagged);
 - `tests/llm/test_review.py:8` and `tests/llm/test_propose.py:15` import `company` from `tests.analysis.conftest`.
@@ -44,6 +44,12 @@ So a test package depends on another one for a fixture, and a change to one copy
 - `tests/conftest.py`, `tests/analysis/conftest.py`, `tests/evaluation/conftest.py`, `tests/cases/conftest.py` (deleted), `tests/llm/test_review.py`, `tests/llm/test_propose.py`.
 - New: `tests/test_fixture_homes.py`.
 - On merge: `docs/versions.md`, `docs/team-sync.md`. The build plan has no row for backlog items.
+
+## Design review (dec.06.2026)
+
+- **Explainer**: eleven points, taken or answered. (1, 2) Every `# noqa: F811` on a `company` parameter in the two llm test files goes, not only `run`'s, and `test_propose.py`'s import line keeps `AS_OF, CHOICES`. (3) The evaluation conftest drops `make_db` too; it keeps only `CHOICES`. (4) "Main's copies" means the five changed files (the analysis and evaluation conftests, the deleted cases conftest and the two llm tests): restored from `origin/main` over the branch, the guard fails with exactly the three imports, then the branch is restored. (5) The count is passed and skipped: 3,667 passed and 10 skipped before, 3,673 and 10 after (the six new guard tests). (6) The guard reads `@pytest.fixture`, `@fixture` and either called form, under any module alias (only the final name is read), and resolves relative imports; `from tests.x import conftest` is not used anywhere and not read. (7) A re-export like the old `tests/cases/conftest.py` is caught, because the guard reads every Python file under `tests/`, conftests included, and the name it imports is decorated in its source. (8) The tree imports as packages (`tests/` and each folder have `__init__.py`, default `prepend` mode), so `tests.analysis.conftest` is one module; the analysis tests already import it by that name. (9) Checked: no other file under `tests/` defines `company` or `make_company` (a second guard test pins that both live only in `tests/conftest.py`). (10) Line range corrected. (11) Eight files import `CHOICES` from the evaluation conftest (`test_cli`, `test_ranges_report`, `test_rescore`, `test_hindsight`, `test_basis_reports`, `test_harness`, `test_llm_variants`, `test_run_ranges`, `test_guidance`, `test_ranges`: ten, in fact); unchanged.
+- Analyst and professor not run: tests only, no number or method.
+- **Found while building**: seven test files import a fixture from another *test module*, not a conftest (`conn` from `tests/news/test_store.py` in six, `base` from `tests/analysis/test_loss_year_tax.py` in one); in `tests/llm` that import shadows the package's own `conn` fixture. Out of this item's scope (the issue names conftests); filed as a follow-up.
 
 ## Product impact
 
