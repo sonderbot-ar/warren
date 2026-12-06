@@ -12,6 +12,9 @@ wobble, TST moves 1.5× the index, and the 10-year yield is a flat 3%. Data runs
 import math
 from datetime import UTC, date, datetime, timedelta
 
+import pytest
+
+from domains.analysis import math_engine
 from domains.analysis.math_engine import UserChoice
 from domains.fundamentals.ingest import ingest_company
 from domains.market.prices import MARKET_INDEX, load_prices
@@ -173,3 +176,17 @@ def make_db(db_path, edit=None):
     ingest_company(conn, "TST", client=client)
     load_market(conn)
     return conn_cm, conn
+
+
+TAX_YEARS = (2017, 2018, 2019)
+
+
+@pytest.fixture
+def tax_years(company):
+    """Test Corp's FY2017-FY2019 pretax income and tax as the engine reads them, {year: (pretax,
+    tax)}: the starting point the tax-window tests edit (#393, #400; moved here by #759)."""
+    result = math_engine.build_inputs(company, "TST", AS_OF, choices=CHOICES, today=AS_OF)
+    return {
+        y: (result.value_of("history:pretax", f"FY{y}"), result.value_of("history:tax", f"FY{y}"))
+        for y in TAX_YEARS
+    }

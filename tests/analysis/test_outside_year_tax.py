@@ -6,9 +6,7 @@ from hypothesis import strategies as st
 
 from domains.analysis import coded, math_engine
 from domains.analysis.text import WARNING_LESSONS
-from tests.analysis.test_loss_year_tax import SPAN, YEARS, base, build, codes, rows, years_set
-
-assert base  # the fixture, imported for its name
+from tests.analysis.test_loss_year_tax import SPAN, YEARS, build, codes, rows, years_set
 
 CODE = "tax_rate_outside_year_left_out"
 LOSS = "tax_rate_loss_year_left_out"
@@ -22,10 +20,10 @@ def note(result, code=CODE):
     return found[0]
 
 
-def test_a_year_above_the_bound_is_left_out(make_company, base):
-    p17, t17 = base[2017]
-    p18, t18 = base[2018]
-    p19, _ = base[2019]
+def test_a_year_above_the_bound_is_left_out(make_company, tax_years):
+    p17, t17 = tax_years[2017]
+    p18, t18 = tax_years[2018]
+    p19, _ = tax_years[2019]
     # FY2019 booked a one-off charge: 92.6% on its own
     values = {2019: (p19, 0.926 * p19)}
     result = build(make_company(years_set(values)))
@@ -72,10 +70,10 @@ def test_a_year_above_the_bound_is_left_out(make_company, base):
     assert "tax_rate_clipped" not in codes(result)
 
 
-def test_a_profitable_year_with_a_tax_benefit_is_left_out(make_company, base):
-    p17, t17 = base[2017]
-    p18, _ = base[2018]
-    p19, t19 = base[2019]
+def test_a_profitable_year_with_a_tax_benefit_is_left_out(make_company, tax_years):
+    p17, t17 = tax_years[2017]
+    p18, _ = tax_years[2018]
+    p19, t19 = tax_years[2019]
     result = build(make_company(years_set({2018: (p18, -0.05 * p18)})))
     n = note(result)
     assert n.params["outside_years"] == ["FY2018"]
@@ -85,10 +83,10 @@ def test_a_profitable_year_with_a_tax_benefit_is_left_out(make_company, base):
 
 
 @pytest.mark.parametrize("own", [LOW, HIGH])
-def test_a_rate_exactly_on_a_bound_stays_in(make_company, base, own):
-    p17, t17 = base[2017]
-    p18, t18 = base[2018]
-    p19, _ = base[2019]
+def test_a_rate_exactly_on_a_bound_stays_in(make_company, tax_years, own):
+    p17, t17 = tax_years[2017]
+    p18, t18 = tax_years[2018]
+    p19, _ = tax_years[2019]
     result = build(make_company(years_set({2019: (p19, own * p19)})))
     assert CODE not in codes(result)
     expected = (t17 + t18 + own * p19) / (p17 + p18 + p19)
@@ -96,10 +94,10 @@ def test_a_rate_exactly_on_a_bound_stays_in(make_company, base, own):
     assert rows(result, "debt_tax_rate")[0].method == f"effective tax rate, {SPAN}"
 
 
-def test_two_outside_years_read_the_third(make_company, base):
-    p17, t17 = base[2017]
-    p18, _ = base[2018]
-    p19, _ = base[2019]
+def test_two_outside_years_read_the_third(make_company, tax_years):
+    p17, t17 = tax_years[2017]
+    p18, _ = tax_years[2018]
+    p19, _ = tax_years[2019]
     result = build(make_company(years_set({2018: (p18, 1.38 * p18), 2019: (p19, 0.82 * p19)})))
     n = note(result)
     assert n.params["outside_years"] == ["FY2018", "FY2019"]
@@ -109,8 +107,8 @@ def test_two_outside_years_read_the_third(make_company, base):
     assert [a.value for a in rows(result, "tax_rate")] == pytest.approx([t17 / p17] * 11)
 
 
-def test_every_year_outside_keeps_them_all_and_clips(make_company, base):
-    values = {y: (base[y][0], 0.6 * base[y][0]) for y in YEARS}
+def test_every_year_outside_keeps_them_all_and_clips(make_company, tax_years):
+    values = {y: (tax_years[y][0], 0.6 * tax_years[y][0]) for y in YEARS}
     result = build(make_company(years_set(values)))
     n = note(result)
     assert n.params["outside_left_out"] is False
@@ -126,9 +124,9 @@ def test_every_year_outside_keeps_them_all_and_clips(make_company, base):
     )
 
 
-def test_a_loss_year_and_an_outside_year_give_both_notes(make_company, base):
-    p17, t17 = base[2017]
-    p18, _ = base[2018]
+def test_a_loss_year_and_an_outside_year_give_both_notes(make_company, tax_years):
+    p17, t17 = tax_years[2017]
+    p18, _ = tax_years[2018]
     values = {2018: (p18, 0.9 * p18), 2019: (-p17 / 10, -p17 / 100)}
     result = build(make_company(years_set(values)))
     loss, outside = note(result, LOSS), note(result, CODE)
@@ -146,9 +144,9 @@ def test_a_loss_year_and_an_outside_year_give_both_notes(make_company, base):
     )
 
 
-def test_the_floor_wins_over_an_outside_year(make_company, base):
-    p17, _ = base[2017]
-    p18, _ = base[2018]
+def test_the_floor_wins_over_an_outside_year(make_company, tax_years):
+    p17, _ = tax_years[2017]
+    p18, _ = tax_years[2018]
     # losses outweigh profits; the one profitable year is also at 90%
     values = {2017: (p17, 0.9 * p17), 2018: (-p17, 0.0), 2019: (-p18, 0.0)}
     result = build(make_company(years_set(values)))

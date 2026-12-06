@@ -6,7 +6,7 @@ from datetime import UTC, date, datetime, timedelta
 from domains.news import cluster, matching, store
 from domains.news.cluster import Item
 from domains.news.gdelt import ArticleRecord
-from tests.news.test_store import MSFT, NOW, conn  # noqa: F401 - the conn fixture
+from tests.news.test_store import MSFT, NOW
 
 T0 = datetime(2022, 6, 2, 14, tzinfo=UTC)
 WORDS = frozenset({"microsoft"})
@@ -60,7 +60,7 @@ def test_input_order_doesnt_change_events():
     assert ids(cluster.cluster(items, WORDS)) == ids(cluster.cluster(shuffled, WORDS))
 
 
-def add(conn, url, title, seen_at, file_url, aliases):  # noqa: F811
+def add(conn, url, title, seen_at, file_url, aliases):
     conn.execute(
         "INSERT OR IGNORE INTO news_files (file_url, file_ts, status, aliases_sha256, fetched_at) "
         "VALUES (?, ?, 'ok', ?, ?)",
@@ -72,7 +72,7 @@ def add(conn, url, title, seen_at, file_url, aliases):  # noqa: F811
     conn.commit()
 
 
-def test_a_story_continuing_after_the_as_of_date_stops_there(conn):  # noqa: F811
+def test_a_story_continuing_after_the_as_of_date_stops_there(conn):
     aliases = matching.load_aliases(conn)
     add(conn, "https://a.com/1", "Microsoft cuts forecast", T0, "f1", aliases)
     # 03:00 UTC on jun.03 is 23:00 on jun.02 in New York: known by jun.02
@@ -101,7 +101,7 @@ def test_a_story_continuing_after_the_as_of_date_stops_there(conn):  # noqa: F81
     ]
 
 
-def test_the_earliest_sighting_keeps_its_own_title_whatever_the_ingest_order(conn):  # noqa: F811
+def test_the_earliest_sighting_keeps_its_own_title_whatever_the_ingest_order(conn):
     aliases = matching.load_aliases(conn)
     late = datetime(2022, 6, 5, tzinfo=UTC)
     add(conn, "https://a.com/1", "Microsoft: updated headline", late, "f9", aliases)  # seen later
@@ -112,7 +112,7 @@ def test_the_earliest_sighting_keeps_its_own_title_whatever_the_ingest_order(con
     assert later.title == "Microsoft cuts forecast"  # the earliest sighting, still
 
 
-def test_an_event_run_rebuilds_and_detects_a_changed_input(conn):  # noqa: F811
+def test_an_event_run_rebuilds_and_detects_a_changed_input(conn):
     aliases = matching.load_aliases(conn)
     add(conn, "https://a.com/1", "Microsoft cuts forecast", T0, "f1", aliases)
     run = cluster.run_events(conn, MSFT, date(2022, 6, 2), aliases)
@@ -125,7 +125,7 @@ def test_an_event_run_rebuilds_and_detects_a_changed_input(conn):  # noqa: F811
     assert cluster.rebuild(conn, run, aliases)[0].startswith("input changed")
 
 
-def test_search_returns_each_article_once_with_its_earliest_sighting(conn):  # noqa: F811
+def test_search_returns_each_article_once_with_its_earliest_sighting(conn):
     aliases = matching.load_aliases(conn)
     add(conn, "https://a.com/1", "Microsoft forecast cut", T0, "f1", aliases)
     add(
