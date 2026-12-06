@@ -235,12 +235,7 @@ LEAF = "domains.analysis.financial_math"
 
 # every import that points to the same or a higher level today, each with how it goes away; the
 # list only shrinks: a new one fails, and so does one that no longer exists
-BACK_EDGES = {
-    ("domains.evaluation", "domains.orchestration"): (
-        "evaluation's run-grid command runs the pipeline; the command moves to orchestration's "
-        "command line"
-    ),
-}
+BACK_EDGES: dict[tuple[str, str], str] = {}  # empty since backlog #751
 
 
 def _is_leaf(names: list[str]) -> bool:
@@ -272,10 +267,11 @@ def wrong_way(graph: dict[tuple[str, str], list[str]]) -> dict[tuple[str, str], 
     }
 
 
-def drift(graph) -> dict[str, list]:
+def drift(graph, listed=None) -> dict[str, list]:
+    listed = BACK_EDGES if listed is None else listed
     found = wrong_way(graph)
-    new = {f"{a} -> {b}": where for (a, b), where in found.items() if (a, b) not in BACK_EDGES}
-    gone = sorted(f"{a} -> {b}" for (a, b) in BACK_EDGES if (a, b) not in found)
+    new = {f"{a} -> {b}": where for (a, b), where in found.items() if (a, b) not in listed}
+    gone = sorted(f"{a} -> {b}" for (a, b) in listed if (a, b) not in found)
     return {k: v for k, v in (("new", new), ("gone", gone)) if v}
 
 
@@ -325,9 +321,13 @@ def test_a_new_wrong_way_edge_fails(crossings):
 
 
 def test_a_listed_edge_that_is_gone_fails(crossings):
-    graph = edges(crossings)
-    del graph[("domains.evaluation", "domains.orchestration")]
-    assert drift(graph) == {"gone": ["domains.evaluation -> domains.orchestration"]}
+    # BACK_EDGES is empty since #751, so the test lists a wrong-way edge of its own, present at
+    # first and then removed
+    listed = {("domains.news", "domains.llm"): "a made-up entry"}
+    graph = {**edges(crossings), ("domains.news", "domains.llm"): ["x.py:1"]}
+    assert drift(graph, listed) == {}
+    del graph[("domains.news", "domains.llm")]
+    assert drift(graph, listed) == {"gone": ["domains.news -> domains.llm"]}
 
 
 def test_news_no_longer_imports_analysis(crossings):
@@ -378,3 +378,15 @@ def test_llm_no_longer_imports_evaluation(crossings):
     graph = edges(crossings)
     assert ("domains.llm", "domains.evaluation") not in graph
     assert ("domains.llm", "domains.cases") in graph
+
+
+def test_evaluation_no_longer_imports_the_pipeline(crossings):
+    # closed by backlog #751 Step 3: run-grid is on orchestration's command line
+    graph = edges(crossings)
+    assert ("domains.evaluation", "domains.orchestration") not in graph
+    assert ("domains.orchestration", "domains.evaluation") in graph
+
+
+def test_every_package_imports_only_lower_levels(crossings):
+    assert BACK_EDGES == {}
+    assert wrong_way(edges(crossings)) == {}

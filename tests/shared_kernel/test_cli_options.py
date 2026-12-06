@@ -110,7 +110,6 @@ FREE_TEXT = """
     evaluation | ranges test | --guidance
     evaluation | ranges reproduce | --build
     evaluation | ranges reproduce | --guidance
-    evaluation | run-grid | --ticker
     evaluation | ranges run | --run-id
     evaluation | ranges run | --sim-id
     evaluation | track-record | --ticker
@@ -133,6 +132,7 @@ FREE_TEXT = """
     orchestration | report | --pipeline-id
     orchestration | simulations | --run-id
     orchestration | simulations | --pipeline-id
+    orchestration | run-grid | --ticker
 """
 
 
@@ -252,7 +252,7 @@ def test_the_walk_finds_the_options_it_should():
     assert dated[("analysis", "dcf", "--as-of")] is day
     assert dated[("evaluation", "backtest", "--actuals-as-of")] is day
     assert dated[("evaluation", "ranges origins", "--from")] is day
-    assert dated[("evaluation", "run-grid", "--since")] is utc_instant
+    assert dated[("orchestration", "run-grid", "--since")] is utc_instant
     assert _is_shared_check(dated[("fundamentals", "revenue-parts fetch", "--since")])
     assert dated[("fundamentals", "report", "--as-of")] is day  # added after its group
     assert dated[("orchestration", "run", "--as-of")] is day
