@@ -12,8 +12,6 @@ wobble, TST moves 1.5× the index, and the 10-year yield is a flat 3%. Data runs
 import math
 from datetime import UTC, date, datetime, timedelta
 
-import pytest
-
 from domains.analysis.math_engine import UserChoice
 from domains.fundamentals.ingest import ingest_company
 from domains.market.prices import MARKET_INDEX, load_prices
@@ -175,25 +173,3 @@ def make_db(db_path, edit=None):
     ingest_company(conn, "TST", client=client)
     load_market(conn)
     return conn_cm, conn
-
-
-@pytest.fixture
-def company(db_path):
-    conn_cm, conn = make_db(db_path)
-    yield conn
-    conn_cm.__exit__(None, None, None)
-
-
-@pytest.fixture
-def make_company(tmp_path):
-    """Build Test Corp with edited filings: make_company(edit) -> connection."""
-    opened = []
-
-    def build(edit):
-        conn_cm, conn = make_db(tmp_path / f"edited_{len(opened)}.db", edit)
-        opened.append(conn_cm)
-        return conn
-
-    yield build
-    for conn_cm in opened:
-        conn_cm.__exit__(None, None, None)

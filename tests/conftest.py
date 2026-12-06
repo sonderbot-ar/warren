@@ -47,3 +47,31 @@ def unlinked_xom():
         yield PHASE1_UNIVERSE[i]
     finally:
         PHASE1_UNIVERSE[i] = linked
+
+
+@pytest.fixture
+def company(db_path):
+    """Test Corp (built in tests/analysis/conftest.py) in a fresh database, with the market data.
+    Defined here so every test package shares one copy (backlog #757)."""
+    from tests.analysis.conftest import make_db
+
+    conn_cm, conn = make_db(db_path)
+    yield conn
+    conn_cm.__exit__(None, None, None)
+
+
+@pytest.fixture
+def make_company(tmp_path):
+    """Build Test Corp with edited filings: make_company(edit) -> connection."""
+    from tests.analysis.conftest import make_db
+
+    opened = []
+
+    def build(edit):
+        conn_cm, conn = make_db(tmp_path / f"edited_{len(opened)}.db", edit)
+        opened.append(conn_cm)
+        return conn
+
+    yield build
+    for conn_cm in opened:
+        conn_cm.__exit__(None, None, None)

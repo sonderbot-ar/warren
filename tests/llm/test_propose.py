@@ -12,7 +12,7 @@ from domains.llm.client import FakeClient
 from domains.llm.extract import PROMPT as EXTRACT_PROMPT
 from domains.llm.extract import company as company_of
 from domains.news.matching import AliasSet
-from tests.analysis.conftest import AS_OF, CHOICES, company  # noqa: F401 - the fixture
+from tests.analysis.conftest import AS_OF, CHOICES
 
 CASE = "TST_2020-06-30"
 NO_ALIASES = AliasSet((), "none")  # Test Corp has no alias rows
@@ -62,7 +62,7 @@ def answer(*proposals, no_impact=False):
             "reason": "test"}  # fmt: skip
 
 
-def run(company, client, *materialities):  # noqa: F811
+def run(company, client, *materialities):
     co = add_events(company, *materialities)
     run_id = run_baseline(company, "TST", AS_OF, choices=CHOICES, today=AS_OF)
     set_id = propose.propose_case(company, client, CASE, co, AS_OF, run_id, NO_ALIASES,
@@ -72,7 +72,7 @@ def run(company, client, *materialities):  # noqa: F811
     ).fetchall()
 
 
-def test_two_events_about_one_story_give_one_shock_per_driver(company):  # noqa: F811
+def test_two_events_about_one_story_give_one_shock_per_driver(company):
     client = FakeClient([answer(proposal())])
     set_id, [row] = run(company, client, "high", "medium")
     assert len(client.requests) == 1  # one call for the case
@@ -94,7 +94,7 @@ def test_two_events_about_one_story_give_one_shock_per_driver(company):  # noqa:
         answer(proposal() | {"base": -3.0}),
     ],  # fmt: skip
 )
-def test_invalid_sets_are_asked_again(company, bad):  # noqa: F811
+def test_invalid_sets_are_asked_again(company, bad):
     client = FakeClient([bad, answer(no_impact=True)])
     set_id, rows = run(company, client, "high", "medium")
     assert rows == [] and len(client.requests) == 2
@@ -102,19 +102,19 @@ def test_invalid_sets_are_asked_again(company, bad):  # noqa: F811
     assert stored["status"] == "ok" and stored["no_impact"] == 1
 
 
-def test_a_permanent_risk_premium_with_a_high_event_is_accepted(company):  # noqa: F811
+def test_a_permanent_risk_premium_with_a_high_event_is_accepted(company):
     p = proposal(driver="risk_premium", duration="permanent", evidence=["e1"], size="small")
     _, [row] = run(company, FakeClient([answer(p)]), "high", "low")
     assert (row["low"], row["base"], row["high"]) == (-43.75, -25, -6.25)
     assert row["horizon"] == 20
 
 
-def test_a_case_without_events_has_no_set(company):  # noqa: F811
+def test_a_case_without_events_has_no_set(company):
     set_id, _ = run(company, FakeClient([answer(proposal())]))
     assert set_id is None
 
 
-def test_a_rerun_reuses_the_set_and_pays_nothing(company):  # noqa: F811
+def test_a_rerun_reuses_the_set_and_pays_nothing(company):
     set_id, _ = run(company, FakeClient([answer(proposal(evidence=["e1"]))]), "high")
     co = company_of(company, "TST")
     run_id = company.execute("SELECT run_id FROM proposal_sets").fetchone()[0]
@@ -124,7 +124,7 @@ def test_a_rerun_reuses_the_set_and_pays_nothing(company):  # noqa: F811
     assert again.requests == []
 
 
-def test_history_is_point_in_time_and_long_enough(company):  # noqa: F811
+def test_history_is_point_in_time_and_long_enough(company):
     run_id = run_baseline(company, "TST", AS_OF, choices=CHOICES, today=AS_OF)
     co = company_row = company.execute("SELECT cik FROM companies WHERE ticker = 'TST'").fetchone()
     history = propose.driver_history(company, co["cik"], AS_OF, run_id)
@@ -140,7 +140,7 @@ def test_history_is_point_in_time_and_long_enough(company):  # noqa: F811
     )
 
 
-def test_a_case_reads_one_classification_per_event_from_the_current_prompt(company):  # noqa: F811
+def test_a_case_reads_one_classification_per_event_from_the_current_prompt(company):
     # the real run classified each event with prompt v1, v2 and v4; a proposal must see each
     # event once, from the current prompt, and a set made from older classifications is not reused
     co = add_events(company, "high")
@@ -173,7 +173,7 @@ def test_a_case_reads_one_classification_per_event_from_the_current_prompt(compa
     assert propose.current_set(company, CASE, "named")["set_id"] == new
 
 
-def test_a_set_is_proposed_again_when_its_events_change(company):  # noqa: F811
+def test_a_set_is_proposed_again_when_its_events_change(company):
     # the real run first chose events from outside the case window; once the choice changed, the
     # stored set no longer matched what the case reads and had to be proposed again
     co = add_events(company, "high")
@@ -205,7 +205,7 @@ def test_a_set_is_proposed_again_when_its_events_change(company):  # noqa: F811
     )
 
 
-def test_a_set_is_not_reused_for_another_baseline_run(company):  # noqa: F811
+def test_a_set_is_not_reused_for_another_baseline_run(company):
     # M7 analyst review: sizes come from the baseline run, so a set sized on run _1 must not be
     # reused (and simulated) on run _2
     set_id, _ = run(company, FakeClient([answer(proposal(evidence=["e1"]))]), "high")
@@ -223,7 +223,7 @@ def test_a_set_is_not_reused_for_another_baseline_run(company):  # noqa: F811
     )
 
 
-def test_a_set_is_not_reused_with_other_scales(company):  # noqa: F811
+def test_a_set_is_not_reused_with_other_scales(company):
     set_id, _ = run(company, FakeClient([answer(proposal(evidence=["e1"]))]), "high")
     co = company_of(company, "TST")
     run_id = company.execute("SELECT run_id FROM proposal_sets").fetchone()[0]
@@ -234,7 +234,7 @@ def test_a_set_is_not_reused_with_other_scales(company):  # noqa: F811
     assert new != set_id and len(again.requests) == 1
 
 
-def test_a_second_event_run_of_the_case_is_not_read_with_the_first(company):  # noqa: F811
+def test_a_second_event_run_of_the_case_is_not_read_with_the_first(company):
     # M7 analyst review: a second ingest of the window makes a second event run whose events
     # repeat the first run's stories; a proposal must read one run only
     co = add_events(company, "high")
