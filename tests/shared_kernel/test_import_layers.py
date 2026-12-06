@@ -219,6 +219,7 @@ def test_stdlib_and_third_party_are_ignored():
 LAYERS = [
     {"shared_kernel"},
     {"domains.fundamentals"},  # the universe is company data every source reads
+    {"domains.cases"},  # the case library and the grid: companies and dates (backlog #751)
     {"domains.market", "domains.news"},  # sources, side by side (R2)
     {"domains.analysis"},
     {"domains.llm"},
@@ -235,10 +236,6 @@ LEAF = "domains.analysis.financial_math"
 # every import that points to the same or a higher level today, each with how it goes away; the
 # list only shrinks: a new one fails, and so does one that no longer exists
 BACK_EDGES = {
-    ("domains.news", "domains.evaluation"): (
-        "news's command line reads the case list (evaluation/cases.py) and runs the grid; the "
-        "case list moves below news, the grid command up to orchestration"
-    ),
     ("domains.llm", "domains.evaluation"): (
         "propose.py reads harness.ITEMS, _alternative and first_reported, and llm's command line "
         "the case list; both move to a module below llm"
@@ -333,8 +330,8 @@ def test_a_new_wrong_way_edge_fails(crossings):
 
 def test_a_listed_edge_that_is_gone_fails(crossings):
     graph = edges(crossings)
-    del graph[("domains.news", "domains.evaluation")]
-    assert drift(graph) == {"gone": ["domains.news -> domains.evaluation"]}
+    del graph[("domains.llm", "domains.evaluation")]
+    assert drift(graph) == {"gone": ["domains.llm -> domains.evaluation"]}
 
 
 def test_news_no_longer_imports_analysis(crossings):
@@ -366,3 +363,15 @@ def test_an_import_of_analysis_beside_the_leaf_is_an_edge():
     source = "from domains.analysis import financial_math, runs"
     found = [(h, t, n, "x") for h, t, n, _ in _crossings(source, "domains.market.erp", False, "x")]
     assert edges(found) == {("domains.market", "domains.analysis"): ["x"]}
+
+
+def test_news_reads_the_case_list_from_below(crossings):
+    # closed by backlog #751 Step 1: the case library and the grid live in domains/cases
+    graph = edges(crossings)
+    assert ("domains.news", "domains.evaluation") not in graph
+    assert ("domains.news", "domains.cases") in graph
+
+
+def test_the_case_package_reads_only_the_kernel_and_fundamentals(crossings):
+    targets = {target for here, target, *_ in crossings if here == "domains.cases"}
+    assert targets == {"shared_kernel", "domains.fundamentals"}

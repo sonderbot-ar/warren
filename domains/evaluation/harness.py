@@ -28,7 +28,13 @@ from domains.analysis.montecarlo import (
 )
 from domains.analysis.runs import code_version, load_assumptions, load_outputs, run_baseline
 from domains.analysis.shocks import Shock, shocks_sha256
-from domains.evaluation.cases import CONTROL_OFFSET_DAYS, Case, store_cases
+from domains.cases.library import (
+    CONTROL_OFFSET_DAYS,
+    FILING_LAG_DAYS,
+    QUARTER_DAYS,
+    Case,
+    store_cases,
+)
 from domains.evaluation.guidance import GuidanceError, Guide, guard_source_dates, to_shocks
 from domains.fundamentals.facts import get_facts, not_quarterly_annual_sql
 from domains.fundamentals.schemas import Fact
@@ -40,8 +46,6 @@ DIRECTION_BAND = 0.005  # a change within ±0.5% of the prior year counts as fla
 # a year-earlier figure in the actual's own filing this far from the run's is a change of basis
 BASIS_TOLERANCE = 0.005
 ACCESSION = re.compile(r"\b\d{10}-\d{2}-\d{6}\b")
-QUARTER_DAYS = 92
-FILING_LAG_DAYS = 45  # a quarter's 10-Q comes about this long after it ends
 ITEMS = sorted({"revenue", *(item for alt in CHAINS["ebit"] for item in alt)})
 # with_shocks only where guidance exists (M4); llm_* only where the AI's set holds shocks (M8)
 VARIANTS = ("baseline", "naive_srw", "with_shocks", "llm_named", "llm_masked")

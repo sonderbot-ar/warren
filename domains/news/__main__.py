@@ -18,7 +18,7 @@ import argparse
 import sys
 from datetime import date
 
-from domains.evaluation.cases import CASES_PATH, load_cases
+from domains.cases.library import CASES_PATH, load_cases
 from domains.news import cluster, gdelt, report, store
 from domains.news.matching import load_aliases, load_headline_rule
 from shared_kernel.config import REPORTS_DIR
@@ -27,7 +27,7 @@ from shared_kernel.database import apply_migrations, get_db_connection
 
 def _cases(args) -> list[tuple[str, date]]:
     if getattr(args, "grid", False):  # M10: one window per grid date serves every company
-        from domains.evaluation import grid
+        from domains.cases import grid
 
         dates = sorted({c.event_date for c in grid.load_grid()}, reverse=True)
         post = [d for d in dates if grid.is_post_cutoff(d)]  # the new evidence first

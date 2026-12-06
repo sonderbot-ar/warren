@@ -22,7 +22,7 @@ from domains.analysis import financial_math as fm
 from domains.analysis.coded import RANGE_REFUSAL_CODES, Coded, require_code
 from domains.analysis.montecarlo import DEFAULT_SAMPLES
 from domains.analysis.runs import code_version
-from domains.evaluation.cases import Case
+from domains.cases.library import Case
 from domains.evaluation.harness import (
     EvaluationError,
     evaluate_case,

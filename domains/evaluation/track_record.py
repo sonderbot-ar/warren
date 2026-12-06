@@ -856,7 +856,7 @@ def grid_rows(
 ) -> list[GridRow]:
     """Every quarter of the company's grid cases dated before `on` whose baseline revenue and
     EBIT actuals were both filed by `on`, case by case (each date read its own news)."""
-    from domains.evaluation.grid import is_post_cutoff
+    from domains.cases.grid import is_post_cutoff
 
     rows = conn.execute(
         "SELECT r.*, c.event_date FROM eval_results r JOIN eval_cases c USING (case_id) "

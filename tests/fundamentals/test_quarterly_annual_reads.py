@@ -12,7 +12,7 @@ from pathlib import Path
 
 import pytest
 
-from domains.evaluation.cases import CONTROL_OFFSET_DAYS, Case
+from domains.cases.library import CONTROL_OFFSET_DAYS, Case
 from domains.evaluation.harness import EvaluationError, guard_control_date, label
 from domains.evaluation.past_events import fundamentals_freshness
 from domains.fundamentals import ingest

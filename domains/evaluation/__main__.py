@@ -59,9 +59,9 @@ import sys
 from datetime import UTC, date, datetime
 from pathlib import Path
 
+from domains.cases.library import CASES_PATH, cases_sha256, load_cases
 from domains.evaluation import backtest_report
 from domains.evaluation.backtest_batch import reproduce_batch, run_backtest
-from domains.evaluation.cases import CASES_PATH, cases_sha256, load_cases
 from domains.evaluation.guidance import guidance_sha256, load_guides
 from domains.evaluation.harness import run_batch
 from domains.evaluation.report import load_rows, summary, write_report
@@ -249,7 +249,7 @@ def cmd_ranges_reproduce(args: argparse.Namespace) -> int:
 def cmd_grid(args) -> int:
     """Write or check the grid file (M10): every company on every rule-picked date."""
 
-    from domains.evaluation import grid
+    from domains.cases import grid
 
     end = args.end if args.end is not None else grid.GRID_END
     if args.write:
@@ -275,7 +275,8 @@ def cmd_grid(args) -> int:
 def cmd_run_grid(args) -> int:
     """Run the grid cases through the pipeline (M10), under one spending cap."""
 
-    from domains.evaluation import grid, grid_run
+    from domains.cases import grid
+    from domains.evaluation import grid_run
 
     cases = grid.load_grid()
     if args.ticker:
