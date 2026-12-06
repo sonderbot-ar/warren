@@ -2,7 +2,7 @@
 
 Issue: https://github.com/sonderbot-ar/warren/issues/759 (found while building #757, plus a note from the PR #760 gatekeeper) · Branch `backlog-759-fixture-imports` · Version v0.10.104 when merged.
 
-Status: In progress (dec.06.2026).
+Status: Done (dec.06.2026). Merged as v0.10.104 (PR #762, merge `a0a14de`); gatekeeper GO (3,676 passed, 10 skipped; ruff clean); CI green.
 
 ## Problem
 
@@ -57,6 +57,10 @@ So one test file depends on another for a fixture, and in `tests/llm` two fixtur
 
 - Step 1: 3,673 passed, 10 skipped, the sorted list of 3,683 collected ids identical to `main`'s; no `# noqa: F811` left in `tests/llm`, `tests/news` or the tax files.
 - Step 2: 3,676 passed, 10 skipped (three new guard tests). With `main`'s copies of `tests/llm`, `tests/news` and the three analysis files restored over the branch, the widened guard fails with exactly the seven imports the issue lists, and no other.
+
+## PR review (dec.06.2026)
+
+- **Gatekeeper: GO.** 3,676 passed, 10 skipped on the branch, 3,673 and 10 on `main`; the sorted collected ids are `main`'s 3,683 plus the three new guard tests, with one guard test renamed (`..._from_a_conftest` to `..._from_another_file`); the moved fixtures have the same bodies and the same engine call; the only other `conn` user in `tests/llm`, `test_calls.py`, reads `llm_calls` and `sqlite_master` only, so the seeded companies cannot change what it asserts. No objections.
 
 ## Product impact
 
