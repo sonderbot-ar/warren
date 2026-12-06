@@ -235,9 +235,6 @@ LEAF = "domains.analysis.financial_math"
 # every import that points to the same or a higher level today, each with how it goes away; the
 # list only shrinks: a new one fails, and so does one that no longer exists
 BACK_EDGES = {
-    ("domains.news", "domains.analysis"): (
-        "cluster.py reads runs.code_version; the code-version helper moves to shared_kernel"
-    ),
     ("domains.news", "domains.evaluation"): (
         "news's command line reads the case list (evaluation/cases.py) and runs the grid; the "
         "case list moves below news, the grid command up to orchestration"
@@ -336,8 +333,14 @@ def test_a_new_wrong_way_edge_fails(crossings):
 
 def test_a_listed_edge_that_is_gone_fails(crossings):
     graph = edges(crossings)
-    del graph[("domains.news", "domains.analysis")]
-    assert drift(graph) == {"gone": ["domains.news -> domains.analysis"]}
+    del graph[("domains.news", "domains.evaluation")]
+    assert drift(graph) == {"gone": ["domains.news -> domains.evaluation"]}
+
+
+def test_news_no_longer_imports_analysis(crossings):
+    # closed by backlog #750: cluster.py reads the code version from shared_kernel
+    assert ("domains.news", "domains.analysis") not in edges(crossings)
+    assert ("domains.news", "shared_kernel") in edges(crossings)
 
 
 def test_a_package_with_no_level_fails(crossings):

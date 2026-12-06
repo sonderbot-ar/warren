@@ -2,7 +2,8 @@
 "no text hard-coded in logic"): the app owns the words; `text` is the English fallback.
 
 The shape and its guard live in the kernel so every layer can raise coded refusals without
-importing analysis (backlog #749); each layer keeps its own set of codes. Standard library only.
+importing analysis (backlog #749); each layer keeps its own set of codes. Standard library only,
+and no Warren package.
 """
 
 from dataclasses import dataclass
