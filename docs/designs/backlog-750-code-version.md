@@ -2,7 +2,7 @@
 
 Issue: https://github.com/sonderbot-ar/warren/issues/750 (from #730, PR #748, `docs/designs/backlog-730-import-layers.md`) · Branch `backlog-750-code-version` · Version v0.10.100 when merged.
 
-Status: In progress (dec.06.2026).
+Status: PR open (dec.06.2026). Steps 1 and 2 built; 3,644 passed, 10 skipped; ruff clean.
 
 ## Problem
 
@@ -39,6 +39,11 @@ v0.10.99 declared a package order and pinned five wrong-way imports in `BACK_EDG
 - `shared_kernel/code_version.py` (new), `domains/analysis/runs.py`, `domains/news/cluster.py`.
 - Tests: `tests/shared_kernel/test_code_version.py` (new), `tests/shared_kernel/test_import_layers.py`.
 - On merge: `docs/versions.md`, `docs/team-sync.md`. The build plan has no row for backlog items.
+
+## Design review (dec.06.2026)
+
+- **Explainer**: two blockers, both taken. (1) Copied as is, the root would be `parents[2]`, one level too high from `shared_kernel/`, and every value would read `unknown`: the kernel module uses `parents[1]`, and a test checks the default root is this repository and the value equals its `HEAD`. (2) "Nothing else uses `REPO_ROOT`" checked by grep: no other module or test reads `runs.REPO_ROOT`; it goes, with `subprocess` and `Path` from `runs.py`. Also taken: the gone-edge test's expected string changes with its example; the news test asserts no news → analysis edge and that news does reach the kernel; scratch repositories set a user name and email, and the outside-a-repository test sets `GIT_CEILING_DIRECTORIES` so git cannot find a repository above the scratch folder.
+- Analyst and professor not run: a helper moved between packages, no number or method.
 
 ## Product impact
 
