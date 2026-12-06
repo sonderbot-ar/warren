@@ -2,7 +2,7 @@
 
 Issue: https://github.com/sonderbot-ar/warren/issues/730 (from the paper review of scout #729, import-linter, NO-GO) · Branch `backlog-730-import-layers` · Version v0.10.99 when merged.
 
-Status: PR open (dec.06.2026).
+Status: Done (dec.06.2026). Merged as v0.10.99 (PR #748, merge `05b7e4b`); gatekeeper GO; CI green. Follow-ups: #749 (market → analysis), #750 (news → analysis), #751 (the case list and grid commands: news → evaluation, llm → evaluation, evaluation → orchestration).
 
 ## Problem
 
@@ -90,4 +90,4 @@ None needed: source code only.
 
 ## PR review (dec.06.2026)
 
-- **Gatekeeper: GO** (309 passed on the touched tests, full suite 3,634 passed, 10 skipped; ruff clean). It listed the live wrong-way edges and found exactly the five in `BACK_EDGES`. Notes taken in the PR: an aliased `from importlib import import_module as load` is now followed (mutation cases added); the count is 235 crossings, not 231; `package_of` says that `domains` alone has no package (R1 and R3 skip it, the level test refuses it). Not taken: `exec`, `runpy` and loading by file path are not followed (none in the code; a walk cannot read every string it runs); a new top-level folder must be added to `_source_files()` (`tests/shared_kernel/test_calendar.py:27-29`) to be seen, as for the day-end scan. The five follow-ups are filed at merge, one per listed edge.
+- **Gatekeeper: GO** (309 passed on the touched tests, full suite 3,634 passed, 10 skipped; ruff clean). It listed the live wrong-way edges and found exactly the five in `BACK_EDGES`. Notes taken in the PR: an aliased `from importlib import import_module as load` is now followed (mutation cases added); the count is 235 crossings, not 231; `package_of` says that `domains` alone has no package (R1 and R3 skip it, the level test refuses it). Not taken: `exec`, `runpy` and loading by file path are not followed (none in the code; a walk cannot read every string it runs); a new top-level folder must be added to `_source_files()` (`tests/shared_kernel/test_calendar.py:27-29`) to be seen, as for the day-end scan. Follow-ups filed at merge: #749, #750, #751 (one issue covers the three edges that share the case list and the grid commands).
