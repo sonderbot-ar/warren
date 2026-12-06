@@ -8,6 +8,8 @@
     python main.py reproduce --pipeline-id ID
     python main.py report --pipeline-id ID
     python main.py simulations --run-id R [--pipeline-id ID] [--check] [--json]
+    python main.py run-grid --max-usd 10 [--ticker T ...] [--from D] [--to D] [--since T]
+                            [--dry-run]
 
 `run` goes from filings to report for one company and date (without `--as-of`, the last day that
 has ended in New York, backlog #128; a past date's report adds the forecast against what was
@@ -32,7 +34,7 @@ from domains.llm import calls
 from domains.llm.client import AnthropicClient
 from domains.orchestration import graph, nodes, report
 from shared_kernel.calendar import last_ended_day
-from shared_kernel.cli import day
+from shared_kernel.cli import day, utc_instant
 from shared_kernel.config import DATA_DIR, REPORTS_DIR, ConfigError, anthropic_api_key
 from shared_kernel.database import apply_migrations, get_db_connection
 
@@ -248,6 +250,50 @@ def cmd_simulations(args) -> int:
     return 1 if any(s.reproduces is False for s in out.simulations) else 0
 
 
+def cmd_run_grid(args) -> int:
+    """Run the grid cases through the pipeline (M10), under one spending cap (moved here from
+    evaluation's command line, backlog #751, so evaluation never imports the pipeline)."""
+
+    from domains.cases import grid
+    from domains.evaluation import grid_run
+
+    cases = grid.load_grid()
+    if args.ticker:
+        cases = [c for c in cases if c.ticker in {t.upper() for t in args.ticker}]
+    if args.start is not None:
+        cases = [c for c in cases if c.event_date >= args.start]
+    if args.end is not None:
+        cases = [c for c in cases if c.event_date <= args.end]
+    with get_db_connection() as conn:
+        apply_migrations(conn)
+        todo, done = grid_run.pending(conn, cases)
+        if args.dry_run:
+            dates = len({c.event_date for c in todo})
+            print(f"{len(done)} grid cases done, {len(todo)} to run on {dates} dates; about "
+                  f"${grid_run.estimate_usd(conn, len(todo)):.2f} of AI calls "
+                  f"(${grid_run.ESTIMATE_USD:.2f} a case, the measured M7 date)")  # fmt: skip
+            for c in todo[:10]:
+                print(f"  next {c.case_id}")
+            return 0
+        anthropic_api_key()  # before anything runs, so a missing key costs nothing
+        deps = make_deps(conn)
+
+        def start(ticker, as_of, seed, budget):
+            return graph.start(deps, FOLDERS, ticker, as_of, variants=["named", "masked"],
+                               review="auto", seed=seed, budget=budget)  # fmt: skip
+
+        def resume(pipeline_id, budget):
+            return graph.resume(deps, FOLDERS, pipeline_id, budget=budget)
+
+        summary = grid_run.run_grid(conn, cases, args.max_usd, start, resume, since=args.since)
+    print(f"{len(summary.done)} done now, {len(summary.done_before)} before, "
+          f"{len(summary.failed)} failed, {len(summary.not_run)} not run; "
+          f"${summary.spent_usd:.2f} spent")  # fmt: skip
+    if summary.stopped:
+        print(f"stopped: {summary.stopped}")
+    return 0 if not summary.failed else 1
+
+
 def build_parser() -> argparse.ArgumentParser:
     """The whole command line, built without parsing anything (tests read it, #744)."""
     parser = argparse.ArgumentParser(prog="python main.py")
@@ -284,6 +330,16 @@ def build_parser() -> argparse.ArgumentParser:
     sims.add_argument("--check", action="store_true", help="reproduce each to the cent")
     sims.add_argument("--json", action="store_true")
     sims.set_defaults(func=cmd_simulations)
+    rgr = sub.add_parser("run-grid", help="run the grid cases through the pipeline (M10)")
+    rgr.add_argument("--max-usd", type=float, required=True, help="the spending cap for AI calls")
+    rgr.add_argument("--ticker", action="append", help="a ticker (repeatable); default: all")
+    rgr.add_argument("--from", dest="start", type=day, help="first grid date, YYYY-MM-DD")
+    rgr.add_argument("--to", dest="end", type=day, help="last grid date, YYYY-MM-DD")
+    rgr.add_argument("--dry-run", action="store_true", help="list what would run and its cost")
+    rgr.add_argument("--since", type=utc_instant, help="count AI spend from this UTC time "
+                     "(YYYY-MM-DDTHH:MM:SSZ), so a restarted run stays under the same cap; "
+                     "default: now")  # fmt: skip
+    rgr.set_defaults(func=cmd_run_grid)
     return parser
 
 

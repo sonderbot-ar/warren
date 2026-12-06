@@ -18,8 +18,8 @@ from zoneinfo import ZoneInfo
 from pydantic import BaseModel, ConfigDict, Field
 
 from domains.analysis import dcf
+from domains.analysis.actuals import ITEMS, ebit_alternative, first_reported
 from domains.analysis.runs import load_assumptions
-from domains.evaluation.harness import ITEMS, _alternative, first_reported
 from domains.fundamentals.facts import get_facts
 from domains.llm import calls, scales
 from domains.llm.client import LLMClient
@@ -123,7 +123,7 @@ def driver_history(conn: sqlite3.Connection, cik: str, as_of: date, run_id: str)
     """
     rows = load_assumptions(conn, run_id)
     ebit_rows = sorted((a for a in rows if a.name == "history:ebit"), key=lambda a: a.period)
-    alternative = _alternative(ebit_rows[-1].method) if ebit_rows else 0
+    alternative = ebit_alternative(ebit_rows[-1].method) if ebit_rows else 0
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
         facts = get_facts(conn, cik, [*ITEMS, "capex"], as_of, mode="first_reported",

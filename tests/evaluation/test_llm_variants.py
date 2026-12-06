@@ -9,7 +9,7 @@ from datetime import date
 import pytest
 
 from domains.analysis.runs import run_baseline
-from domains.evaluation.cases import store_cases
+from domains.cases.library import store_cases
 from domains.evaluation.harness import (
     COLUMNS,
     EvaluationError,

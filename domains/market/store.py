@@ -15,8 +15,8 @@ from datetime import UTC, date, datetime
 from types import MappingProxyType
 from typing import Any
 
-from domains.analysis.coded import ENGINE_REFUSAL_CODES, Coded, require_code
 from shared_kernel.calendar import known_by, last_ended_day
+from shared_kernel.coded import Coded, require_code
 
 ROWS_TABLE = {"yahoo": ("prices", "ticker"), "fred": ("yields", "series")}
 
@@ -26,15 +26,31 @@ _pins: ContextVar[Mapping[tuple[str, str], int]] = ContextVar(
 )
 
 
+# Every code a market refusal can carry (backlog #749): market owns its codes, and a test checks
+# each is in the run refusal catalogue (`analysis.coded.ENGINE_REFUSAL_CODES`) the app's text
+# covers, so market never imports analysis.
+MARKET_REFUSAL_CODES = frozenset(
+    {
+        "market_data_not_loaded",
+        "market_data_not_refreshed",
+        "market_year_end_missing",
+        "no_price_on_date",
+        "too_few_return_weeks",
+        "no_risk_free_rate",
+        "erp_too_few_years",
+    }
+)
+
+
 class MarketDataError(RuntimeError):
     """Market data is missing, unusable, or older than the date a query asks about.
 
-    A refusal a student's run can reach has a `code` from `coded.ENGINE_REFUSAL_CODES` and
+    A refusal a student's run can reach has a `code` from `MARKET_REFUSAL_CODES` and
     `params` (backlog #376); every other one (downloads, pins) has `code` None and is text only."""
 
     def __init__(self, text: str, code: str | None = None, params: dict | None = None):
         super().__init__(text)
-        require_code(code, ENGINE_REFUSAL_CODES, "engine refusal")
+        require_code(code, MARKET_REFUSAL_CODES, "engine refusal")
         self.text, self.code, self.params = text, code, dict(params or {})
 
     def coded(self) -> Coded | None:

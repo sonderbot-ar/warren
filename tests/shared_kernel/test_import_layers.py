@@ -219,6 +219,7 @@ def test_stdlib_and_third_party_are_ignored():
 LAYERS = [
     {"shared_kernel"},
     {"domains.fundamentals"},  # the universe is company data every source reads
+    {"domains.cases"},  # the case library and the grid: companies and dates (backlog #751)
     {"domains.market", "domains.news"},  # sources, side by side (R2)
     {"domains.analysis"},
     {"domains.llm"},
@@ -234,27 +235,7 @@ LEAF = "domains.analysis.financial_math"
 
 # every import that points to the same or a higher level today, each with how it goes away; the
 # list only shrinks: a new one fails, and so does one that no longer exists
-BACK_EDGES = {
-    ("domains.market", "domains.analysis"): (
-        "store.py reads its refusal codes from analysis.coded; the codes module moves below the "
-        "sources"
-    ),
-    ("domains.news", "domains.analysis"): (
-        "cluster.py reads runs.code_version; the code-version helper moves to shared_kernel"
-    ),
-    ("domains.news", "domains.evaluation"): (
-        "news's command line reads the case list (evaluation/cases.py) and runs the grid; the "
-        "case list moves below news, the grid command up to orchestration"
-    ),
-    ("domains.llm", "domains.evaluation"): (
-        "propose.py reads harness.ITEMS, _alternative and first_reported, and llm's command line "
-        "the case list; both move to a module below llm"
-    ),
-    ("domains.evaluation", "domains.orchestration"): (
-        "evaluation's run-grid command runs the pipeline; the command moves to orchestration's "
-        "command line"
-    ),
-}
+BACK_EDGES: dict[tuple[str, str], str] = {}  # empty since backlog #751
 
 
 def _is_leaf(names: list[str]) -> bool:
@@ -286,10 +267,11 @@ def wrong_way(graph: dict[tuple[str, str], list[str]]) -> dict[tuple[str, str], 
     }
 
 
-def drift(graph) -> dict[str, list]:
+def drift(graph, listed=None) -> dict[str, list]:
+    listed = BACK_EDGES if listed is None else listed
     found = wrong_way(graph)
-    new = {f"{a} -> {b}": where for (a, b), where in found.items() if (a, b) not in BACK_EDGES}
-    gone = sorted(f"{a} -> {b}" for (a, b) in BACK_EDGES if (a, b) not in found)
+    new = {f"{a} -> {b}": where for (a, b), where in found.items() if (a, b) not in listed}
+    gone = sorted(f"{a} -> {b}" for (a, b) in listed if (a, b) not in found)
     return {k: v for k, v in (("new", new), ("gone", gone)) if v}
 
 
@@ -322,6 +304,16 @@ def test_fundamentals_no_longer_imports_analysis(crossings):
     )
 
 
+def test_market_no_longer_imports_analysis(crossings):
+    # closed by backlog #749: store.py reads Coded and require_code from shared_kernel
+    assert ("domains.market", "domains.analysis") not in edges(crossings)
+    # but erp.py and yields.py still use the calculator, which is not an edge
+    assert any(
+        here == "domains.market" and target == "domains.analysis" and _is_leaf(names)
+        for here, target, names, _ in crossings
+    )
+
+
 def test_a_new_wrong_way_edge_fails(crossings):
     for extra in [("domains.news", "domains.market"), ("domains.fundamentals", "domains.llm")]:
         graph = {**edges(crossings), extra: ["x.py:1"]}
@@ -329,9 +321,19 @@ def test_a_new_wrong_way_edge_fails(crossings):
 
 
 def test_a_listed_edge_that_is_gone_fails(crossings):
-    graph = edges(crossings)
-    del graph[("domains.news", "domains.analysis")]
-    assert drift(graph) == {"gone": ["domains.news -> domains.analysis"]}
+    # BACK_EDGES is empty since #751, so the test lists a wrong-way edge of its own, present at
+    # first and then removed
+    listed = {("domains.news", "domains.llm"): "a made-up entry"}
+    graph = {**edges(crossings), ("domains.news", "domains.llm"): ["x.py:1"]}
+    assert drift(graph, listed) == {}
+    del graph[("domains.news", "domains.llm")]
+    assert drift(graph, listed) == {"gone": ["domains.news -> domains.llm"]}
+
+
+def test_news_no_longer_imports_analysis(crossings):
+    # closed by backlog #750: cluster.py reads the code version from shared_kernel
+    assert ("domains.news", "domains.analysis") not in edges(crossings)
+    assert ("domains.news", "shared_kernel") in edges(crossings)
 
 
 def test_a_package_with_no_level_fails(crossings):
@@ -357,3 +359,34 @@ def test_an_import_of_analysis_beside_the_leaf_is_an_edge():
     source = "from domains.analysis import financial_math, runs"
     found = [(h, t, n, "x") for h, t, n, _ in _crossings(source, "domains.market.erp", False, "x")]
     assert edges(found) == {("domains.market", "domains.analysis"): ["x"]}
+
+
+def test_news_reads_the_case_list_from_below(crossings):
+    # closed by backlog #751 Step 1: the case library and the grid live in domains/cases
+    graph = edges(crossings)
+    assert ("domains.news", "domains.evaluation") not in graph
+    assert ("domains.news", "domains.cases") in graph
+
+
+def test_the_case_package_reads_only_the_kernel_and_fundamentals(crossings):
+    targets = {target for here, target, *_ in crossings if here == "domains.cases"}
+    assert targets == {"shared_kernel", "domains.fundamentals"}
+
+
+def test_llm_no_longer_imports_evaluation(crossings):
+    # closed by backlog #751 Step 2: propose.py reads actuals from domains/analysis/actuals.py
+    graph = edges(crossings)
+    assert ("domains.llm", "domains.evaluation") not in graph
+    assert ("domains.llm", "domains.cases") in graph
+
+
+def test_evaluation_no_longer_imports_the_pipeline(crossings):
+    # closed by backlog #751 Step 3: run-grid is on orchestration's command line
+    graph = edges(crossings)
+    assert ("domains.evaluation", "domains.orchestration") not in graph
+    assert ("domains.orchestration", "domains.evaluation") in graph
+
+
+def test_every_package_imports_only_lower_levels(crossings):
+    assert BACK_EDGES == {}
+    assert wrong_way(edges(crossings)) == {}

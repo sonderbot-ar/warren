@@ -12,12 +12,13 @@ from dataclasses import dataclass
 from datetime import date
 from pathlib import Path
 
-from domains.analysis.math_engine import SUPPORTED_FROM
-from domains.fundamentals.universe import PHASE1_UNIVERSE
+from domains.fundamentals.universe import PHASE1_UNIVERSE, SUPPORTED_FROM
 
 CASES_PATH = Path(__file__).parent / "cases.csv"
 CONTROL_CLEARANCE_DAYS = 120  # a control sits at least this far from any event of its company
 CONTROL_OFFSET_DAYS = 50  # a control is dated this long after one of its fiscal quarters ends
+QUARTER_DAYS = 92
+FILING_LAG_DAYS = 45  # a quarter's 10-Q comes about this long after it ends
 EVENT_TYPES = {
     "guidance",
     "m_and_a",

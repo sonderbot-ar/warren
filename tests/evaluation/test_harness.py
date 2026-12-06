@@ -5,7 +5,7 @@ from datetime import date
 
 import pytest
 
-from domains.evaluation.cases import Case
+from domains.cases.library import Case
 from domains.evaluation.harness import (
     BASIS_TOLERANCE,
     EvaluationError,

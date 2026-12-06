@@ -15,7 +15,7 @@ from datetime import UTC, date, datetime
 
 from domains.analysis.montecarlo import DEFAULT_SAMPLES, reproduce_simulation
 from domains.analysis.runs import code_version
-from domains.evaluation.cases import Case
+from domains.cases.library import Case
 from domains.evaluation.guidance import Guide
 from domains.evaluation.harness import (
     COLUMNS,

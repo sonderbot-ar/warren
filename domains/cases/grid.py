@@ -25,8 +25,15 @@ from dataclasses import dataclass
 from datetime import date, timedelta
 from pathlib import Path
 
-from domains.evaluation.cases import CASES_PATH, COLUMNS, Case, CaseError, load_cases
-from domains.evaluation.harness import FILING_LAG_DAYS, QUARTER_DAYS
+from domains.cases.library import (
+    CASES_PATH,
+    COLUMNS,
+    FILING_LAG_DAYS,
+    QUARTER_DAYS,
+    Case,
+    CaseError,
+    load_cases,
+)
 from domains.fundamentals.universe import PHASE1_UNIVERSE, UniverseCompany
 from shared_kernel.config import NODE_MODELS
 

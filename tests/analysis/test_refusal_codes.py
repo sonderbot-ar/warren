@@ -19,7 +19,7 @@ from domains.analysis.coded import (
 from domains.analysis.math_engine import EngineError, UserChoice, build_inputs, where_params
 from domains.analysis.montecarlo import SimulationError
 from domains.market.prices import MARKET_INDEX
-from domains.market.store import MarketDataError
+from domains.market.store import MARKET_REFUSAL_CODES, MarketDataError
 from tests.analysis.conftest import AS_OF, CHOICES, revenue
 
 REPO = Path(__file__).resolve().parents[2]
@@ -103,6 +103,26 @@ def test_every_catalogued_code_is_raised_and_every_raised_code_is_catalogued():
         for _name, code in raises(path):
             used |= literal_codes(code)
     assert used == ENGINE_REFUSAL_CODES
+
+
+MARKET_FILES = tuple(p for p in SCANNED if p.startswith("domains/market/"))
+
+
+def test_market_owns_exactly_the_codes_it_raises_and_each_is_catalogued():
+    # backlog #749: market checks its refusals against its own set, never importing analysis
+    used = set()
+    for path in MARKET_FILES:
+        for _name, code in raises(path):
+            used |= literal_codes(code)
+    assert len(MARKET_FILES) == 4
+    assert used == MARKET_REFUSAL_CODES
+    assert MARKET_REFUSAL_CODES <= ENGINE_REFUSAL_CODES
+
+
+def test_a_market_refusal_with_an_engine_only_code_is_refused():
+    assert "no_share_count" in ENGINE_REFUSAL_CODES - MARKET_REFUSAL_CODES
+    with pytest.raises(RuntimeError, match="unknown engine refusal code 'no_share_count'"):
+        MarketDataError("text", code="no_share_count")
 
 
 def test_every_code_has_a_group_in_the_screen_order():

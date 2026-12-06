@@ -7,8 +7,8 @@ from datetime import date
 import pytest
 
 from domains.analysis.reported import Coded
+from domains.cases.library import Case
 from domains.evaluation import past_events as P
-from domains.evaluation.cases import Case
 from domains.evaluation.harness import EvaluationError
 from domains.evaluation.hindsight import Hindsight, Item, Quarter
 from tests.evaluation.test_track_record import origin, q
@@ -299,7 +299,7 @@ def test_a_quarter_that_ended_before_the_event_is_shown_not_compared(company):
 
 
 def test_the_real_case_file_scope_dates_flag_the_right_quarters():
-    from domains.evaluation.cases import load_cases
+    from domains.cases.library import load_cases
 
     by = {c.case_id: c for c in load_cases()}
     msft = by["MSFT_2023-10-13"].scope_change

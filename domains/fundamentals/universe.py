@@ -11,6 +11,9 @@ from shared_kernel.data_warnings import DataWarning
 
 # FY2016-FY2025: the ten fiscal years the M1 exit criterion requires.
 FISCAL_YEARS = range(2016, 2026)
+# the engine's first as-of date: three full fiscal years of FY2016+ history behind it (read by
+# the engine and the case library, backlog #751)
+SUPPORTED_FROM = date(2019, 3, 1)
 
 # universe.csv is the editable company list (Decision 11: companies are data, not code)
 UNIVERSE_PATH = Path(__file__).parent / "universe.csv"

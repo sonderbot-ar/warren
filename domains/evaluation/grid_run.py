@@ -14,8 +14,8 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 
-from domains.evaluation import grid
-from domains.evaluation.cases import Case
+from domains.cases import grid
+from domains.cases.library import Case
 from domains.evaluation.harness import case_seed
 from domains.llm import calls
 

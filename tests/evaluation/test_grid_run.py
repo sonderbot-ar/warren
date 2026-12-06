@@ -4,8 +4,8 @@ from datetime import UTC, date, datetime
 
 import pytest
 
+from domains.cases.library import Case
 from domains.evaluation import grid_run
-from domains.evaluation.cases import Case
 from domains.evaluation.harness import case_seed
 from domains.llm import calls
 from domains.orchestration.graph import Outcome

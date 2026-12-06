@@ -4,12 +4,10 @@ rebuilding their assumptions from the data they were built from (M2.1)."""
 import dataclasses
 import json
 import sqlite3
-import subprocess
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import date
-from pathlib import Path
 
 from domains.analysis import dcf
 from domains.analysis import financial_math as fm
@@ -36,29 +34,11 @@ from domains.fundamentals.universe import COVERAGE_FIELDS, coverage_fields
 from domains.market.prices import MARKET_INDEX
 from domains.market.store import fetch_with_hash, pin_fetches
 from domains.market.yields import RISK_FREE_SERIES
+from shared_kernel.code_version import code_version
 
-REPO_ROOT = Path(__file__).resolve().parents[2]
 CENT = 0.005  # money outputs must agree to the cent
 RATIO_TOLERANCE = 1e-9  # rates and shares of value, which a cent would not test
 RATIOS = {"cost_of_equity", "wacc", "terminal_share", "discount_factor"}
-
-
-def code_version() -> str:
-    """The git commit the code runs from, with '+dirty' when there are uncommitted changes."""
-    try:
-        commit = subprocess.run(
-            ["git", "rev-parse", "HEAD"], cwd=REPO_ROOT, capture_output=True, text=True, check=True
-        ).stdout.strip()
-        status = subprocess.run(
-            ["git", "status", "--porcelain", "--untracked-files=no"],
-            cwd=REPO_ROOT,
-            capture_output=True,
-            text=True,
-            check=True,
-        ).stdout.strip()
-    except (OSError, subprocess.CalledProcessError):
-        return "unknown"
-    return commit + ("+dirty" if status else "")
 
 
 SNAPSHOT_COLUMNS = (

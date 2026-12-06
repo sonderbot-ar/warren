@@ -56,7 +56,7 @@ from domains.fundamentals.facts import (
 )
 from domains.fundamentals.quality import CONSISTENCY_TOLERANCE
 from domains.fundamentals.schemas import MINUEND_WORDS, Fact
-from domains.fundamentals.universe import FISCAL_YEARS
+from domains.fundamentals.universe import FISCAL_YEARS, SUPPORTED_FROM
 from domains.market.coverage import run_covered_through
 from domains.market.erp import equity_risk_premium
 from domains.market.prices import MARKET_INDEX, PricePoint, aligned_weekly_returns, raw_close
@@ -74,7 +74,6 @@ USER_CHOICES = {
     "terminal_method": {"value_driver_ronic_wacc"},  # M4; runs without it are Gordon on FCFF
 }
 
-SUPPORTED_FROM = date(2019, 3, 1)  # three full fiscal years of FY2016+ history behind it
 HISTORY_YEARS = 3
 HISTORY_QUARTERS = 12
 MIN_QUARTERS_PER_LABEL = 2
