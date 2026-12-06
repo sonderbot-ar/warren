@@ -2,7 +2,7 @@
 
 Issue: https://github.com/sonderbot-ar/warren/issues/749 (from #730, PR #748, `docs/designs/backlog-730-import-layers.md`) · Branch `backlog-749-refusal-codes` · Version v0.10.101 when merged (v0.10.100 is #750).
 
-Status: PR open (dec.06.2026). Steps 1–3 built; 3,651 passed, 10 skipped; ruff clean.
+Status: Done (dec.06.2026). Merged as v0.10.101 (PR #754, merge `784b9b0`); gatekeeper GO (3,651 passed, 10 skipped; ruff clean; reading rules v17, `973ab287726f`); CI green. No follow-up issue.
 
 ## Problem
 
@@ -47,6 +47,10 @@ Status: PR open (dec.06.2026). Steps 1–3 built; 3,651 passed, 10 skipped; ruff
 
 - **Explainer** (read after the build): two blockers, both answered. (1) The reading-rules row was missing from the files list, and its fingerprint unconfirmed: listed, and `python -m domains.analysis.reading_rules` prints `973ab287726f` under v17, the row's value; the test passes. (2) Narrowing market's set could break a `MarketDataError` raised elsewhere with an engine-only code: grepped, none outside `domains/market/` (Step 2). Also taken: exit criteria for each step; `Coded`'s mutable `params` said; "union" reworded. Noted, not changed: the market test checks the calculator through `any()`, as the fundamentals test does; the AST scan reads only literal codes inside `def`s, as before (#376's test).
 - Analyst and professor not run: a helper and a code set moved between packages, no number or method.
+
+## PR review (dec.06.2026)
+
+- **Gatekeeper: GO.** A repo-wide grep finds coded `MarketDataError` raises only in the four market files, seven distinct codes, equal to `MARKET_REFUSAL_CODES`; tests build them only with market codes or deliberately bad ones; the app-facing catalogue untouched; the test change is stricter, not weaker. Non-blocking, left as is: the guard's error still says "engine refusal" (kept so the existing assertions and messages read the same).
 
 ## Product impact
 
