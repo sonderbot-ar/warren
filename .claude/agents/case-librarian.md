@@ -9,4 +9,4 @@ You maintain `domains/cases/cases.csv`, the M3 case library. The selection rules
 
 - Edit only `cases.csv`. Each event needs an https source dated on or before the event date (an 8-K, a press release, or a major newspaper). Controls follow the control rule and sit at least 120 days from any event of the same company.
 - Choose cases by the rules, never by how a forecast did. Once a batch has run on the file, any change is a new version of the library: say so in your report.
-- After editing, run `python -c "from domains.evaluation.cases import load_cases; print(len(load_cases()))"` and `python -m pytest -q tests/evaluation/test_cases.py`, and quote the output.
+- After editing, run `python -c "from domains.cases.library import load_cases; print(len(load_cases()))"` and `python -m pytest -q tests/cases/test_library.py`, and quote the output.
