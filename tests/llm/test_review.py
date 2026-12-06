@@ -5,7 +5,6 @@ import pytest
 from domains.analysis import montecarlo
 from domains.llm import review
 from domains.llm.client import FakeClient
-from tests.analysis.conftest import company  # noqa: F401 - the fixture
 from tests.llm.test_propose import answer, proposal, run
 
 THREE = answer(proposal(evidence=["e1"]),
@@ -17,7 +16,7 @@ def statuses(conn):
     return [r[0] for r in conn.execute("SELECT status FROM shock_proposals ORDER BY proposal_id")]
 
 
-def test_auto_approves_everything_with_reviewer_none(company):  # noqa: F811
+def test_auto_approves_everything_with_reviewer_none(company):
     set_id, _ = run(company, FakeClient([THREE]), "high")
     assert review.review_set(company, set_id, auto=True) == {"auto_approved": 3}
     assert statuses(company) == ["auto_approved"] * 3
@@ -29,14 +28,14 @@ def test_auto_approves_everything_with_reviewer_none(company):  # noqa: F811
     assert "fading, halving in about 2 quarters" in shocks[0].rationale
 
 
-def test_reviewing_twice_writes_no_second_shock(company):  # noqa: F811
+def test_reviewing_twice_writes_no_second_shock(company):
     set_id, _ = run(company, FakeClient([THREE]), "high")
     review.review_set(company, set_id, auto=True)
     assert review.review_set(company, set_id, auto=True) == {}
     assert company.execute("SELECT COUNT(*) FROM proposal_shocks").fetchone()[0] == 3
 
 
-def test_manual_edit_stores_user_source_and_keeps_the_original(company):  # noqa: F811
+def test_manual_edit_stores_user_source_and_keeps_the_original(company):
     set_id, [first, *_] = run(company, FakeClient([THREE]), "high")
     decisions = iter([("edit", {"base": -2.0, "low": -3.0, "high": -1.0}),
                       ("reject", "not material"), ("approve", None)])  # fmt: skip
@@ -54,13 +53,13 @@ def test_manual_edit_stores_user_source_and_keeps_the_original(company):  # noqa
     assert approved.driver == "risk_premium" and approved.source == "llm_proposed"
 
 
-def test_an_edit_that_changes_nothing_is_refused(company):  # noqa: F811
+def test_an_edit_that_changes_nothing_is_refused(company):
     set_id, _ = run(company, FakeClient([THREE]), "high")
     with pytest.raises(ValueError, match="an edit changes"):
         review.review_set(company, set_id, ask=lambda row, shock: ("edit", {"driver": "x"}))
 
 
-def test_approved_shocks_simulate_and_reproduce_to_the_cent(company):  # noqa: F811
+def test_approved_shocks_simulate_and_reproduce_to_the_cent(company):
     set_id, _ = run(company, FakeClient([THREE]), "high")
     review.review_set(company, set_id, auto=True)
     run_id = company.execute("SELECT run_id FROM proposal_sets WHERE set_id = ?",
@@ -70,7 +69,7 @@ def test_approved_shocks_simulate_and_reproduce_to_the_cent(company):  # noqa: F
     assert montecarlo.reproduce_simulation(company, sim_id).ok
 
 
-def test_a_review_records_when_it_was_made(company):  # noqa: F811
+def test_a_review_records_when_it_was_made(company):
     # M7: the report marks a person's review made after the as-of date (hindsight)
     from datetime import UTC, datetime
 
