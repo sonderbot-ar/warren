@@ -149,10 +149,11 @@ def test_the_tier_is_read_from_filings_public_on_the_as_of_date(ingested):
     assert revenue(conn, as_of="2027-05-03").value == 510
 
 
-def test_a_recast_in_a_same_day_amendment_still_reads_as_one_moment(ingested):
-    # Not in #719: date-only comparisons downstream treat one day as one moment, so a figure the
-    # original gave, beside a recast its same-day amendment made, reads "after" the recast. Pinned
-    # here so the follow-up changes it on purpose.
+def test_a_period_the_amendment_reported_sits_after_a_recast_in_it(ingested):
+    # Pinned by #719 as "one moment"; with the day ordered (#765 item 1) it still reads "after",
+    # correctly: the amendment that made the recast reported the period too (the rule is
+    # "reported in the recast's filing or later"). A period only the original reported reads
+    # "before": tests/fundamentals/test_same_day_tiers.py.
     conn, _ = ingested
     filing(conn, "0000000123-26-000777", "10-K", {FY2025: 400}, fy=2025, filed_at="2026-03-01")
     filing(conn, HIGH, "10-K", {FY2026: 500, FY2025: 400})
@@ -163,7 +164,7 @@ def test_a_recast_in_a_same_day_amendment_still_reads_as_one_moment(ingested):
     assert recast.accession_no == LOW
     first = revenue(conn, FY2025, mode="first_reported")
     versions = version_dates(conn, TEST_CIK, "revenue", "2027-12-31")
-    side = side_of_recast(first, recast, versions, {})
+    side = side_of_recast(first, recast, versions, facts.filing_dates(conn, TEST_CIK))
     assert side == "after"
 
 

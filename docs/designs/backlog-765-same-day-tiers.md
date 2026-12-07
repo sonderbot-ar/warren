@@ -2,7 +2,7 @@
 
 Issue: https://github.com/sonderbot-ar/warren/issues/765 (item 1, the analyst's blocker 2 on the #719 design) · Branch `backlog-765-same-day-tiers` · Version v0.10.109 when merged.
 
-Status: In progress (dec.07.2026).
+Status: PR open (dec.07.2026).
 
 ## Problem
 
@@ -55,6 +55,17 @@ None of this happens on the eight companies today: no day holds a filing and its
 - Exit: full suite and ruff green.
 
 **Step 4. Results on the eight companies** (Apple, Microsoft, Walmart, Coca-Cola, Procter & Gamble, Johnson & Johnson, Exxon Mobil, Caterpillar). On the restored snapshot (dec.01.2026), as of 2026-12-01: `filing_dates(...).later` per company (expected empty); `main` against this branch on every company's `get_facts` for every mapped item (latest and first-reported, reported and quarterly, quarterly with one basis), `item_recasts`, `tag_meaning_changes` and the revenue series notes (expected identical); `python -m domains.analysis reproduce --all` (rebuilds each stored run from its stored assumption rows and checks the outputs to the cent, so the rules version does not affect it; expected all reproduce); and one fresh valuation per company on this branch against `main`, row for row (expected identical, so a stored run on rules 18 and a new one on 19 never differ on these companies). This step can only show "no change": the protection for a future same-day pair is the synthetic tests.
+
+## Results (Step 4, dec.07.2026)
+
+On the snapshot of dec.01.2026 (restored, schema 25), as of 2026-12-01, `main` (`f9752cd`) against this branch:
+
+- `filing_dates(...).later` is empty for all eight companies: no day holds a filing and its own same-day amendment, as #719 found.
+- Every company's `get_facts` for all mapped items, latest and first-reported, reported, quarterly and annual, and quarterly on one basis (1,626 to 2,097 reported facts a company): identical. `item_recasts` on every item (2 to 76 a company) and `tag_meaning_changes` (Exxon's one) identical apart from the new `tier` field, 0 everywhere.
+- Fresh valuation inputs (`build_inputs`, every assumption row and note) for each company on 2020-03-02 and 2024-06-03: 16 of 16 identical. As of 2026-11-25 every company is refused on both sides (`market_data_not_refreshed`: the snapshot's prices stop before it), so the newest date checked is 2024-06-03.
+- `python -m domains.analysis reproduce --all`: 2,764 of 2,764 runs reproduce to the cent.
+
+The steps were built in one commit (Steps 1–3 share `FilingDates` and `fact_moment`; the tests are split by step in `tests/fundamentals/test_same_day_tiers.py`). A check during the build confirmed the Step 3 case: with the order switched off, the Q3 test reads 130 (the original's nine months beside the amendment's half year), 120 with it. Full suite: 3,797 passed, 10 skipped; ruff clean.
 
 ## Alternatives considered
 
