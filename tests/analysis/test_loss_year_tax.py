@@ -6,12 +6,12 @@ from hypothesis import strategies as st
 
 from domains.analysis import coded, math_engine
 from domains.analysis.text import WARNING_LESSONS
-from tests.analysis.conftest import AS_OF, CHOICES
+from tests.analysis.conftest import AS_OF, CHOICES, TAX_YEARS
 
 PRETAX = "IncomeLossFromContinuingOperationsBeforeIncomeTaxes"
 TAX = "IncomeTaxExpenseBenefit"
 SPAN = "FY2017-FY2019"
-YEARS = (2017, 2018, 2019)
+YEARS = TAX_YEARS
 CODE = "tax_rate_loss_year_left_out"
 
 
@@ -28,10 +28,6 @@ def note(result):
     assert len(found) == 1, codes(result)
     assert result.warnings.count(found[0].text) == 1
     return found[0]
-
-
-def year_value(result, item, year):
-    return result.value_of(f"history:{item}", f"FY{year}")
 
 
 def rows(result, name):
@@ -54,12 +50,6 @@ def years_set(values: dict[int, tuple[float, float]]):
     return edit
 
 
-@pytest.fixture
-def base(company):
-    result = build(company)
-    return {y: (year_value(result, "pretax", y), year_value(result, "tax", y)) for y in YEARS}
-
-
 def test_no_loss_year_keeps_the_window_rate(company):
     result = build(company)
     assert CODE not in codes(result)
@@ -67,9 +57,9 @@ def test_no_loss_year_keeps_the_window_rate(company):
     assert rows(result, "debt_tax_rate")[0].method == f"effective tax rate, {SPAN}"
 
 
-def test_a_loss_year_is_left_out(make_company, base):
-    p17, t17 = base[2017]
-    p18, t18 = base[2018]
+def test_a_loss_year_is_left_out(make_company, tax_years):
+    p17, t17 = tax_years[2017]
+    p18, t18 = tax_years[2018]
     # FY2019 a loss a third the size of FY2018's profit, with a small benefit (5%)
     loss = -p18 / 3
     values = {2017: (p17, t17 * 1.2), 2018: (p18, t18), 2019: (loss, 0.05 * loss)}
@@ -109,8 +99,8 @@ def test_a_loss_year_is_left_out(make_company, base):
     assert "tax_rate_statutory" not in codes(result)
 
 
-def test_two_loss_years_read_the_one_profitable_year(make_company, base):
-    p17, t17 = base[2017]
+def test_two_loss_years_read_the_one_profitable_year(make_company, tax_years):
+    p17, t17 = tax_years[2017]
     values = {2018: (-p17 / 10, 0.0), 2019: (-p17 / 10, -p17 / 100)}
     result = build(make_company(years_set(values)))
     n = note(result)
@@ -121,26 +111,26 @@ def test_two_loss_years_read_the_one_profitable_year(make_company, base):
     assert rows(result, "tax_rate")[0].method.endswith("(FY2018, FY2019, loss years, left out)")
 
 
-def test_a_year_at_exactly_zero_pretax_is_left_out(make_company, base):
-    p17, t17 = base[2017]
-    p18, t18 = base[2018]
+def test_a_year_at_exactly_zero_pretax_is_left_out(make_company, tax_years):
+    p17, t17 = tax_years[2017]
+    p18, t18 = tax_years[2018]
     result = build(make_company(years_set({2019: (0.0, 1_000_000.0)})))
     assert note(result).params["loss_years"] == ["FY2019"]
     assert rows(result, "tax_rate")[0].value == pytest.approx((t17 + t18) / (p17 + p18))
 
 
-def test_the_floor_wins_over_a_loss_year(make_company, base):
+def test_the_floor_wins_over_a_loss_year(make_company, tax_years):
     # the window's losses outweigh its profits: the statutory rate, and no loss-year note
-    p17, t17 = base[2017]
+    p17, t17 = tax_years[2017]
     result = build(make_company(years_set({2019: (-2 * p17, -0.5 * p17)})))
     assert "tax_rate_statutory" in codes(result)
     assert CODE not in codes(result)
     assert {a.value for a in rows(result, "tax_rate")} == {0.21}
 
 
-def test_a_kept_rate_above_the_bound_is_clipped_with_both_notes(make_company, base):
-    p17, _ = base[2017]
-    p18, _ = base[2018]
+def test_a_kept_rate_above_the_bound_is_clipped_with_both_notes(make_company, tax_years):
+    p17, _ = tax_years[2017]
+    p18, _ = tax_years[2018]
     values = {2017: (p17, 0.6 * p17), 2018: (p18, 0.6 * p18), 2019: (-p18 / 4, 0.0)}
     result = build(make_company(years_set(values)))
     params = note(result).params

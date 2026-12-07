@@ -11,7 +11,6 @@ from domains.llm.taxonomy import load_event_types
 from domains.news import matching
 from shared_kernel import config
 from tests.llm.test_extract import DAY, answer, story
-from tests.news.test_store import conn  # noqa: F401 - the conn fixture
 
 SCHEMA = {"type": "object", "properties": {"ok": {"type": "boolean"}}, "required": ["ok"]}
 
@@ -75,13 +74,13 @@ def _cases(n=1):
                             event_date=DAY) for k in range(n)]  # fmt: skip
 
 
-def _stability(conn, client, cases):  # noqa: F811
+def _stability(conn, client, cases):
     aliases = matching.load_aliases(conn)
     rule = matching.load_headline_rule(conn, aliases)
     return extract.stability(conn, client, cases, aliases, rule, "test")
 
 
-def test_stability_asks_three_times_and_stores_no_classification(conn):  # noqa: F811
+def test_stability_asks_three_times_and_stores_no_classification(conn):
     story(conn)
     client = FakeClient(answer())
     [row] = _stability(conn, client, _cases())
@@ -92,7 +91,7 @@ def test_stability_asks_three_times_and_stores_no_classification(conn):  # noqa:
     assert refs == [f"{row.event_id}:stability:{k}" for k in (1, 2, 3)]
 
 
-def test_a_changed_type_or_a_failed_run_is_not_the_same(conn):  # noqa: F811
+def test_a_changed_type_or_a_failed_run_is_not_the_same(conn):
     story(conn)
     kinds = iter(["guidance", "guidance", "litigation"])
     client = FakeClient(lambda s, u: answer(next(kinds))(s, u))
@@ -101,11 +100,11 @@ def test_a_changed_type_or_a_failed_run_is_not_the_same(conn):  # noqa: F811
     assert not extract.Stability("c", "e", ("guidance", "failed", "guidance")).same
 
 
-def test_cases_without_an_event_are_skipped(conn):  # noqa: F811
+def test_cases_without_an_event_are_skipped(conn):
     assert _stability(conn, FakeClient([]), _cases()) == []  # no news stored
 
 
-def test_the_taxonomy_goes_to_the_model_as_an_enum(conn):  # noqa: F811
+def test_the_taxonomy_goes_to_the_model_as_an_enum(conn):
     story(conn)
     client = FakeClient(answer())
     _stability(conn, client, _cases())

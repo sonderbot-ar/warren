@@ -18,6 +18,7 @@ from dataclasses import dataclass, field
 from datetime import date, timedelta
 from typing import Literal
 
+from domains.fundamentals.filing_order import Filing, later_same_day
 from domains.fundamentals.schemas import Fact, OwnTagCheck
 from domains.fundamentals.universe import warn_if_beyond_history
 
@@ -29,9 +30,23 @@ Frequency = Literal["reported", "quarterly", "annual"]
 DERIVABLE_UNITS = {"USD"}
 
 QUERY = """
-SELECT f.*, c.canonical_name, c.priority
+SELECT f.*, c.canonical_name, c.priority, f.accession_no IN ({later}) AS tier
 FROM financial_facts f JOIN concepts c USING (xbrl_concept)
 WHERE f.cik = ? AND f.filed_at <= ? AND c.canonical_name IN ({placeholders})
+"""
+
+# The company's filings on days it filed more than once, public on the as-of date, with the
+# SEC's fiscal year and period for each: what `filing_order.later_same_day` needs to order a day
+# (backlog #719 item 1). Read from `filing_labels`, one row per filing: ingest writes a label for
+# every 10-K, 10-Q or amendment in the company's facts (`ingest.filing_labels`), a superset of the
+# filings `financial_facts` holds, so no filing of a day is missed, and the query stays small.
+SAME_DAY = """
+SELECT accession_no, form, filed_at, filed_fiscal_year AS fy, filed_fiscal_period AS fp
+FROM filing_labels
+WHERE cik = ? AND filed_at <= ? AND filed_at IN (
+    SELECT filed_at FROM filing_labels WHERE cik = ? AND filed_at <= ?
+    GROUP BY filed_at HAVING COUNT(*) > 1
+)
 """
 
 
@@ -69,6 +84,34 @@ def _as_date(value: date | str) -> date:
 
 def _best_in_filing(rows: list[sqlite3.Row]) -> sqlite3.Row:
     return min(rows, key=lambda r: r["priority"])
+
+
+def _later_same_day(conn: sqlite3.Connection, cik: str, as_of: date) -> list[str]:
+    """The company's amendments filed, by `as_of`, the same day as the one original they amend
+    (`filing_order.later_same_day`). A filing's own period is the SEC's fiscal year and period
+    for it (`fy`, `fp`): an amendment states the period it amends. A filing with no fy/fp has no
+    own period and its day stays unordered; a filing with no label is not seen."""
+    rows = conn.execute(SAME_DAY, (cik, as_of.isoformat(), cik, as_of.isoformat()))
+    return sorted(
+        later_same_day(
+            Filing(
+                r["accession_no"],
+                cik,
+                r["form"],
+                r["filed_at"],
+                (r["fy"], r["fp"]) if r["fy"] is not None and r["fp"] is not None else None,
+            )
+            for r in rows
+        )
+    )
+
+
+def _order(row: sqlite3.Row) -> tuple[str, int, str]:
+    """Filing order of a database row: by day, then a same-day amendment after the original it
+    amends (`tier`, backlog #719 item 1); the accession number only breaks a tie nothing else
+    orders (two originals filed on one day). `revenue_parts._order` is the same order on that
+    store's rows."""
+    return (row["filed_at"], row["tier"], row["accession_no"])
 
 
 def _to_fact(row: sqlite3.Row, restated: bool) -> Fact:
@@ -110,8 +153,11 @@ def _rows_by_period(
         return periods
 
     warn_if_beyond_history(cik, _as_date(as_of))
-    sql = QUERY.format(placeholders=", ".join("?" * len(canonical_names)))
-    params = [cik, _as_date(as_of).isoformat(), *canonical_names]
+    later = _later_same_day(conn, cik, _as_date(as_of))
+    sql = QUERY.format(
+        later=", ".join("?" * len(later)), placeholders=", ".join("?" * len(canonical_names))
+    )
+    params = [*later, cik, _as_date(as_of).isoformat(), *canonical_names]
     for row in conn.execute(sql, params):
         if not keep_quarterly_annuals and is_quarterly_annual(row):
             continue
@@ -206,7 +252,7 @@ def _parts_as_whole(rows: list[sqlite3.Row]) -> tuple[list[sqlite3.Row], list[sq
 
 
 def _filing_order(filings: dict[str, list[sqlite3.Row]]) -> list[str]:
-    return sorted(filings, key=lambda accn: (filings[accn][0]["filed_at"], accn))
+    return sorted(filings, key=lambda accn: _order(filings[accn][0]))
 
 
 def get_reported_facts(
@@ -269,9 +315,7 @@ class _UsualSigns:
 def _best_tag_rows(rows: list[sqlite3.Row]) -> list[sqlite3.Row]:
     """Rows of the highest-priority tag that reports this period, oldest filing first."""
     best = min(r["priority"] for r in rows)
-    return sorted(
-        (r for r in rows if r["priority"] == best), key=lambda r: (r["filed_at"], r["accession_no"])
-    )
+    return sorted((r for r in rows if r["priority"] == best), key=_order)
 
 
 def _sign_flips(rows: list[sqlite3.Row], usual: int) -> set[str]:
@@ -439,7 +483,7 @@ def tag_meaning_changes(
     for (name, tag, other), hits in sorted(found.items()):
         if len(hits) < MEANING_CHANGE_MIN_PERIODS:
             continue
-        first = min((row for row, _ in hits), key=lambda r: (r["filed_at"], r["accession_no"]))
+        first = min((row for row, _ in hits), key=_order)
         periods = sorted(
             (
                 (
@@ -742,15 +786,15 @@ def same_filing_annual_comparisons(
             if rows[0]["form"].startswith("10-K") and rows[0]["fiscal_period"] == "FY" and start:
                 by_filing[accn][(start, end)].extend(rows)
 
-    newest: dict[int, tuple[str, AnnualComparison]] = {}
-    for accn, periods in by_filing.items():
+    newest: dict[int, tuple[tuple[str, int, str], AnnualComparison]] = {}
+    for periods in by_filing.values():
         rows = sorted((_best_in_filing(r) for r in periods.values()), key=lambda r: r["period_end"])
         if len(rows) < 2 or rows[-1]["fiscal_year"] != rows[-2]["fiscal_year"] + 1:
             continue
         pair = AnnualComparison(
             rows[-1]["fiscal_year"], _to_fact(rows[-1], False), _to_fact(rows[-2], False)
         )
-        filed = (rows[-1]["filed_at"], accn)
+        filed = _order(rows[-1])
         if pair.fiscal_year not in newest or filed > newest[pair.fiscal_year][0]:
             newest[pair.fiscal_year] = (filed, pair)
     return [newest[y][1] for y in sorted(newest, reverse=True)]

@@ -14,6 +14,7 @@ from datetime import UTC, date, datetime, timedelta
 
 import pytest
 
+from domains.analysis import math_engine
 from domains.analysis.math_engine import UserChoice
 from domains.fundamentals.ingest import ingest_company
 from domains.market.prices import MARKET_INDEX, load_prices
@@ -177,23 +178,15 @@ def make_db(db_path, edit=None):
     return conn_cm, conn
 
 
-@pytest.fixture
-def company(db_path):
-    conn_cm, conn = make_db(db_path)
-    yield conn
-    conn_cm.__exit__(None, None, None)
+TAX_YEARS = (2017, 2018, 2019)
 
 
 @pytest.fixture
-def make_company(tmp_path):
-    """Build Test Corp with edited filings: make_company(edit) -> connection."""
-    opened = []
-
-    def build(edit):
-        conn_cm, conn = make_db(tmp_path / f"edited_{len(opened)}.db", edit)
-        opened.append(conn_cm)
-        return conn
-
-    yield build
-    for conn_cm in opened:
-        conn_cm.__exit__(None, None, None)
+def tax_years(company):
+    """Test Corp's FY2017-FY2019 pretax income and tax as the engine reads them, {year: (pretax,
+    tax)}: the starting point the tax-window tests edit (#393, #400; moved here by #759)."""
+    result = math_engine.build_inputs(company, "TST", AS_OF, choices=CHOICES, today=AS_OF)
+    return {
+        y: (result.value_of("history:pretax", f"FY{y}"), result.value_of("history:tax", f"FY{y}"))
+        for y in TAX_YEARS
+    }
