@@ -69,6 +69,7 @@ from typing import NamedTuple
 
 from domains.analysis import financial_math as fm
 from domains.fundamentals.facts import get_facts
+from domains.fundamentals.filing_order import Filing, later_same_day
 from domains.fundamentals.fsn_client import Filtered
 from domains.fundamentals.period_lengths import LENGTH_NOTE_DAYS
 from domains.fundamentals.universe import PHASE1_UNIVERSE, get_universe_company
@@ -450,9 +451,6 @@ class Row:
     tier: int = 0
 
 
-AMENDS = {"10-K/A": "10-K", "10-Q/A": "10-Q"}
-
-
 def _halves(rows: Iterable[Row], axis: str, accession: str) -> dict[str, dict[str, tuple]]:
     """Per tag, the segments one filing gives as both halves for one period (#708 item 1):
     member -> (NonUs row, US row). A filing repeats last year's halves as comparatives, so the
@@ -514,30 +512,14 @@ def _tiered(rows: list[Row]) -> list[Row]:
     `period_end` among the filing's rows; the FSN rounds it to a month end alike in both). Any
     other mix stays one unordered group; two amendments of one original are both tier 1,
     unordered between them. A filing with no stored row (a 10-K/A adding only Part III) is not
-    seen, and does not stop the order."""
+    seen, and does not stop the order. The rule is `filing_order.later_same_day`, shared with the
+    facts layer (#719); the own period is this store's."""
     own: dict[str, date] = {}
-    form: dict[str, str] = {}
-    cik: dict[str, str] = {}
-    day: dict[date, set[str]] = defaultdict(set)
     for r in rows:
         own[r.accession_no] = max(own.get(r.accession_no, r.period_end), r.period_end)
-        form[r.accession_no] = r.form
-        cik[r.accession_no] = r.cik
-        day[r.filed_at].add(r.accession_no)
-    later: set[str] = set()
-    for filings in day.values():
-        originals = [a for a in filings if form[a] not in AMENDS]
-        if len(filings) < 2 or len(originals) != 1:
-            continue
-        (original,) = originals
-        others = filings - {original}
-        if all(
-            AMENDS[form[a]] == form[original]
-            and own[a] == own[original]
-            and cik[a] == cik[original]
-            for a in others
-        ):
-            later |= others
+    later = later_same_day(
+        Filing(r.accession_no, r.cik, r.form, r.filed_at, own[r.accession_no]) for r in rows
+    )
     return [replace(r, tier=1) if r.accession_no in later else r for r in rows]
 
 
