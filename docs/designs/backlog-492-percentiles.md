@@ -1,6 +1,6 @@
 # Backlog #492: the first answer's track record, without sorting the samples
 
-Issue: https://github.com/sonderbot-ar/warren/issues/492 · Branch `backlog-492-percentiles` · Version v0.10.107 when merged.
+Issue: https://github.com/sonderbot-ar/warren/issues/492 · Branch `backlog-492-percentiles` · Version v0.10.107, merged dec.07.2026 (PR #769, merge `3a5c8ff`; gatekeeper GO, CI green).
 
 ## Problem
 
