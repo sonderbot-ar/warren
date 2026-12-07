@@ -2,7 +2,7 @@
 
 Issue: https://github.com/sonderbot-ar/warren/issues/770 (from the PR #769 gatekeeper, non-blocking ideas) · Branch `backlog-770-percentile-guards` · Version v0.10.108 when merged.
 
-Status: In progress (dec.07.2026).
+Status: Done (dec.07.2026). Merged as v0.10.108 (PR #772, merge `581a58b`); gatekeeper GO (523 evaluation tests passed; ruff clean); CI green (`tests` and `numpy-newest`, numpy 2.5.5).
 
 ## Problem
 
@@ -47,6 +47,10 @@ Since v0.10.107 (#492), `domains/evaluation/ranges.py` reads the baseline's p10/
 
 - **Explainer**: twelve points, taken or answered. (1) Python version: numpy 2.5 needs 3.12 or newer, so the job runs on 3.13; the hand check named. (2) `draw_percentiles` raises too on an odd-length narrower type; Problem 2 corrected. (3) The docstring's "every stored subject" claim corrected in Step 1. (4) The test setup is named. (5) Two-dimensional input raised `TypeError` in `sample_median`; now numpy. (6) Lists go to numpy, tested. (7) Callers named. (8) 2.4.6 named. (9) Method named. (10) What a failure means, and who acts, named. (11) Time named. (12) Option 1 explained.
 - Analyst and professor not run: no number, method or output changes; the change only sends inputs no caller passes to numpy's own functions.
+
+## PR review (dec.07.2026)
+
+- **Gatekeeper: GO.** Every real caller still passes a one-dimensional float64 array (`ranges.py:327–329`; `constant_samples`; `montecarlo.sample_lines` broadcasts a float array), so the fast path is taken as before; the guard runs before any int64 view; the workflow parses and cannot be confused with `tests`. Ideas taken on the branch: a read-only token (`permissions: contents: read`) and an import step before the tests, so a package clash reads apart from a change in numpy's blend. Idea not taken: calling a red `numpy-newest` on a PR "not a merge blocker"; CLAUDE.md says never merge with a failing check, and a PR that changes the percentile code should see the drift.
 
 ## Product impact
 
