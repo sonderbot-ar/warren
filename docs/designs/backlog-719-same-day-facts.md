@@ -31,7 +31,7 @@ Item 3, checked on the same snapshot: no accession number is stored under two CI
 - Tests: the existing revenue-parts tier tests stay unchanged and green; new unit tests of `later_same_day` (one original and its amendment; two amendments; a second original; another form; another own period; another CIK; an amendment alone; an empty list); a Hypothesis property that the result does not depend on the order the filings are given in.
 - Exit: full suite and ruff green.
 
-**Step 2. The facts layer orders by it** (`domains/fundamentals/facts.py`, `tests/fundamentals/test_facts*.py`).
+**Step 2. The facts layer orders by it** (`domains/fundamentals/facts.py`, `tests/fundamentals/test_same_day_facts.py`).
 
 - A filing's own period in the facts store is the SEC's fiscal year and period for the filing (`filing_labels.filed_fiscal_year`, `filed_fiscal_period`: the `fy`/`fp` every fact of the filing carries in companyfacts, stored at ingest for all 562 filings). An amendment states the year and period it amends, so this is the key a practitioner would pair on (analyst, design review). It also covers filings the latest-duration-end stand-in of the first draft missed: Coca-Cola's 10-Q/A of 2024-05-30 has no duration row (`filing_labels.period_end` null) but fy 2024, fp Q1. A filing with no label row, or no fy/fp, has no own period and is never tiered. The SEC's `fy` can disagree with Warren's fiscal year (Walmart's 10-Q/A of 2013-10-21: fy 2013, Warren's 2014), but an original and its amendment carry the filer's own values alike, so the pair still matches; Warren's own label is not used because it is derived from the period end and is null when that is.
 - `_rows_by_period` asks once per call for the filings of the company on days with more than one filing, public on `as_of`, and passes them to `later_same_day`, and adds `tier` (1 or 0) to the main query as a column (`f.accession_no IN (…) AS tier`), so every row carries it and the rule stays in Python.
@@ -59,7 +59,7 @@ Item 3, checked on the same snapshot: no accession number is stored under two CI
 ## Files to change
 
 - `domains/fundamentals/filing_order.py` (new), `domains/fundamentals/revenue_parts.py`, `domains/fundamentals/facts.py`.
-- `tests/fundamentals/test_filing_order.py` (new), a facts test file.
+- `tests/fundamentals/test_filing_order.py` and `tests/fundamentals/test_same_day_facts.py` (new).
 - `docs/team-sync.md`, `docs/versions.md`, `docs/build-plan.md` on merge.
 
 ## Product impact
@@ -82,4 +82,5 @@ On the snapshot of dec.01.2026 (restored this run), as of 2026-11-30, `main` aga
 
 - **Explainer**, 2 blockers. 1: the two stores' own periods differ, so "agree on which filing is newer" was unproven: they share the rule, not the key; Product impact now says the rule is shared and each store pairs on its own period. 2: other `(filed_at, accession_no)` sites: now listed as out of this item, with the reason and a pinning test. Minor gaps fixed: what a filing with no own period does to its day, the eight companies named, item 3 as a data check.
 - **Analyst**, CHANGES, both taken. Blocker 1: per-filing `fy`/`fp` are stored (`filing_labels`, `domains/fundamentals/ingest.py:266`), and the doc said otherwise; the own period is now the SEC's `fy`/`fp`. Blocker 2: date-only comparisons downstream (`side_of_recast`, `version_dates`, `_Basis`) are listed out of scope with a test pinning today's same-day reading, and a follow-up issue. Suggestions taken: the P&G cover-date test, and diffing recasts and meaning changes in Step 3. Data claims checked against the store: 562 filings, one same-day pair.
+- **Gatekeeper** (PR #764), GO, no blockers (3,698 passed, 10 skipped; ruff clean): the code matches the doc, the tier reads only filings public on `as_of`, the reading-rules rows match each commit's fingerprint, and ingest writes a label for every filing in the facts (0 gaps on the snapshot). Ideas: a dropped filing keeps its facts but loses its label (filed with the downstream tiers as #765); the test file's name in this doc (fixed).
 - **Professor**, GO. Taken: the acceptance time and the 5:30 pm cut-off in *Alternatives*. Not taken: a published point-in-time precedent for first-reported vs latest (Warren's two modes predate this item, M1; nothing here changes them). Idea for item 4's lesson: Apple's 2010-01-25 pair as the worked example.
