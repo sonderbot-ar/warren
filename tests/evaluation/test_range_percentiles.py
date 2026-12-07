@@ -142,3 +142,18 @@ def test_median_of_one_repeated_number_equals_numpy(c, n):
 def test_median_of_anything_else_equals_numpy(x):
     want, got = float(np.median(x)), R.sample_median(x)
     assert _bits([got]) == _bits([want]) or (np.isnan(got) and np.isnan(want))
+
+
+@pytest.mark.parametrize("q", [(150,), (-5,), (10, 101)])
+def test_percentiles_outside_0_to_100_raise_as_numpy_does(q):
+    idx = np.array([0, 1, 1])
+    x = np.array([1.0, 2.0])[idx]
+    with pytest.raises(ValueError, match="range"):
+        R.draw_percentiles(x, idx, 2, q)
+
+
+def test_no_samples_fails_as_numpy_does():
+    with pytest.raises(IndexError):
+        np.percentile(np.array([]), R.PERCENTILES)
+    with pytest.raises(IndexError):
+        R.draw_percentiles(np.array([]), np.array([], dtype=np.intp), 3)

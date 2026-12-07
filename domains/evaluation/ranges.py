@@ -348,6 +348,9 @@ def draw_percentiles(
     not finite; a zero, whose sign a sort may order either way) goes to `np.percentile`
     itself. Tests compare the two on random draws and on every stored subject."""
     n = len(x)
+    qs = np.asarray(percentiles, dtype=float)
+    if n == 0 or not ((qs >= 0) & (qs <= 100)).all():  # numpy's own errors
+        return tuple(float(v) for v in np.percentile(x, percentiles))
     first = np.full(pool_size, -1, dtype=np.intp)
     first[idx] = np.arange(n)
     drawn = first >= 0
@@ -367,7 +370,10 @@ def draw_percentiles(
     virtual = (n - 1) * np.true_divide(np.asarray(percentiles), 100)
     lower = np.floor(virtual)
     upper = lower + 1
-    top = virtual >= n - 1  # numpy takes the largest sample for both
+    # At or past the last index numpy takes the largest sample for both neighbours, with a
+    # weight of n instead of this weight 0; both give that sample, since b - a is 0 and no
+    # sample is zero (analyst, design review).
+    top = virtual >= n - 1
     lower[top], upper[top] = n - 1, n - 1
     gamma = np.asarray(virtual - np.floor(virtual), dtype=virtual.dtype)
     a, b = nth(lower.astype(np.intp)), nth(upper.astype(np.intp))
