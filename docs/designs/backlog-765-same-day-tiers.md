@@ -2,7 +2,7 @@
 
 Issue: https://github.com/sonderbot-ar/warren/issues/765 (item 1, the analyst's blocker 2 on the #719 design) · Branch `backlog-765-same-day-tiers` · Version v0.10.109 when merged.
 
-Status: PR open (dec.07.2026).
+Status: Done (dec.07.2026). Merged as v0.10.109 (PR #774, merge `d807621`); gatekeeper GO (3,797 passed, 10 skipped; ruff clean); CI green.
 
 ## Problem
 
@@ -80,7 +80,7 @@ The steps were built in one commit (Steps 1–3 share `FilingDates` and `fact_mo
 - `domains/fundamentals/facts.py`: `FilingDates`, `moment`, `fact_moment`, `Recast.tier`, `MeaningChange.tier`, `version_dates`, `side_of_recast`, `meaning_state`, `dating_changes`, `_Basis`, `_quarters_for_flow`, `_quarterly`, `get_facts`, the sorts.
 - `domains/analysis/math_engine.py`: `period_accessions`, one `filing_dates` per run.
 - `domains/analysis/reading_rules.py` and `reading_rules.md`: version 19.
-- `tests/fundamentals/test_same_day_facts.py` (the pinned test replaced; new tests), `tests/analysis/test_series_recast.py` (hand-built versions become moments).
+- `tests/fundamentals/test_same_day_facts.py` (the pinned test renamed), `tests/fundamentals/test_same_day_tiers.py` (the new tests, by step), `tests/analysis/test_series_recast.py` (hand-built versions become moments).
 - `docs/versions.md`, `docs/team-sync.md`.
 
 ## Product impact
@@ -102,4 +102,5 @@ Design review, dec.07.2026:
 - **Explainer**, 4 blockers, all taken: how `_Basis` gets the order (now `filed_at` passed down `get_facts` → `_quarterly` → `_quarters_for_flow`); one rule for a derived figure's moment (`fact_moment`, used everywhere); the Step 3 test named by forms and periods; `reproduce --all` checks stored rows, so the rules version does not affect it (Step 4). Ideas taken: the tier rule restated, `dating_changes` listed, the `_Filings` caller without `as_of` explained, the eight companies named.
 - **Analyst**, NO-GO with 2 blockers, both taken: the Step 3 case was wrong (a 10-K/A beside its 10-K changes nothing in `_Basis`; the case is a 10-Q/A recasting the subtracted half year); two more date-only places, the first-reported rule in `_quarters_for_flow` and `period_accessions`, are now in Step 3. Ideas taken: `filing_dates` keeps `later` with `as_of` (tested), `_vintage` of a derived input explicit; revenue parts' cutoffs filed as a follow-up.
 - **Professor**, GO (Rule 12b-15; Croushore and Stark 2001 on ordered data vintages). Ideas: a note comparing two same-day filings could say "the amendment filed the same day" (a text change, for the front-end); the lesson for #719 item 4 can use a same-day 10-K and 10-K/A. The two-amendments order is left as #719 left it (now said in Step 1).
+- **Gatekeeper** (PR #774), GO, no blockers (3,797 passed, 10 skipped; ruff clean; reading rules 19 match the fingerprint; no test weakened). Ideas filed as #776: a real equality check in the `filing_dates` test, and a guard that every caller passes a `FilingDates`; this doc's file list (fixed).
 - **Product lead**: 3 gaps, all taken: stored runs are never rebuilt (Product impact reworded as in team-sync v0.10.105), the reading-rules versions named, and the fields a derived quarter's change touches listed.
