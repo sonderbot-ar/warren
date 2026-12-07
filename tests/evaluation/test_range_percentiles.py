@@ -157,3 +157,58 @@ def test_no_samples_fails_as_numpy_does():
         np.percentile(np.array([]), R.PERCENTILES)
     with pytest.raises(IndexError):
         R.draw_percentiles(np.array([]), np.array([], dtype=np.intp), 3)
+
+
+# -- backlog #770: only a one-dimensional float64 array takes the fast paths ------------------
+
+OTHER_TYPES = [np.float32, np.float16, np.int64, np.int32, np.uint8]
+
+
+def _other(dtype, n):
+    """n samples of three repeated values, as the baseline draws them, in another type."""
+    idx = np.arange(n) % 3
+    return idx, np.array([7, 3, 5])[idx].astype(dtype)
+
+
+@pytest.mark.parametrize("dtype", OTHER_TYPES)
+@pytest.mark.parametrize("n", [5, 6])
+def test_percentiles_of_another_type_equal_numpy(dtype, n):
+    idx, x = _other(dtype, n)
+    assert _bits(R.draw_percentiles(x, idx, 3)) == _bits(_numpy(x))
+
+
+@pytest.mark.parametrize("dtype", OTHER_TYPES)
+@pytest.mark.parametrize("n", [1, 5, 6])
+def test_median_of_another_type_equals_numpy(dtype, n):
+    """On `main` an odd count of float32, int32 or uint8 raised (an int64 view of the bytes)."""
+    x = np.full(n, 5, dtype=dtype)
+    got = R.sample_median(x)
+    assert isinstance(got, float)
+    assert _bits([got]) == _bits([float(np.median(x))])
+
+
+def test_two_dimensional_samples_go_to_numpy():
+    idx = np.array([0, 1, 1, 2, 0, 2])
+    x = np.array([1.0, 2.0, 3.0])[idx].reshape(2, 3)
+    assert _bits(R.draw_percentiles(x, idx, 3)) == _bits(_numpy(x))
+    same = np.full((2, 3), 4.0)
+    assert _bits([R.sample_median(same)]) == _bits([float(np.median(same))])
+
+
+def test_a_list_goes_to_numpy():
+    x = [1.0, 2.0, 2.0, 3.0]
+    assert _bits(R.draw_percentiles(x, np.array([0, 1, 1, 2]), 3)) == _bits(_numpy(x))
+    assert R.sample_median([4.0, 4.0, 4.0]) == 4.0
+
+
+def test_float64_lines_still_take_the_fast_path(monkeypatch):
+    """The guard leaves every caller's input (one-dimensional float64) on the fast path."""
+
+    def fail(*a, **k):
+        raise AssertionError("numpy was called")
+
+    idx, x = _other(np.float64, 9)
+    monkeypatch.setattr(R.np, "percentile", fail)
+    monkeypatch.setattr(R.np, "median", fail)
+    R.draw_percentiles(x, idx, 3)
+    R.sample_median(np.full(9, 5.0))

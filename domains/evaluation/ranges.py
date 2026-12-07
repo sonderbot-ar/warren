@@ -331,6 +331,12 @@ def ranges(
     return out
 
 
+def _float64_line(x) -> bool:
+    """True for a one-dimensional float64 numpy array: the only input whose bits the fast
+    paths below may read as int64, one sample per value (backlog #770)."""
+    return isinstance(x, np.ndarray) and x.dtype == np.float64 and x.ndim == 1
+
+
 def draw_percentiles(
     x: np.ndarray, idx: np.ndarray, pool_size: int, percentiles=PERCENTILES
 ) -> tuple[float, ...]:
@@ -345,8 +351,12 @@ def draw_percentiles(
     each percentile are then blended exactly as numpy blends them (`_lerp` in numpy 2.4: the
     index (n − 1)·q/100, its floor, the weight, and from the far end when the weight is 0.5 or
     more). Anything else (shocked samples, which differ within a pool item; a value that is
-    not finite; a zero, whose sign a sort may order either way) goes to `np.percentile`
-    itself. Tests compare the two on random draws and on every stored subject."""
+    not finite; a zero, whose sign a sort may order either way; anything but a one-dimensional
+    float64 array, whose bits the check below reads as int64, backlog #770) goes to
+    `np.percentile` itself. Tests compare the two on random draws and on a baseline's ranges;
+    #492's real check compared them on every stored track-record row."""
+    if not _float64_line(x):
+        return tuple(float(v) for v in np.percentile(x, percentiles))
     n = len(x)
     qs = np.asarray(percentiles, dtype=float)
     if n == 0 or not ((qs >= 0) & (qs <= 100)).all():  # numpy's own errors
@@ -388,7 +398,10 @@ def sample_median(x: np.ndarray) -> float:
     number (the baseline's forecast repeated; backlog #492). numpy's median of n copies of c is
     c, or (c + c) / 2 for an even n, which is c again while c + c cannot overflow; anything
     else (shocked samples, a value not finite or that large, a zero, whose sign numpy's mean
-    may change) goes to `np.median` itself."""
+    may change; anything but a one-dimensional float64 array, backlog #770) goes to `np.median`
+    itself."""
+    if not _float64_line(x):
+        return float(np.median(x))
     bits = x.view(np.int64)
     first = x[0] if len(x) else np.nan
     ok = len(x) and math.isfinite(first) and 0 < abs(first) < 1e300
