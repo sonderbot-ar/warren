@@ -162,3 +162,33 @@ def test_the_ingest_command_warns_and_still_exits_zero(ingested, monkeypatch, db
         "      warning, facts with no filing label (not in the company facts read today): "
         f"{accession} {form} filed {filed_at}, {n} facts\n"
     ) in out
+
+
+# -- the quality report (Step 3) ---------------------------------------------------------------
+
+
+def test_the_quality_report_says_none_on_the_fixture_company(ingested):
+    from domains.fundamentals.quality import build_report
+
+    conn, _ = ingested
+    text = build_report(conn, "TST", as_of=date(2025, 3, 1), known_gaps=[]).to_markdown()
+    assert "- Filings whose facts have no label: 0 (see below)" in text
+    section = text.split("## Filings whose facts have no label\n", 1)[1]
+    assert section.rstrip().endswith("None.")
+
+
+def test_the_quality_report_lists_a_filing_point_in_time(ingested):
+    from domains.fundamentals.quality import build_report
+
+    conn, _ = ingested
+    add(conn, ACCN, filed_at="2025-02-14", end="2024-12-31", n=2)
+    report = build_report(conn, "TST", as_of=date(2025, 3, 1), known_gaps=[])
+    text = report.to_markdown()
+    assert "- Filings whose facts have no label: 1 (see below)" in text
+    link = "https://www.sec.gov/Archives/edgar/data/123/000000012327000042/"
+    assert (
+        f"- [{ACCN}]({link}): facts with no filing label (not in the company facts read today): "
+        f"{ACCN} 10-K filed 2025-02-14, 2 facts"
+    ) in text
+    early = build_report(conn, "TST", as_of=date(2025, 2, 13), known_gaps=[])
+    assert early.unlabelled_filings == []
