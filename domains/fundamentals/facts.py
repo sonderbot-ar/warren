@@ -78,6 +78,89 @@ def _unknown_names(unknown: list[str]) -> ValueError:
     return ValueError(f"Not in the concept map: {unknown}")
 
 
+# Filings in `financial_facts` with no `filing_labels` row (backlog #765 item 2): `SAME_DAY`
+# cannot see them. Ingest rewrites a company's labels from the document it reads but only upserts
+# its facts, so a filing missing from that document keeps its facts and loses its label.
+UNLABELLED = """
+SELECT f.accession_no, f.form, f.filed_at, COUNT(*) AS n
+FROM financial_facts f
+WHERE f.cik = ? AND (? IS NULL OR f.filed_at <= ?) AND NOT EXISTS (
+    SELECT 1 FROM filing_labels l WHERE l.cik = f.cik AND l.accession_no = f.accession_no
+)
+GROUP BY f.accession_no, f.form, f.filed_at
+ORDER BY f.filed_at, f.accession_no
+"""
+
+FILING_DAYS = """
+SELECT filed_at, COUNT(DISTINCT accession_no) FROM (
+    SELECT accession_no, filed_at FROM filing_labels WHERE cik = ?
+    UNION SELECT accession_no, filed_at FROM financial_facts WHERE cik = ?
+)
+WHERE ? IS NULL OR filed_at <= ?
+GROUP BY filed_at
+"""
+
+
+@dataclass(frozen=True)
+class UnlabelledFiling:
+    """A filing whose stored facts have no `filing_labels` row (backlog #765 item 2).
+
+    `facts` is the count of its stored fact rows. `after_cut`: filed on or after a successor-linked
+    company's `history_ends`, so the predecessor's own filing, which ingest leaves out (#573).
+    `shares_a_day`: another filing of the company has the same date, the only case where the
+    same-day order (`SAME_DAY`, which cannot see this filing) could read the pair wrongly."""
+
+    accession_no: str
+    form: str
+    filed_at: str
+    facts: int
+    after_cut: bool
+    shares_a_day: bool
+
+
+def unlabelled_text(filing: UnlabelledFiling, cut: date | None = None) -> str:
+    """One line for the ingest command and the quality report (backlog #765 item 2). The cause
+    is not assumed: the SEC may have dropped the filing, or a successor cut left it out."""
+    text = (
+        "facts with no filing label (not in the company facts read today): "
+        f"{filing.accession_no} {filing.form} filed {filing.filed_at}, {filing.facts} facts"
+    )
+    if filing.after_cut and cut is not None:
+        text += (
+            f"; filed on or after the history cut {cut.isoformat()}, so the predecessor's own "
+            "filing, not read"
+        )
+    if filing.shares_a_day:
+        text += "; shares its day with another filing"
+    return text
+
+
+def filings_without_label(
+    conn: sqlite3.Connection,
+    cik: str,
+    as_of: date | str | None = None,
+    cut: date | None = None,
+) -> list[UnlabelledFiling]:
+    """Every (accession, form, date) in `financial_facts` for `cik` with no `filing_labels` row,
+    its facts filed by `as_of` (every one when None), ordered by date then accession."""
+    day = None if as_of is None else _as_date(as_of).isoformat()
+    rows = conn.execute(UNLABELLED, (cik, day, day)).fetchall()
+    if not rows:
+        return []
+    counts = dict(conn.execute(FILING_DAYS, (cik, cik, day, day)).fetchall())
+    return [
+        UnlabelledFiling(
+            accession_no=r["accession_no"],
+            form=r["form"],
+            filed_at=r["filed_at"],
+            facts=r["n"],
+            after_cut=cut is not None and r["filed_at"] >= cut.isoformat(),
+            shares_a_day=counts.get(r["filed_at"], 0) > 1,
+        )
+        for r in rows
+    ]
+
+
 def _as_date(value: date | str) -> date:
     return value if isinstance(value, date) else date.fromisoformat(value)
 
