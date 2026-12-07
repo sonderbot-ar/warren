@@ -326,9 +326,69 @@ def ranges(
         rev_s, ebit_s = samples[h]
         revenue = fm.apply_revenue_error(np.asarray(rev_s, dtype=float), e_rev)
         ebit = fm.apply_margin_error(np.asarray(ebit_s, dtype=float), e_ebit, revenue)
-        q = [tuple(float(v) for v in np.percentile(x, PERCENTILES)) for x in (revenue, ebit)]
+        q = [draw_percentiles(x, idx, len(pool_h)) for x in (revenue, ebit)]
         out[h] = Range(h, len(pool_h), quarters, q[0], q[1])
     return out
+
+
+def draw_percentiles(
+    x: np.ndarray, idx: np.ndarray, pool_size: int, percentiles=PERCENTILES
+) -> tuple[float, ...]:
+    """`np.percentile(x, percentiles)` (numpy's default, linear), to the last digit, without
+    sorting `x` when it can (backlog #492).
+
+    `x[i]` was computed from pool item `idx[i]`. When every sample of one pool item holds the
+    same value, to the bit (always so on the baseline, whose samples are one number repeated),
+    the sorted samples are the pool's distinct values, each repeated as often as it was drawn,
+    so any order statistic is read from the drawn counts: a sort of the pool (a few hundred
+    values) instead of a partition of the samples (10,000). The two order statistics around
+    each percentile are then blended exactly as numpy blends them (`_lerp` in numpy 2.4: the
+    index (n − 1)·q/100, its floor, the weight, and from the far end when the weight is 0.5 or
+    more). Anything else (shocked samples, which differ within a pool item; a value that is
+    not finite; a zero, whose sign a sort may order either way) goes to `np.percentile`
+    itself. Tests compare the two on random draws and on every stored subject."""
+    n = len(x)
+    first = np.full(pool_size, -1, dtype=np.intp)
+    first[idx] = np.arange(n)
+    drawn = first >= 0
+    values = np.zeros(pool_size)
+    values[drawn] = x[first[drawn]]
+    same = np.array_equal(x.view(np.int64), values.view(np.int64)[idx])
+    vals = values[drawn]
+    if not same or not np.isfinite(vals).all() or (vals == 0).any():
+        return tuple(float(v) for v in np.percentile(x, percentiles))
+    counts = np.bincount(idx, minlength=pool_size)[drawn]
+    order = np.argsort(vals, kind="stable")
+    ordered, ends = vals[order], np.cumsum(counts[order])  # ends[k]: samples up to value k
+
+    def nth(i: np.ndarray) -> np.ndarray:  # the i-th smallest sample, 0-based
+        return ordered[np.searchsorted(ends, i, side="right")]
+
+    virtual = (n - 1) * np.true_divide(np.asarray(percentiles), 100)
+    lower = np.floor(virtual)
+    upper = lower + 1
+    top = virtual >= n - 1  # numpy takes the largest sample for both
+    lower[top], upper[top] = n - 1, n - 1
+    gamma = np.asarray(virtual - np.floor(virtual), dtype=virtual.dtype)
+    a, b = nth(lower.astype(np.intp)), nth(upper.astype(np.intp))
+    diff = b - a
+    blended = np.add(a, diff * gamma)
+    np.subtract(b, diff * (1 - gamma), out=blended, where=gamma >= 0.5)
+    return tuple(float(v) for v in blended)
+
+
+def sample_median(x: np.ndarray) -> float:
+    """`np.median(x)`, to the last digit, without a partition when every sample is the same
+    number (the baseline's forecast repeated; backlog #492). numpy's median of n copies of c is
+    c, or (c + c) / 2 for an even n, which is c again while c + c cannot overflow; anything
+    else (shocked samples, a value not finite or that large, a zero, whose sign numpy's mean
+    may change) goes to `np.median` itself."""
+    bits = x.view(np.int64)
+    first = x[0] if len(x) else np.nan
+    ok = len(x) and math.isfinite(first) and 0 < abs(first) < 1e300
+    if ok and (bits == bits[0]).all():
+        return float(first)
+    return float(np.median(x))
 
 
 def constant_samples(
@@ -466,7 +526,7 @@ def subject_rows(
             for h, r in sorted(built.items()):
                 q = subject.quarters[h]
                 for item, band in (("revenue", r.revenue), ("ebit", r.ebit)):
-                    fc = float(np.median(samples[variant][h][0 if item == "revenue" else 1]))
+                    fc = sample_median(samples[variant][h][0 if item == "revenue" else 1])
                     a = q[item]
                     status = "no_history" if band is None else (
                         "ok" if a["status"] == "ok" else "missing")  # fmt: skip
