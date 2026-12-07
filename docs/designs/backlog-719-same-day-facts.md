@@ -2,7 +2,7 @@
 
 Issue: https://github.com/sonderbot-ar/warren/issues/719 (review of PR #718, backlog #714 item 2) · Branch `backlog-719-same-day-facts` · Version v0.10.105 when merged.
 
-Status: In progress (dec.07.2026).
+Status: In progress (dec.07.2026). Steps 0–3 built; PR open.
 
 ## Problem
 
@@ -34,13 +34,16 @@ Item 3, checked on the same snapshot: no accession number is stored under two CI
 **Step 2. The facts layer orders by it** (`domains/fundamentals/facts.py`, `tests/fundamentals/test_facts*.py`).
 
 - A filing's own period in the facts store is the SEC's fiscal year and period for the filing (`filing_labels.filed_fiscal_year`, `filed_fiscal_period`: the `fy`/`fp` every fact of the filing carries in companyfacts, stored at ingest for all 562 filings). An amendment states the year and period it amends, so this is the key a practitioner would pair on (analyst, design review). It also covers filings the latest-duration-end stand-in of the first draft missed: Coca-Cola's 10-Q/A of 2024-05-30 has no duration row (`filing_labels.period_end` null) but fy 2024, fp Q1. A filing with no label row, or no fy/fp, has no own period and is never tiered. The SEC's `fy` can disagree with Warren's fiscal year (Walmart's 10-Q/A of 2013-10-21: fy 2013, Warren's 2014), but an original and its amendment carry the filer's own values alike, so the pair still matches; Warren's own label is not used because it is derived from the period end and is null when that is.
-- `_rows_by_period` asks once per call for the filings of the company on days with more than one filing, public on `as_of` (one query on `financial_facts` grouped by accession, joined to `filing_labels`; by CIK, as every facts query is: Exxon's successor filings are stored under its old CIK, so a day is never split across two), and passes them to `later_same_day`, and adds `tier` (1 or 0) to the main query as a column (`f.accession_no IN (…) AS tier`), so every row carries it and the rule stays in Python.
+- `_rows_by_period` asks once per call for the filings of the company on days with more than one filing, public on `as_of`, and passes them to `later_same_day`, and adds `tier` (1 or 0) to the main query as a column (`f.accession_no IN (…) AS tier`), so every row carries it and the rule stays in Python.
+- That query reads `filing_labels` (one row per filing), not `financial_facts`: a first draft grouped `financial_facts` and made the facts reads about 40% slower on the eight companies (3.0 s to 4.2 s for every item, mode and note); on the labels it costs nothing measurable (3.2 s). Ingest writes a label for every 10-K, 10-Q or amendment in a company's companyfacts, a superset of the filings `financial_facts` holds (0 filings without a label on the snapshot; a test checks it after ingest), so no filing of a day is missed. By CIK, as every facts query is: Exxon's successor filings are stored, and labelled, under its old CIK, so a day is never split across two.
 - One key, `facts._order(row) = (filed_at, tier, accession_no)` on a database row (a sibling of `revenue_parts._order`, which takes that store's `Row`), replaces `(filed_at, accession_no)` in the four places that choose which filing's figure is read or which filing comes first: `_filing_order` (first-reported mode, recasts), `_best_tag_rows` (latest mode), the meaning-change `first` and the annual-comparison `filed` tuple. The accession number stays the last tie-break only inside a tier, where nothing orders the filings (Apple's pair above, as today).
 - **Not in this item (explainer 2, analyst blocker 2):** places that compare filings by date alone or sort finished notes. `side_of_recast` (`d >= recast.filed_at`), `version_dates` (a set of dates), `_Basis.place` and `_vintage` (dates), and the sorts of `MeaningChange` and `Recast` lists (`(filed_at, accession_no)`, lines 488, 533, 670) treat two filings of one day as one moment, today and after this change alike. On a tiered day, a first-reported figure from the original next to a recast filed in its same-day amendment would read "after" the recast instead of "before". Carrying a tier on `Fact`, `Recast` and `MeaningChange` touches the schema the app reads; it needs no such day to exist yet (none does), so it is filed as a follow-up, and a test pins today's same-day reading of `side_of_recast` so the follow-up changes it on purpose.
 - Effect when a day is tiered: latest mode reads the amendment's version of a period both give; first-reported mode reads the original's; a recast or a tag change found in the amendment is dated by it, after the original. That is "the newest filing wins" with the day ordered, as in revenue parts since v0.10.89.
 - Item 3 is a data check, not code: the snapshot is not in CI, so it is the query in *What the data holds today*, repeated in Step 3 (no accession under two CIKs in either store).
 - Tests: a 10-K and its same-day 10-K/A that changes a value give the amendment's value in latest mode and the original's in first-reported mode, whichever accession number is higher; the same for a 10-Q and 10-Q/A; a 10-K/A of another fiscal year, a 10-Q beside a 10-K/A (Apple's case), or a filing with no label row leave the accession order; a 10-K/A whose cover date differs from its original's (Procter & Gamble's 10-K/A of 2020-08-07: latest row 2020-07-31, year end 2020-06-30) is still paired; the annual comparison and first-reported mode follow the tier; the tier is computed from filings public on `as_of` only; `side_of_recast` on a same-day pair reads "after" (pinned, see above).
 - Exit: full suite and ruff green.
+
+- The reading rules' version goes from 17 to 18 (`domains/analysis/reading_rules.md`): the change can make a run read a different figure on such a day, though none exists. Every stored run then counts as made under older rules, so the app and the pipeline build a fresh run the next time one is asked for, as after every earlier version.
 
 **Step 3. Results on the eight companies** (Apple, Microsoft, Walmart, Coca-Cola, Procter & Gamble, Johnson & Johnson, Exxon Mobil, Caterpillar). On the restored snapshot, `main` against this branch, as of 2026-11-30: every company's `get_reported_facts` (latest and first-reported), `get_quarterly_facts`, `find_recasts` and `tag_meaning_changes` on every mapped item, compared (analyst suggestion 2); `python -m domains.analysis reproduce --all`; the count of tiered filings. Expected: none tiered, every output identical, every run reproduces.
 
@@ -65,7 +68,13 @@ None today. No call, field, code, text or number is added, renamed or removed, a
 
 ## Results
 
-(Step 3.)
+On the snapshot of dec.01.2026 (restored this run), as of 2026-11-30, `main` against this branch:
+
+- **Every output identical on all eight companies**: `get_reported_facts` (latest and first-reported) and `get_facts` (quarterly and annual) on every mapped item, `item_recasts` and `same_filing_annual_comparisons` on every item, and `tag_meaning_changes`; 2.6 MB to 3.3 MB of output per company, the same SHA-256 on both sides.
+- **No filing is tiered**: the facts store's one same-day pair (Apple, 2010-01-25) is a 10-K/A beside a 10-Q, so it keeps the accession order; the six periods both give carry the same value in both (current assets, two available-for-sale lines, cash at two dates, current liabilities).
+- `reproduce --all --rebuild`: **2,764 of 2,764 runs reproduce to the cent**; 2,551 rebuild to identical rows, including all 914 runs made under rules v17. The other 213 were made under rules older than v17 (212 with none recorded, one v11), whose rows are expected to differ (`older_rules`).
+- Speed: the facts reads take 3.2 s on the branch against 3.0–3.3 s on `main` for the whole comparison.
+- Item 3: no accession number under two CIKs in `financial_facts` or `revenue_part_facts` (*What the data holds today*).
 
 ## Review notes
 

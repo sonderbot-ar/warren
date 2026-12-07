@@ -165,3 +165,12 @@ def test_a_recast_in_a_same_day_amendment_still_reads_as_one_moment(ingested):
     versions = version_dates(conn, TEST_CIK, "revenue", "2027-12-31")
     side = side_of_recast(first, recast, versions, {})
     assert side == "after"
+
+
+def test_ingest_labels_every_filing_the_facts_hold(ingested):
+    # the same-day order reads `filing_labels` (one row per filing) to find a day's filings, so
+    # every filing in `financial_facts` must have a label
+    conn, _ = ingested
+    in_facts = {r[0] for r in conn.execute("SELECT DISTINCT accession_no FROM financial_facts")}
+    labelled = {r[0] for r in conn.execute("SELECT accession_no FROM filing_labels")}
+    assert in_facts and in_facts <= labelled

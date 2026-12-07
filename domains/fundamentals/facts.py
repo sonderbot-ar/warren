@@ -36,17 +36,17 @@ WHERE f.cik = ? AND f.filed_at <= ? AND c.canonical_name IN ({placeholders})
 """
 
 # The company's filings on days it filed more than once, public on the as-of date, with the
-# SEC's fiscal year and period for each (`filing_labels`, stored at ingest): what
-# `filing_order.later_same_day` needs to order a day (backlog #719 item 1).
+# SEC's fiscal year and period for each: what `filing_order.later_same_day` needs to order a day
+# (backlog #719 item 1). Read from `filing_labels`, one row per filing: ingest writes a label for
+# every 10-K, 10-Q or amendment in the company's facts (`ingest.filing_labels`), a superset of the
+# filings `financial_facts` holds, so no filing of a day is missed, and the query stays small.
 SAME_DAY = """
-SELECT f.accession_no, f.form, f.filed_at, l.filed_fiscal_year AS fy, l.filed_fiscal_period AS fp
-FROM financial_facts f
-LEFT JOIN filing_labels l ON l.cik = f.cik AND l.accession_no = f.accession_no
-WHERE f.cik = ? AND f.filed_at <= ? AND f.filed_at IN (
-    SELECT filed_at FROM financial_facts WHERE cik = ? AND filed_at <= ?
-    GROUP BY filed_at HAVING COUNT(DISTINCT accession_no) > 1
+SELECT accession_no, form, filed_at, filed_fiscal_year AS fy, filed_fiscal_period AS fp
+FROM filing_labels
+WHERE cik = ? AND filed_at <= ? AND filed_at IN (
+    SELECT filed_at FROM filing_labels WHERE cik = ? AND filed_at <= ?
+    GROUP BY filed_at HAVING COUNT(*) > 1
 )
-GROUP BY f.accession_no
 """
 
 
@@ -89,8 +89,8 @@ def _best_in_filing(rows: list[sqlite3.Row]) -> sqlite3.Row:
 def _later_same_day(conn: sqlite3.Connection, cik: str, as_of: date) -> list[str]:
     """The company's amendments filed, by `as_of`, the same day as the one original they amend
     (`filing_order.later_same_day`). A filing's own period is the SEC's fiscal year and period
-    for it (`fy`, `fp`): an amendment states the period it amends. A filing with no label, or
-    no fy/fp, has no own period and its day stays unordered."""
+    for it (`fy`, `fp`): an amendment states the period it amends. A filing with no fy/fp has no
+    own period and its day stays unordered; a filing with no label is not seen."""
     rows = conn.execute(SAME_DAY, (cik, as_of.isoformat(), cik, as_of.isoformat()))
     return sorted(
         later_same_day(
