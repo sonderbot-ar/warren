@@ -184,7 +184,8 @@ def test_a_period_filed_again_unchanged_sits_after_the_recast(filed, side):
     `side_of_recast` reads filing dates only, never values: refiled at all is "after"."""
     q2 = (date(2019, 4, 1), date(2019, 6, 28))
     recast = Recast("revenue", "b", "10-Q", date(2019, 10, 24), [])
-    versions = {(*q2, "us-gaap:Revenues"): filed}
+    # moments: (filing date, same-day tier), as `version_dates` gives them (backlog #765 item 1)
+    versions = {(*q2, "us-gaap:Revenues"): [(d, 0) for d in filed]}
     assert side_of_recast(_reported(*q2), recast, versions, {}) == side
 
 

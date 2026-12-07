@@ -18,7 +18,7 @@ import re
 import sqlite3
 import warnings
 from collections import defaultdict
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, field
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
@@ -46,6 +46,7 @@ from domains.fundamentals.concepts import concept_map_sha256
 from domains.fundamentals.facts import (
     MeaningChange,
     dating_changes,
+    fact_moment,
     filing_dates,
     get_facts,
     mixes_meanings,
@@ -546,14 +547,17 @@ def refusal_filings(conn: sqlite3.Connection, cik: str | None, accessions: list[
     return [_filing(filings.get(a)) for a in accessions]
 
 
-def period_accessions(history: History, code: str, params: dict) -> list[str]:
+def period_accessions(
+    history: History, code: str, params: dict, filed_at: Mapping[str, date] | None = None
+) -> list[str]:
     """The newest filing Warren read for a missing line's period (backlog #509): the balance
     sheet's date (`period_end`), else the fiscal year or quarter (`fiscal_year`, `quarter`), among
     the reported facts of the run's point-in-time history (a derived quarter has no filing of its
     own). A missing balance line looks among balances, a missing flow line among flows, so the
     filing is one whose statement should have had the line (a 10-K's income statement covers three
-    years, its balance sheet two). Newest by filing date, then accession number; an empty list
-    when none was read."""
+    years, its balance sheet two). Newest by filing date, then a same-day amendment after its
+    original (`fact_moment` with the run's `filed_at`, backlog #765 item 1), then accession
+    number; an empty list when none was read."""
     if params.get("fiscal_year") is None:
         day = date.fromisoformat(params["period_end"])
         facts = [f for fs in history.instants.values() for f in fs if f.period_end == day]
@@ -570,7 +574,7 @@ def period_accessions(history: History, code: str, params: dict) -> list[str]:
     reported = [f for f in facts if f.accession_no and (f.period_start is None) == balance]
     if not reported:
         return []
-    return [max(reported, key=lambda f: (f.filed_at, f.accession_no)).accession_no]
+    return [max(reported, key=lambda f: (fact_moment(f, filed_at), f.accession_no)).accession_no]
 
 
 def _build_inputs(
@@ -615,6 +619,7 @@ def _build_inputs(
         history = load_history(conn, company["cik"], as_of)
         comparisons = same_filing_annual_comparisons(conn, company["cik"], "revenue", as_of)
         changes = tag_meaning_changes(conn, company["cik"], ["revenue"], as_of)
+        filed_at = filing_dates(conn, company["cik"], as_of)
     result.notes += coded_warnings(caught)  # one per text
     pass_on(caught)  # a library's warning goes to the log, never into the notes (#196)
 
@@ -629,11 +634,12 @@ def _build_inputs(
         _drivers(history, comparisons, fiscal_years, last_year, last_quarter, result)
     except EngineError as e:
         if e.code in FILING_REFUSAL_CODES and e.accessions is None:
-            e.accessions = period_accessions(history, e.code, e.params)  # a missing line (#509)
+            # a missing line (#509)
+            e.accessions = period_accessions(history, e.code, e.params, filed_at)
         e.cik = company["cik"]  # the filings are looked up for this company (#513)
         raise
     if changes:
-        _meaning_notes(result, changes, filing_dates(conn, company["cik"], as_of))
+        _meaning_notes(result, changes, filed_at)
     last_seed = quarter_label(last_year, last_quarter)
     result.add(
         "roll_years",
