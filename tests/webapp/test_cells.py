@@ -11,10 +11,15 @@ from functools import partial
 
 import pytest
 
-from tests.webapp.test_answer import BUNDLE, ES, PAGE, client  # noqa: F401 (fixture)
+from tests.webapp.test_answer import BUNDLE, ES, PAGE
 from webapp import cells, formatting
 from webapp.answer import answer_view
 from webapp.text import translate
+
+
+@pytest.fixture
+def client(answer_client):
+    return answer_client
 
 
 def view(years=cells.DEFAULT_YEARS, region=ES):

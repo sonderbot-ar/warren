@@ -17,7 +17,7 @@ from fastapi.testclient import TestClient
 
 from shared_kernel.database import apply_migrations, get_db_connection
 from webapp import formatting
-from webapp.answer import NoRun, answer_view, find_run, quarter_closed, quarter_months
+from webapp.answer import answer_view, find_run, quarter_closed, quarter_months
 from webapp.app import create_app
 from webapp.text import translate
 
@@ -34,13 +34,8 @@ def view(region=ES):
 
 
 @pytest.fixture
-def client():
-    def loader(ticker, corte):
-        if (ticker, corte) != ("AAPL", date(2026, 10, 30)):
-            raise NoRun(f"{ticker} {corte}")
-        return BUNDLE
-
-    return TestClient(create_app(clock=lambda: NOW, bundle_loader=loader), follow_redirects=False)
+def client(answer_client):
+    return answer_client
 
 
 # -- labels ------------------------------------------------------------------------------------
