@@ -1,10 +1,12 @@
 """Filings whose stored facts have no filing label (backlog #765 item 2): the same-day order
 reads `filing_labels`, so a filing ingest no longer labels is listed, never changed."""
 
+import copy
 from datetime import date
 
 from domains.fundamentals.facts import UnlabelledFiling, filings_without_label
-from tests.fundamentals.conftest import TEST_CIK
+from domains.fundamentals.ingest import ingest_company
+from tests.fundamentals.conftest import TEST_CIK, FakeEdgar
 
 ACCN = "0000000123-27-000042"
 
@@ -20,8 +22,9 @@ def add(conn, accession, form="10-K", filed_at="2027-05-03", end="2026-12-31", n
 
 
 def test_the_fixture_company_has_none(ingested):
-    conn, _ = ingested
+    conn, result = ingested
     assert filings_without_label(conn, TEST_CIK) == []
+    assert result.filings_without_label == []
 
 
 def test_a_filing_with_facts_and_no_label_is_listed_point_in_time(ingested):
@@ -97,3 +100,65 @@ def test_the_line_names_the_cut_and_a_shared_day():
         f"{ACCN} 10-Q filed 2026-08-03, 5 facts; filed on or after the history cut 2026-08-03, "
         "so the predecessor's own filing, not read; shares its day with another filing"
     )
+
+
+def _without(fake: FakeEdgar, accession: str) -> FakeEdgar:
+    """The fixture company's document with every row of one filing taken out."""
+    trimmed = FakeEdgar()
+    trimmed.facts = copy.deepcopy(fake.facts)
+    for concepts in trimmed.facts["facts"].values():
+        for concept in concepts.values():
+            for unit, rows in concept["units"].items():
+                concept["units"][unit] = [r for r in rows if r.get("accn") != accession]
+    return trimmed
+
+
+def _a_stored_filing(conn) -> tuple[str, str, str, int]:
+    return tuple(
+        conn.execute(
+            "SELECT accession_no, form, filed_at, COUNT(*) FROM financial_facts "
+            "GROUP BY accession_no ORDER BY filed_at DESC, accession_no LIMIT 1"
+        ).fetchone()
+    )
+
+
+def test_a_reingest_from_a_document_that_dropped_a_filing_lists_it(ingested):
+    conn, _ = ingested
+    accession, form, filed_at, n = _a_stored_filing(conn)
+    result = ingest_company(conn, "TST", client=_without(FakeEdgar(), accession))
+    (listed,) = result.filings_without_label
+    assert (listed.accession_no, listed.form, listed.filed_at, listed.facts) == (
+        accession,
+        form,
+        filed_at,
+        n,
+    )
+    assert not listed.after_cut
+    # its facts stay, as before: ingest only upserts facts
+    stored = conn.execute(
+        "SELECT COUNT(*) FROM financial_facts WHERE accession_no = ?", (accession,)
+    ).fetchone()[0]
+    assert stored == n
+
+
+def test_the_ingest_command_warns_and_still_exits_zero(ingested, monkeypatch, db_path, capsys):
+    import domains.fundamentals.__main__ as cli
+    from domains.fundamentals.universe import get_universe_company
+    from shared_kernel.database import get_db_connection
+
+    conn, _ = ingested
+    conn.commit()
+    accession, form, filed_at, n = _a_stored_filing(conn)
+    monkeypatch.setattr(cli, "EdgarClient", lambda: _without(FakeEdgar(), accession))
+    monkeypatch.setattr(cli, "get_db_connection", lambda: get_db_connection(db_path))
+    company = get_universe_company("AAPL")
+    monkeypatch.setattr(cli, "_companies", lambda args: [company])
+    monkeypatch.setattr(
+        cli, "ingest_company", lambda conn, ticker, **kw: ingest_company(conn, "TST", **kw)
+    )
+    assert cli.main(["ingest", "--ticker", "AAPL"]) == 0
+    out = capsys.readouterr().out
+    assert (
+        "      warning, facts with no filing label (not in the company facts read today): "
+        f"{accession} {form} filed {filed_at}, {n} facts\n"
+    ) in out
