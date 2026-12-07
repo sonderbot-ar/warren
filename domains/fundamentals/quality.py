@@ -18,12 +18,15 @@ from domains.fundamentals.concepts import concept_map_sha256, load_concept_map
 from domains.fundamentals.facts import (
     DERIVABLE_UNITS,
     MeaningChange,
+    UnlabelledFiling,
+    filings_without_label,
     get_facts,
     newest_filing_disagreements,
     not_quarterly_annual_sql,
     skipped_parts_as_whole,
     skipped_sign_flips,
     tag_meaning_changes,
+    unlabelled_text,
 )
 from domains.fundamentals.misdating import MisdatingCandidate, misdating_candidates
 from domains.fundamentals.nested_periods import (
@@ -38,7 +41,7 @@ from domains.fundamentals.quarterly_annuals import (
     annual_figures_in_quarterly_filings,
 )
 from domains.fundamentals.schemas import MINUEND_WORDS, Fact
-from domains.fundamentals.universe import FISCAL_YEARS
+from domains.fundamentals.universe import FISCAL_YEARS, PHASE1_UNIVERSE
 from shared_kernel.calendar import last_ended_day
 
 KNOWN_GAPS_PATH = Path(__file__).parent / "known_gaps.csv"
@@ -131,6 +134,9 @@ class QualityReport:
     annual_in_quarterly: AnnualInQuarterlyScan = field(default_factory=AnnualInQuarterlyScan)
     # a shorter period larger than the longer one it sits in, inside one filing (backlog #649)
     nested_clashes: list[NestedClash] = field(default_factory=list)
+    # filings whose stored facts have no filing label (backlog #765 item 2), and the cut used
+    unlabelled_filings: list[UnlabelledFiling] = field(default_factory=list)
+    history_cut: date | None = None
 
     @property
     def unexplained(self) -> list[Gap]:
@@ -185,6 +191,7 @@ class QualityReport:
             "(informational; see below)",
             f"- Shorter periods larger than the longer period they sit in, inside one filing: "
             f"{len(self.nested_clashes)} (informational; see below)",
+            f"- Filings whose facts have no label: {len(self.unlabelled_filings)} (see below)",
             "",
             "## Coverage",
             "",
@@ -374,6 +381,23 @@ class QualityReport:
             "",
         ]
         lines += [_nested_clash_line(c, self.cik) for c in self.nested_clashes] or ["None."]
+
+        lines += [
+            "",
+            "## Filings whose facts have no label",
+            "",
+            "Filings whose figures Warren stored in an earlier ingest but which the latest ingest "
+            "did not label, because the company facts it read no longer hold them (backlog #765): "
+            "the SEC dropped the filing, or, for a company whose filings moved to a successor, "
+            "the filing is the predecessor's own after the history cut. Their figures are still "
+            "read, but the same-day order cannot see these filings, so on a day shared with "
+            "another filing the two may be read in the wrong order. Re-ingesting does not remove "
+            "the figures: check on EDGAR whether the filing was withdrawn.",
+            "",
+        ]
+        lines += [
+            _unlabelled_line(f, self.cik, self.history_cut) for f in self.unlabelled_filings
+        ] or ["None."]
         return "\n".join(lines) + "\n"
 
     def _disagreement_lines(self) -> list[str]:
@@ -527,6 +551,10 @@ def build_report(
     report.misdating = misdating_candidates(conn, company["cik"], as_of)
     report.annual_in_quarterly = annual_figures_in_quarterly_filings(conn, company["cik"], as_of)
     report.nested_clashes = nested_period_clashes(conn, company["cik"], as_of)
+    report.history_cut = _history_cut(report.ticker)
+    report.unlabelled_filings = filings_without_label(
+        conn, company["cik"], as_of, cut=report.history_cut
+    )
     report.meaning_changes = _within_years(
         tag_meaning_changes(conn, company["cik"], names, as_of), report.cells
     )
@@ -543,6 +571,14 @@ def build_report(
             if link:
                 report.gap_links[(gap.canonical_name, gap.fiscal_year, gap.period)] = link
     return report
+
+
+def _history_cut(ticker: str) -> date | None:
+    """A successor-linked company's `history_ends`, where ingest stops reading its own filings."""
+    company = next((c for c in PHASE1_UNIVERSE if c.ticker == ticker), None)
+    if company is None or not company.successor_linked:
+        return None
+    return company.history_ends
 
 
 def _filing_link(conn: sqlite3.Connection, cik: str, fiscal_year: int, period: str) -> str | None:
@@ -609,6 +645,11 @@ def _annual_in_quarterly_line(f: AnnualInQuarterly, cik: str) -> str:
         f"{f.period_end}) in the {f.form} filed {f.filed_at} ([{f.accession_no}]({link})); "
         + (f"the 10-Ks give {annual}" if annual else "no 10-K gives the year yet")
     )
+
+
+def _unlabelled_line(f: UnlabelledFiling, cik: str, cut: date | None) -> str:
+    link = f"{EDGAR_ARCHIVES}/{int(cik)}/{f.accession_no.replace('-', '')}/"
+    return f"- [{f.accession_no}]({link}): {unlabelled_text(f, cut)}"
 
 
 def _nested_clash_line(c: NestedClash, cik: str) -> str:

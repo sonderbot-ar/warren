@@ -24,6 +24,7 @@ from domains.fundamentals.edgar_client import (
     is_financial_sic,
     parse_company,
 )
+from domains.fundamentals.facts import UnlabelledFiling, filings_without_label
 
 FORMS = {"10-K", "10-Q", "10-K/A", "10-Q/A"}
 FP_TO_QUARTER = {"Q1": 1, "Q2": 2, "Q3": 3, "FY": 4}
@@ -121,6 +122,8 @@ class IngestResult:
     label_collisions: list[LabelCollision] = field(default_factory=list)  # backlog #310
     year_breaks: list[YearBreak] = field(default_factory=list)  # backlog #310
     skipped: Counter = field(default_factory=Counter)
+    # stored facts whose filing this ingest no longer labels (backlog #765 item 2)
+    filings_without_label: list[UnlabelledFiling] = field(default_factory=list)
 
 
 # -- filing calendar -------------------------------------------------------------------------
@@ -674,6 +677,9 @@ def ingest_company(
                 )  # fmt: skip
                 for f in result.filing_labels
             ],
+        )
+        result.filings_without_label = filings_without_label(
+            conn, company["cik"], cut=successor_since
         )
         conn.execute(
             INSERT_RUN,

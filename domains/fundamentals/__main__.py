@@ -20,6 +20,7 @@ import sys
 from domains.fundamentals import fsn_client
 from domains.fundamentals.concepts import load_concept_map
 from domains.fundamentals.edgar_client import EdgarClient
+from domains.fundamentals.facts import unlabelled_text
 from domains.fundamentals.ingest import crowded_openings, ingest_company
 from domains.fundamentals.quality import build_report
 from domains.fundamentals.revenue_parts import (
@@ -48,6 +49,7 @@ def cmd_ingest(args: argparse.Namespace) -> int:
         apply_migrations(conn)
         for company in _companies(args):
             linked = company.successor_linked  # read the successor's filings too (#573)
+            cut = company.history_ends if linked else None
             result = ingest_company(
                 conn,
                 company.ticker,
@@ -76,6 +78,9 @@ def cmd_ingest(args: argparse.Namespace) -> int:
             # a warning only, the command does not fail on it (backlog #671)
             for crowded in crowded_openings(result):
                 print(f"      warning, many opening balances on one date: {crowded}")
+            # a warning only (backlog #765 item 2): the same-day order cannot see these filings
+            for unlabelled in result.filings_without_label:
+                print(f"      warning, {unlabelled_text(unlabelled, cut)}")
             label_problems += len(result.label_collisions) + len(result.year_breaks)
     return 1 if label_problems else 0
 
