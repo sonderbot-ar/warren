@@ -2,7 +2,7 @@
 
 Issue: https://github.com/sonderbot-ar/warren/issues/719 (review of PR #718, backlog #714 item 2) · Branch `backlog-719-same-day-facts` · Version v0.10.105 when merged.
 
-Status: In progress (dec.07.2026). Steps 0–3 built; PR open.
+Status: Done (dec.07.2026). Merged as v0.10.105 (PR #764, merge `672b6cc`); gatekeeper GO; CI green. Follow-up #765; #719 items 2 and 4 stay open.
 
 ## Problem
 
