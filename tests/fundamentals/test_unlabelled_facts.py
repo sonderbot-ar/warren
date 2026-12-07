@@ -98,7 +98,8 @@ def test_the_line_names_the_cut_and_a_shared_day():
     assert unlabelled_text(f, date(2026, 8, 3)) == (
         "facts with no filing label (not in the company facts read today): "
         f"{ACCN} 10-Q filed 2026-08-03, 5 facts; filed on or after the history cut 2026-08-03, "
-        "so the predecessor's own filing, not read; shares its day with another filing"
+        "so the predecessor's own filing, which this ingest left out (its figures stay stored and "
+        "read); shares its day with another filing"
     )
 
 

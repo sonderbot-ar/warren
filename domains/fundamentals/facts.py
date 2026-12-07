@@ -128,7 +128,7 @@ def unlabelled_text(filing: UnlabelledFiling, cut: date | None = None) -> str:
     if filing.after_cut and cut is not None:
         text += (
             f"; filed on or after the history cut {cut.isoformat()}, so the predecessor's own "
-            "filing, not read"
+            "filing, which this ingest left out (its figures stay stored and read)"
         )
     if filing.shares_a_day:
         text += "; shares its day with another filing"
