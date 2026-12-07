@@ -2,7 +2,7 @@
 
 Issue: https://github.com/sonderbot-ar/warren/issues/765 (item 2, the PR #764 gatekeeper's idea 1) · Branch `backlog-765-unlabelled-facts` · Version v0.10.106 when merged.
 
-Status: In progress (dec.07.2026).
+Status: PR open (dec.07.2026). Steps 0–4 built; 3,710 passed, 10 skipped locally.
 
 ## Problem
 
@@ -53,6 +53,21 @@ Today this never happens: a test pins it for the fixture company (`test_ingest_l
 - `domains/fundamentals/facts.py`, `domains/fundamentals/ingest.py`, `domains/fundamentals/__main__.py`, `domains/fundamentals/quality.py`.
 - New: `tests/fundamentals/test_unlabelled_facts.py`.
 - On merge: `docs/versions.md`, `docs/team-sync.md`. The build plan has no row for backlog items.
+
+## Results (dec.07.2026, snapshot of dec.01.2026)
+
+| Company | Filings with stored figures | Filing labels | Filings with no label |
+|---|---|---|---|
+| AAPL | 71 | 71 | 0 |
+| MSFT | 69 | 69 | 0 |
+| WMT | 70 | 70 | 0 |
+| KO | 71 | 71 | 0 |
+| PG | 70 | 70 | 0 |
+| JNJ | 70 | 70 | 0 |
+| CAT | 70 | 70 | 0 |
+| XOM (with its cut, 2026-08-03) | 71 | 71 | 0 |
+
+Exxon's Q2 2026 10-Q (`0000034088-26-000093`, filed 2026-08-03, the joint filing the universe note says the predecessor's company facts lack) is read from the successor's document and has its label, with its 55 stored figures. So the check finds nothing today, as expected; it now runs on every ingest and every quality report.
 
 ## Design review (dec.07.2026)
 
