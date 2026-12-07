@@ -2,7 +2,7 @@
 
 Issue: https://github.com/sonderbot-ar/warren/issues/765 (item 2, the PR #764 gatekeeper's idea 1) · Branch `backlog-765-unlabelled-facts` · Version v0.10.106 when merged.
 
-Status: PR open (dec.07.2026). Steps 0–4 built; 3,710 passed, 10 skipped locally.
+Status: Done (dec.07.2026). Merged as v0.10.106 (PR #767, merge `7833559`); gatekeeper GO (3,710 passed, 10 skipped; ruff clean); CI green.
 
 ## Problem
 
