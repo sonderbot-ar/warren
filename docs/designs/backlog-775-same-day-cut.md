@@ -2,7 +2,7 @@
 
 Issue: https://github.com/sonderbot-ar/warren/issues/775 (from the analyst's design review of #765 item 1) · Branch `backlog-775-same-day-cut` · Version v0.10.111 when merged.
 
-Status: In review (dec.08.2026). Decision after design review: **no**, the cut stays at whole dates; the refusal it gives is pinned by tests.
+Status: Done (dec.08.2026). Merged as v0.10.111 (PR #780); gatekeeper GO; CI green. Decision after design review: **no**, the cut stays at whole dates; the refusal it gives is pinned by tests.
 
 ## Problem
 
@@ -52,4 +52,8 @@ None. No code path, output, field, code or English text changes; no brief questi
 
 - **Analyst: NO-GO on the first plan**, three blockers (above), all taken: the plan is now to keep the date cut and pin it. Ideas: a `q4_amended_same_day` code (an alternative, not taken now); test (a) rewritten as a must-refuse case with the total unchanged, test (b) kept as a regression guard.
 - **Explainer**: two blockers (the signatures and the `_history` rows of the moment cut) and seven ideas, all about the withdrawn moment plan; moot now. Idea 9 (how Step 2's byte comparison runs) is moot too: no code path changes, so the eight companies' output cannot.
-- Professor not run: no method changes; the rule followed (Rule 12b-15, ASC 280-10-50-34) is the analyst's citation.
+- Professor not run: no method changes; the rule followed (Rule 12b-15, ASC 280-10-50-34) is the analyst's citation. Product lead not asked: *Product impact* is none.
+
+## PR review (dec.08.2026)
+
+- **Gatekeeper: GO.** Ruff clean, 725 fundamentals tests pass; in a scratch worktree, a moment cut in `_presentation`, `derive_q4` and `_subtract` makes test (a) fail and nothing else. Ideas, not taken (no blocker, and each would only restate what the test's figures already show): check the 10-K-alone view directly in test (a); assert the amendment's total equals the 10-K's (160, visible in the fixture: A+B is 160 in both). Status line updated here.
