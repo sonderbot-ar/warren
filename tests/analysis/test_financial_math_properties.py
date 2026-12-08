@@ -367,3 +367,33 @@ def _summing_error(scale: float) -> float:
     (professor, design review). 64 eps = 128u is about four times that, with the ratio at least
     1. Ordinary parts get about 1e-14, far below the old fixed 1e-6."""
     return 64 * sys.float_info.epsilon * max(1.0, scale)
+
+
+# -- a miss moved to another company's scale (backlog #125) --------------------------------------
+
+miss = st.floats(min_value=-5.0, max_value=5.0, allow_nan=False)
+scale_value = st.floats(min_value=1e-4, max_value=10.0)
+
+
+@given(miss, scale_value)
+def test_rescaling_between_equal_scales_returns_the_miss_to_the_bit(error, s):
+    assert fm.rescale_error(error, s, s) == error
+
+
+@given(miss, scale_value, scale_value)
+def test_rescaling_there_and_back_returns_the_miss(error, a, b):
+    back = fm.rescale_error(fm.rescale_error(error, a, b), b, a)
+    assert back == pytest.approx(error, rel=1e-12, abs=1e-300)
+
+
+@given(miss, scale_value, scale_value)
+def test_rescaling_keeps_the_sign_and_scales_the_size(error, a, b):
+    moved = fm.rescale_error(error, a, b)
+    assert (moved > 0) == (error > 0) and (moved < 0) == (error < 0)
+    assert abs(moved) == pytest.approx(abs(error) * b / a, rel=1e-12)
+
+
+@pytest.mark.parametrize("a,b", [(0.0, 1.0), (1.0, 0.0), (-0.1, 1.0)])
+def test_rescaling_refuses_a_scale_that_is_not_positive(a, b):
+    with pytest.raises(fm.FinancialMathError):
+        fm.rescale_error(0.1, a, b)

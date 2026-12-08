@@ -24,6 +24,7 @@ difference.
     python -m domains.evaluation ranges test [--batch EVAL_BATCH] [--guidance PATH]
     python -m domains.evaluation ranges reproduce --build B [--guidance PATH]
     python -m domains.evaluation ranges run --run-id R [--json]
+    python -m domains.evaluation ranges scaled-test [--build B]
 
 M9 (honest ranges): `origins` runs the baseline on the 1st of every month for every company and
 stores each forecast quarter's miss; `test` builds every range from the misses public on its
@@ -218,6 +219,27 @@ def cmd_ranges_test(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_ranges_scaled_test(args: argparse.Namespace) -> int:
+    """Backlog #125: the pooled misses scaled to each company, against M9's pooled range on the
+    rolling test of a stored build (the newest by default); nothing is stored."""
+    from domains.evaluation import ranges, scaled_ranges
+
+    with get_db_connection() as conn:
+        apply_migrations(conn)
+        try:
+            build_id = args.build or scaled_ranges.latest_build(conn)
+            rows = scaled_ranges.scaled_rolling_rows(conn, build_id)
+        except ranges.RangeError as e:
+            print(f"error: {e}", file=sys.stderr)
+            return 1
+        text = scaled_ranges.render(conn, build_id, rows)
+    path = PROJECT_ROOT / "data" / "reports" / "eval" / f"{build_id}_scaled.md"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(text, encoding="utf-8")
+    print(f"{build_id}  {_shown(path)}")
+    return 0
+
+
 def cmd_ranges_reproduce(args: argparse.Namespace) -> int:
     import json
 
@@ -399,6 +421,9 @@ def build_parser() -> argparse.ArgumentParser:
     rr.add_argument("--build", required=True)
     rr.add_argument("--guidance", help="the guidance file the build ran with, if any")
     rr.set_defaults(func=cmd_ranges_reproduce)
+    rsc = rcmd.add_parser("scaled-test", help="misses scaled to each company, against pooled")
+    rsc.add_argument("--build", help="a stored range build (default: the newest)")
+    rsc.set_defaults(func=cmd_ranges_scaled_test)
     gr = commands.add_parser("grid", help="write or check the rule-dated grid cases (M10)")
     gr.add_argument("--write", action="store_true", help="regenerate the file from the rule")
     gr.add_argument(
