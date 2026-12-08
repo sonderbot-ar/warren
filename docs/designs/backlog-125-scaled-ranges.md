@@ -1,6 +1,6 @@
 # Backlog #125: ranges from pooled misses scaled to each company
 
-Issue: https://github.com/sonderbot-ar/warren/issues/125 · Branch `backlog-125-scaled-ranges` · Status: PR open (dec.08.2026)
+Issue: https://github.com/sonderbot-ar/warren/issues/125 · Branch `backlog-125-scaled-ranges` · Version v0.10.113, merged dec.08.2026 (PR #784, merge `ec4e34d`; gatekeeper GO, CI green). Follow-ups in #785.
 
 ## Problem
 
