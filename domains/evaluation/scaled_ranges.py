@@ -565,6 +565,8 @@ def reading(by_year: dict[str, Profile]) -> str:
             why.append("misses outgrew the scale")
         parts.append(f"{y} ({'; '.join(why)})")
     held = sum(p.below + p.above for p in marked.values())
+    if not outside:
+        return f"{', '.join(parts)}, but no row is outside the range"
     return f"{', '.join(parts)}: {held} of its {outside} rows outside the range"
 
 

@@ -258,6 +258,8 @@ def test_profiles_by_year_and_the_reading():
     assert by_year["2021"].one_sided and not by_year["2022"].one_sided
     assert S.reading(by_year) == "2021 (one-sided, above): 3 of its 3 rows outside the range"
     assert S.reading({"2022": by_year["2022"]}) == "no year is one-sided or outgrew its scale"
+    inside = S.profiles([{**r, "p90": 1e9} for r in rows], S._year)
+    assert S.reading(inside) == "2021 (one-sided, above), but no row is outside the range"
 
 
 def test_horizon_and_quarter_tables_only_for_a_too_narrow_company():

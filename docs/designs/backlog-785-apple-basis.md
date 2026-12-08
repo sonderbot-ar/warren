@@ -47,7 +47,7 @@ dec.08.2026, on the first draft. Explainer: 14 gaps, taken (z uses the floored s
 
 **Step 0. This doc and its review.** Explainer, analyst and professor; objections taken or rejected with a reason below. Exit: review recorded.
 
-**Step 1. The miss table** (`scaled_ranges.miss_profile`, a new section of `render`). Tests on hand-made rows: z for revenue and EBIT from the row's own forecast, actual and floored scale; bias and spread (a constant z = +2 gives bias 2 and spread 0); the year, horizon and fiscal-quarter tables with rows, distinct quarters, below and above; the one-sided share over quarters, not rows; the reading's cut-offs (one-sided, too small, both, neither, fewer than 3 quarters); rows without a scale or an actual skipped. Exit: `pytest -q` and ruff green.
+**Step 1. The miss table** (`scaled_ranges.profile`, `profiles`, `reading` and `miss_section`, a new section of `render`). Tests on hand-made rows: z for revenue and EBIT from the row's own forecast, actual and floored scale; bias and spread (a constant z = +2 gives bias 2 and spread 0); the year, horizon and fiscal-quarter tables with rows, distinct quarters, below and above; the one-sided share over quarters, not rows; the reading's cut-offs (one-sided, too small, both, neither, fewer than 3 quarters); rows without a scale or an actual skipped. Exit: `pytest -q` and ruff green.
 
 **Step 2. The line without changes of basis** (`scaled_ranges.scaled_rolling_rows(..., drop=flags)`, `basis_pairs`, a new section of `render`). Tests: a flagged pair leaves the scale and the pool, by either item; with no flags the rows equal the scaled rows to the bit; a company left with too few pairs has no scale; coverage with and without flagged scored rows, and the flagged periods listed, on a small fixture. Real-data check: the flags are point in time for all eight companies (above). Exit: green, and the command runs on the restored snapshot.
 
@@ -105,6 +105,10 @@ Flagged pairs: J&J 46 (FY2023Q3 to FY2024Q2, after Kenvue), Coca-Cola 34 (FY2019
 | EBIT | failed: too wide → failed: too wide | 6 → 6 | 0.270 → 0.279 |
 
 **Leaving them out makes the range worse, not better.** Both interval scores rise. Coca-Cola loses most: its revenue coverage falls from 99.0% to 89.1% and EBIT from 84.6% to 76.6%, because its own 2019 recast misses were part of its typical miss, and its share of pairs beyond three typical misses rises from 11.3% to 16.2%. J&J's tails shrink (28.9% → 22.3%), but its coverage barely moves (revenue 75.0% → 74.6%). What does move J&J is scoring: on its 194 quarters that are not themselves changes of basis, its revenue coverage is 90.2%; its 46 flagged scored quarters are where it misses. That is a scoring question (like for like across a recast, #265), not a pool question. P&G's tails barely move (25.8% → 24.8%), as the review's correction predicted.
+
+### PR review
+
+Gatekeeper GO (CI to finish green): every figure above checked against the report; no blockers. Taken: the Step 1 names corrected; a company whose marked years hold no row outside the range now reads "…, but no row is outside the range" (Microsoft EBIT read "0 of its 0"). The year-end point-in-time check is a one-off script, not in the repo; a recorded command is left to backlog (filed on merge).
 
 ### What follows
 
