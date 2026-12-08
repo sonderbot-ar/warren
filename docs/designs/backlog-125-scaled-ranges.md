@@ -1,6 +1,6 @@
 # Backlog #125: ranges from pooled misses scaled to each company
 
-Issue: https://github.com/sonderbot-ar/warren/issues/125 · Branch `backlog-125-scaled-ranges` · Status: in progress (dec.08.2026)
+Issue: https://github.com/sonderbot-ar/warren/issues/125 · Branch `backlog-125-scaled-ranges` · Status: PR open (dec.08.2026)
 
 ## Problem
 
@@ -74,4 +74,31 @@ dec.08.2026. Explainer, analyst (NO-GO on two blockers) and professor (GO).
 
 ## Results
 
-(to be filled in Step 3)
+dec.08.2026, on the dec.08 snapshot (schema 26), build `ranges_2026-11-25_1` (actuals as of 2026-11-24; `ranges reproduce` OK first: 5,496 misses, 15,664 ranges). `python -m domains.evaluation ranges scaled-test` takes about 4 s. Full report: `data/reports/eval/ranges_2026-11-25_1_scaled.md` (not in git; the tables below are copied from it).
+
+**Verdict: the scaled range is better by the rule fixed in advance.** On the 1,882 common quarters per item:
+
+| Item | Verdict, pooled | Verdict, scaled | Companies in 65–95%, pooled → scaled | Mean interval score, pooled → scaled | Score difference, 90% cluster interval (information) |
+|---|---|---|---|---|---|
+| Revenue | failed: too wide | met on average | 3 → 5 | 0.607 → 0.595 | −0.073 to +0.048 |
+| EBIT | failed: too wide | failed: too wide | 3 → 7 | 0.297 → 0.275 | −0.043 to −0.003 |
+
+Pooled on all its 2,076 rolling quarters covers 82.4% (revenue) and 83.6% (EBIT); on the common quarters it fails as too wide, because the 194 quarters the scaled range lacks (no own record yet, mostly 2021) are the hardest ones.
+
+Coverage by company, pooled → scaled:
+
+| | AAPL | CAT | JNJ | KO | MSFT | PG | WMT | XOM |
+|---|---|---|---|---|---|---|---|---|
+| Revenue | 84.6 → 59.2% | 75.4 → 98.2% | 89.6 → 75.0% | 96.7 → 99.2% | 100 → 80.0% | 100 → 80.8% | 100 → 78.9% | 29.3 → 93.7% |
+| EBIT | 93.4 → 83.8% | 99.6 → 89.0% | 80.0 → 74.2% | 75.8 → 85.4% | 97.5 → 100% | 95.4 → 86.7% | 100 → 93.4% | 38.1 → 93.3% |
+
+What it says, straight:
+
+- **The steady companies get honest ranges.** Walmart's revenue range shrinks from about 39% of revenue wide to about 6%, and still holds 79% of actuals; its interval score falls from 0.40 to 0.08. Microsoft and P&G move the same way.
+- **Exxon is finally covered** (29% → 94% on revenue), but by a range about 1.8 times revenue wide, and its interval score gets worse (1.67 → 1.92): the range is honest about Exxon, not useful.
+- **It is not a clean win everywhere.** Apple's revenue range is now too narrow (59%), Caterpillar's and Coca-Cola's revenue ranges too wide (98–99%), and the revenue score gain is small enough that its interval includes zero. The EBIT gain is clear (interval below zero).
+- **The EBIT floor binds for Walmart every time** (251 of 251 rows): its typical EBIT miss is under half a margin point, so the floor, not its record, sets its EBIT range. The doc's claim that the floors would bind only on a degenerate record was wrong for Walmart. Revenue's floor binds on 22 of Walmart's 251 rows and never elsewhere.
+- **Tails come from basis changes.** 29% of J&J's and 26% of P&G's rescaled pairs sit beyond three typical misses (5–16% for the others), consistent with the Kenvue and P&G recasts (#162) feeding the shape every company borrows.
+- At h4 the scale still carries 2020's misses in 2021–22.
+
+What follows: nothing changes in the app or in stored ranges in this item. Making the scaled range the one Warren shows is a follow-up issue for the front-end team and the engine (a stored pool, the track record and the run ranges), with the Apple and Exxon cases and the Walmart floor to settle first.
