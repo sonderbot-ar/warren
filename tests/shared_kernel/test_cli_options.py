@@ -109,6 +109,7 @@ FREE_TEXT = """
     evaluation | ranges test | --batch
     evaluation | ranges test | --guidance
     evaluation | ranges reproduce | --build
+    evaluation | ranges scaled-test | --build
     evaluation | ranges reproduce | --guidance
     evaluation | ranges run | --run-id
     evaluation | ranges run | --sim-id

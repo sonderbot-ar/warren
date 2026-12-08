@@ -523,6 +523,17 @@ def apply_margin_error(forecast_ebit: Number, error: Number, revenue: Number) ->
     return forecast_ebit + error * abs(revenue)
 
 
+def rescale_error(error: Number, from_scale: Number, to_scale: Number) -> Number:
+    """A past miss moved from its own company's scale to another's: e · (to / from) (backlog
+    #125). Written as one ratio, so a miss rescaled between equal scales is returned to the bit.
+    Both scales must be positive."""
+    if _any(from_scale <= 0) or _any(to_scale <= 0):
+        raise FinancialMathError(
+            f"rescaling a miss needs positive scales, got {from_scale} and {to_scale}"
+        )
+    return error * (to_scale / from_scale)
+
+
 # -- the inputs behind an answer (backlog #471) ---------------------------------------------------
 
 
