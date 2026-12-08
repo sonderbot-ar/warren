@@ -1,0 +1,37 @@
+# Backlog #770: ranges.draw_percentiles mirrors numpy's private linear blend (_lerp) to give
+# numpy's digits without a sort (backlog #492). This job runs the percentile tests against the
+# newest numpy release, so a change in that blend shows before anyone upgrades the pin.
+# It is separate from "tests" on purpose: the required check tests the pinned numpy Warren
+# runs on, and a new numpy release must not block an unrelated merge. A failing run means:
+# read the numpy release notes, fix ranges.py on a backlog branch, then upgrade the pin.
+name: numpy-newest
+
+on:
+  schedule:
+    - cron: "0 12 * * 1" # Mondays 12:00 UTC
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - domains/evaluation/ranges.py
+      - tests/evaluation/test_range_percentiles.py
+      - .github/workflows/numpy-newest.yml
+
+permissions:
+  contents: read
+
+jobs:
+  numpy-newest:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          # numpy 2.5 and later need Python 3.12 or newer (Warren runs on 3.11 with 2.4)
+          python-version: "3.13"
+          cache: pip
+      - run: pip install -r requirements.txt
+      - run: pip install --upgrade numpy
+      - run: python -c "import numpy; print('numpy', numpy.__version__)"
+      # An import failure here is a package clash, not a change in numpy's blend
+      - run: python -c "import pandas, hypothesis; from domains.evaluation import ranges"
+      - run: python -m pytest -q tests/evaluation/test_range_percentiles.py

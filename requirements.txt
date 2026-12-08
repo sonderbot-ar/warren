@@ -16,6 +16,7 @@ yfinance==1.7.0
 pandas==3.0.6
 # Upgrading numpy: re-run tests/evaluation/test_range_percentiles.py; ranges.draw_percentiles
 # mirrors numpy's private linear blend (_lerp) to give the same digits (backlog #492).
+# The numpy-newest workflow runs those tests against the newest numpy every Monday (#770).
 numpy==2.4.6
 
 # Time zones for the news cut-off (domains/news/gdelt.py); Windows has no system zone data

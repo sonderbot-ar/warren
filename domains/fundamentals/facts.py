@@ -197,6 +197,54 @@ def _order(row: sqlite3.Row) -> tuple[str, int, str]:
     return (row["filed_at"], row["tier"], row["accession_no"])
 
 
+Moment = tuple[date, int]
+
+
+class FilingDates(dict[str, date]):
+    """Accession -> filing date, and `later`: the accessions filed after another filing of their
+    own day (a same-day amendment after its original, `_later_same_day`, backlog #719). Compare
+    filings and figures by `moment`/`fact_moment`, never by date alone (backlog #765 item 1). A
+    plain dict passed where one is expected has no `later`: every filing is tier 0."""
+
+    later: frozenset[str] = frozenset()
+
+    def __init__(self, dates: Mapping[str, date] = (), later: Iterable[str] = ()):
+        super().__init__(dates)
+        self.later = frozenset(later)
+
+
+def moment(accession: str, filed_at: Mapping[str, date]) -> Moment:
+    """A filing's place in time: its date, then 1 when it comes after another filing of its day.
+    The accession must be in `filed_at`."""
+    return (filed_at[accession], int(accession in getattr(filed_at, "later", ())))
+
+
+def fact_moment(fact: Fact, filed_at: Mapping[str, date] | None) -> Moment:
+    """A figure's place in time (backlog #765 item 1): a reported figure's filing's `moment`; a
+    derived one's newest input's (the latest input date, tier 1 when any input of that date comes
+    after another filing of its day). Without the filing's (or any input's) date in `filed_at`,
+    its own date, tier 0, as before #765."""
+    filed_at = filed_at or {}
+    if fact.accession_no is not None and fact.accession_no in filed_at:
+        return moment(fact.accession_no, filed_at)
+    known = [moment(a, filed_at) for a in fact.inputs if a in filed_at] if fact.derived else []
+    return max([*known, (fact.filed_at, 0)])
+
+
+def _dates_of(periods: dict[tuple, dict[str, list[sqlite3.Row]]]) -> FilingDates:
+    """The filing dates and same-day order of the filings in a query's rows (every row carries
+    its filing's `tier`)."""
+    dates: dict[str, date] = {}
+    later = set()
+    for filings in periods.values():
+        for accession, rows in filings.items():
+            if rows:
+                dates[accession] = date.fromisoformat(rows[0]["filed_at"])
+                if rows[0]["tier"]:
+                    later.add(accession)
+    return FilingDates(dates, later)
+
+
 def _to_fact(row: sqlite3.Row, restated: bool) -> Fact:
     return Fact(
         canonical_name=row["canonical_name"],
@@ -535,6 +583,11 @@ class MeaningChange:
     form: str
     filed_at: date
     periods: list[tuple[date | None, date, float, float]]  # (start, end, old, new), by end
+    tier: int = 0  # 1: the filing came after its same-day original (backlog #765 item 1)
+
+    @property
+    def moment(self) -> Moment:
+        return (self.filed_at, self.tier)
 
 
 def tag_meaning_changes(
@@ -588,6 +641,7 @@ def tag_meaning_changes(
                 first["form"],
                 date.fromisoformat(first["filed_at"]),
                 periods,
+                first["tier"],
             )
         )
     return out
@@ -612,16 +666,16 @@ def meaning_state(
     tags = set(fact.xbrl_concept.split(" − "))
     matching = sorted(
         (c for c in changes if c.canonical_name == fact.canonical_name and c.xbrl_concept in tags),
-        key=lambda c: (c.filed_at, c.accession_no),
+        key=lambda c: (c.filed_at, c.tier, c.accession_no),
     )
     if not matching:
         return "old", None
     change = matching[0]
-    if fact.filed_at < change.filed_at:
+    if fact_moment(fact, filed_at) < change.moment:
         return "old", change
     if fact.derived and filed_at is not None:
-        dates = [filed_at[a] for a in fact.inputs if a in filed_at]
-        if dates and min(dates) < change.filed_at:
+        moments = [moment(a, filed_at) for a in fact.inputs if a in filed_at]
+        if moments and min(moments) < change.moment:
             return "mixed", change
     return "new", change
 
@@ -657,7 +711,9 @@ def dating_changes(
     for fact in facts:
         _state, c = meaning_state(fact, changes, filed_at)
         if c is not None:
-            seen.setdefault((c.filed_at, c.accession_no, c.xbrl_concept, c.other_concept), c)
+            seen.setdefault(
+                (c.filed_at, c.tier, c.accession_no, c.xbrl_concept, c.other_concept), c
+            )
     return [seen[k] for k in sorted(seen)]
 
 
@@ -670,7 +726,7 @@ def mixes_meanings(states: Iterable[State]) -> bool:
 
 def filing_dates(
     conn: sqlite3.Connection, cik: str, as_of: date | str | None = None
-) -> dict[str, date]:
+) -> FilingDates:
     """The filing date of every accession of one company (one query), for `meaning_state`;
     with `as_of`, only accessions filed by then."""
     dates = {
@@ -682,10 +738,11 @@ def filing_dates(
         )
         if r["filed_at"]
     }
-    if as_of is None:
-        return dates
-    as_of = date.fromisoformat(as_of) if isinstance(as_of, str) else as_of
-    return {a: d for a, d in dates.items() if d <= as_of}
+    day = date.max if as_of is None else _as_date(as_of)
+    later = _later_same_day(conn, cik, day)
+    if as_of is not None:
+        dates = {a: d for a, d in dates.items() if d <= day}
+    return FilingDates(dates, later)
 
 
 def meaning_of(
@@ -716,6 +773,11 @@ class Recast:
     form: str
     filed_at: date
     periods: list[tuple[date | None, date, float, float]]  # (start, end, old, new), by end
+    tier: int = 0  # 1: the filing came after its same-day original (backlog #765 item 1)
+
+    @property
+    def moment(self) -> Moment:
+        return (self.filed_at, self.tier)
 
     def largest_move(self, min_days: int = 0, max_days: int | None = None) -> float | None:
         """The largest change, as a share of the old value (signed), among periods at least
@@ -792,22 +854,24 @@ def item_recasts(
                 first["form"],
                 date.fromisoformat(first["filed_at"]),
                 periods,
+                first["tier"],
             )
         )
-    return sorted(out, key=lambda r: (r.filed_at, r.accession_no))
+    return sorted(out, key=lambda r: (r.filed_at, r.tier, r.accession_no))
 
 
 def version_dates(
     conn: sqlite3.Connection, cik: str, canonical_name: str, as_of: date | str
-) -> dict[tuple[date | None, date, str], list[date]]:
-    """(start, end, tag) -> the filing dates of every filing public on `as_of` that reported the
-    period under that tag of `canonical_name`, oldest first."""
-    out: dict[tuple[date | None, date, str], set[date]] = defaultdict(set)
+) -> dict[tuple[date | None, date, str], list[Moment]]:
+    """(start, end, tag) -> the moments (filing date, same-day tier; backlog #765 item 1) of every
+    filing public on `as_of` that reported the period under that tag of `canonical_name`, oldest
+    first."""
+    out: dict[tuple[date | None, date, str], set[Moment]] = defaultdict(set)
     for (_name, start, end), filings in _rows_by_period(conn, cik, [canonical_name], as_of).items():
         for rows in filings.values():
             for r in rows:
                 key = (date.fromisoformat(start) if start else None, date.fromisoformat(end))
-                out[(*key, r["xbrl_concept"])].add(date.fromisoformat(r["filed_at"]))
+                out[(*key, r["xbrl_concept"])].add((date.fromisoformat(r["filed_at"]), r["tier"]))
     return {k: sorted(v) for k, v in out.items()}
 
 
@@ -817,7 +881,7 @@ Side = Literal["before", "after", "mixed"]
 def side_of_recast(
     fact: Fact,
     recast: Recast,
-    versions: Mapping[tuple[date | None, date, str], list[date]],
+    versions: Mapping[tuple[date | None, date, str], list[Moment]],
     filed_at: Mapping[str, date],
 ) -> Side:
     """Which side of `recast` a fact's figure sits on (backlog #297 item 13). A reported fact:
@@ -834,11 +898,15 @@ def side_of_recast(
     (Coca-Cola's FY2019Q2, Procter & Gamble's FY2014Q2; see
     docs/designs/backlog-331-refiled-unchanged.md)."""
     if fact.derived:
-        dates = [filed_at[a] for a in fact.inputs if a in filed_at] or [fact.filed_at]
-        later = [d >= recast.filed_at for d in dates]
+        moments = [moment(a, filed_at) for a in fact.inputs if a in filed_at] or [
+            fact_moment(fact, filed_at)
+        ]
+        later = [m >= recast.moment for m in moments]
         return "after" if all(later) else "before" if not any(later) else "mixed"
-    dates = versions.get((fact.period_start, fact.period_end, fact.xbrl_concept), [fact.filed_at])
-    return "after" if dates[-1] >= recast.filed_at else "before"
+    moments = versions.get((fact.period_start, fact.period_end, fact.xbrl_concept)) or [
+        fact_moment(fact, filed_at)
+    ]
+    return "after" if moments[-1] >= recast.moment else "before"
 
 
 @dataclass(frozen=True)
@@ -1054,6 +1122,7 @@ def _quarters_for_flow(
     basis: "_Basis | None" = None,
     ranks: Ranks | None = None,
     tagged: dict[tuple, list[dict[str, Fact]]] | None = None,
+    filed_at: Mapping[str, date] | None = None,
 ) -> list[Fact]:
     """Standalone Q1-Q4 for one fiscal year of a duration item, reported where possible.
 
@@ -1070,7 +1139,9 @@ def _quarters_for_flow(
         derived = _derive(year[minuend], subtrahends, period)
         if basis is not None:
             derived = basis.place(derived, year[minuend], subtrahends)
-        if period not in q or (earliest and derived.filed_at < q[period].filed_at):
+        if period not in q or (
+            earliest and fact_moment(derived, filed_at) < fact_moment(q[period], filed_at)
+        ):
             q[period] = derived
 
     if year and next(iter(year.values())).unit in DERIVABLE_UNITS:
@@ -1165,6 +1236,8 @@ class _Basis:
     first: dict[str, Fact]  # this item-year's quarters as first reported, by fiscal period
     # (item, start, end) -> each filing's value under every tag it used, oldest filing first
     tagged: dict[tuple, list[dict[str, Fact]]] = field(default_factory=dict)
+    # filing dates and same-day order of the query's filings (backlog #765 item 1)
+    filed_at: Mapping[str, date] = field(default_factory=FilingDates)
 
     def place(self, derived: Fact, minuend: Fact, subtrahends: list[Fact]) -> Fact:
         if not derived.restated:
@@ -1173,7 +1246,11 @@ class _Basis:
         versions = self._paired_tag(minuend, subtrahends)
         # a version of the opposite sign to the newest is a tagging error a later filing
         # corrected (WMT's FY2009 and FY2010 tax, negative in one 10-K), not a basis: skipped
-        later = [v for v in versions if v.filed_at >= newest and v.value * minuend.value >= 0]
+        later = [
+            v
+            for v in versions
+            if fact_moment(v, self.filed_at) >= newest and v.value * minuend.value >= 0
+        ]
         if later:
             paired = _derive(later[0], subtrahends, derived.fiscal_period)
         elif versions and versions[0].value * minuend.value < 0:
@@ -1206,14 +1283,14 @@ class _Basis:
             return best
         return [rows.get(tag, b) for rows, b in zip(by_filing, best, strict=True)]
 
-    def _vintage(self, fact: Fact) -> date:
+    def _vintage(self, fact: Fact) -> Moment:
         """When a subtracted input's value was first filed: a later 10-Q that only repeats last
         year's nine months doesn't move its basis (PG's FY2013 tax: 2,812 in both 10-Qs, the year
         recast for Pet Care in between). A derived input: when its last input was filed."""
         if fact.derived:
-            return fact.filed_at
-        same = [v.filed_at for v in self._of(fact) if v.value == fact.value]
-        return min(same, default=fact.filed_at)
+            return fact_moment(fact, self.filed_at)
+        same = [fact_moment(v, self.filed_at) for v in self._of(fact) if v.value == fact.value]
+        return min(same, default=fact_moment(fact, self.filed_at))
 
 
 def _versions(periods: dict[tuple, dict[str, list[sqlite3.Row]]]) -> dict[tuple, list[Fact]]:
@@ -1248,6 +1325,7 @@ def _quarterly(
     versions: dict[tuple, list[Fact]] | None = None,
     tagged: dict[tuple, list[dict[str, Fact]]] | None = None,
     ranks: Ranks | None = None,
+    filed_at: Mapping[str, date] | None = None,
 ) -> list[Fact]:
     """Standalone quarters. With `first_reported` (the same query's facts as first reported) and
     `versions`, a derived quarter is put on one basis (`_Basis`). With `ranks`, a quarter reported
@@ -1258,10 +1336,12 @@ def _quarterly(
         basis = None
         if first_years is not None:
             first_year = first_years.get(key, {})
-            first_quarters = _quarters_for_flow(first_year, ranks=ranks, tagged=tagged)
+            first_quarters = _quarters_for_flow(
+                first_year, ranks=ranks, tagged=tagged, filed_at=filed_at
+            )
             first = {q.fiscal_period: q for q in first_quarters}
-            basis = _Basis(versions or {}, first, tagged or {})
-        quarters.extend(_quarters_for_flow(year, earliest, basis, ranks, tagged))
+            basis = _Basis(versions or {}, first, tagged or {}, filed_at or FilingDates())
+        quarters.extend(_quarters_for_flow(year, earliest, basis, ranks, tagged, filed_at))
     return sorted(quarters, key=lambda f: (f.canonical_name, f.period_end))
 
 
@@ -1511,7 +1591,9 @@ def _get_facts(
         tagged = _tagged(periods)
         if not one_basis:
             earliest = mode == "first_reported"
-            return _quarterly(facts, earliest=earliest, tagged=tagged, ranks=ranks)
+            return _quarterly(
+                facts, earliest=earliest, tagged=tagged, ranks=ranks, filed_at=_dates_of(periods)
+            )
         first = _facts(periods, "first_reported")
         return _quarterly(
             facts,
@@ -1519,5 +1601,6 @@ def _get_facts(
             versions=_versions(periods),
             tagged=tagged,
             ranks=ranks,
+            filed_at=_dates_of(periods),
         )
     raise ValueError(f"Unknown frequency: {frequency!r}")
