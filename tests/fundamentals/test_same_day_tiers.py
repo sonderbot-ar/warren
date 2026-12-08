@@ -104,8 +104,19 @@ def test_filing_dates_carry_the_same_day_order(ingested):
     assert isinstance(on_the_day, FilingDates) and on_the_day.later == {LOW}
     before = filing_dates(conn, TEST_CIK, date(2031, 3, 2))  # point-in-time: neither is public
     assert LOW not in before and HIGH not in before and before.later == frozenset()
-    # the dict is the same as before #765
-    assert dict(every) == {k: v for k, v in every.items()}
+    # the dict is the same as before #765: every accession's first filing date, read straight
+    # from the stored figures (backlog #776 item 1; the old check compared the dict to itself)
+    stored = {
+        r["accession_no"]: date.fromisoformat(r["filed_at"])
+        for r in conn.execute(
+            "SELECT accession_no, MIN(filed_at) AS filed_at FROM financial_facts "
+            "WHERE cik = ? GROUP BY accession_no",
+            (TEST_CIK,),
+        )
+        if r["filed_at"]
+    }
+    assert dict(every) == stored and {LOW, HIGH} <= set(stored)
+    assert dict(on_the_day) == {a: d for a, d in stored.items() if d <= D}
 
 
 def test_a_figures_moment():
