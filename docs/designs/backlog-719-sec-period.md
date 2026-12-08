@@ -2,7 +2,7 @@
 
 Issue: https://github.com/sonderbot-ar/warren/issues/719 (item 2, from the review of PR #718) · Branch `backlog-719-sec-period` · Version v0.10.112 when merged.
 
-Status: PR open (dec.08.2026).
+Status: Done (dec.08.2026). Merged as v0.10.112 (PR #782); gatekeeper GO; CI green.
 
 ## Problem
 
@@ -47,7 +47,7 @@ Measured on the stored data (snapshot of dec.01.2026): 285 revenue-part filings,
 - `shared_kernel/migrations/0026_revenue_part_filings.sql` (new).
 - `domains/fundamentals/revenue_parts.py`: `load_file`, `_rows`, `_tiered`, `backfill_filings`, `period_checks`.
 - `domains/fundamentals/__main__.py`: `revenue-parts filings`.
-- Tests: new `tests/fundamentals/test_revenue_part_filings.py`; migration lists in `tests/shared_kernel/test_migration_00{18,19,20,21,24}.py`, `tests/llm/test_calls.py`, `tests/evaluation/test_llm_variants.py`, `tests/orchestration/test_state_telemetry.py`.
+- Tests: new `tests/fundamentals/test_revenue_part_filings.py`; the migration lists that end at the latest migration: `tests/shared_kernel/test_migration_00{17..25}.py`, `tests/news/test_store.py`, `tests/llm/test_calls.py`, `tests/evaluation/test_llm_variants.py`, `tests/orchestration/test_state_telemetry.py`.
 - On merge: `docs/versions.md`, `docs/team-sync.md`, the issue.
 
 ## Product impact
@@ -59,6 +59,10 @@ None on the brief's questions. No call, field, note code or English text is adde
 - **Analyst: GO, no blockers.** Checked 285 of 285 periods equal on real data, 44 of 44 files cached, `prevrpt` excluded as look-ahead (SEC FSN documentation, SUB table). Ideas taken: the month-end rounding is a measurement, not an SEC rule, and the check flags an off-month-end period; real data never runs the new path (said above and in the desk entry); filings with no facts are stored (286 rows). Ideas left: an `fp`-against-form check (later, with #316).
 - **Explainer: two blockers, both taken.** Ownership of a filing with no facts (now defined in Step 1); a day mixing a stored and an inferred period (now one kind per day, Step 2). Gaps also answered in Step 1–2: types, `cache_dir`, how periods reach `_tiered`, the facts layer unchanged, the docstring.
 - Professor not run: no method changes beyond replacing a guessed date with the filer's stated one.
+
+## PR review (dec.08.2026)
+
+- **Gatekeeper: GO**, no blockers. Full suite 3,827 passed, ruff clean; migration 0026 re-applied on a copy of the real database at 25 (table added, nothing else touched), backfill 286, checks 0/0/0, `foreign_key_check` clean. Ideas taken: a test name that claimed an `as_of` cut it could not show is renamed (the periods query's cut is redundant, since only accessions already in the rows are looked up); the files list above corrected. Left: an `fp`-against-form check, with #316.
 
 ## Where the work stopped
 

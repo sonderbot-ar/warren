@@ -211,7 +211,7 @@ def _store(conn, rows, periods):
     )
 
 
-def test_rows_read_the_stored_periods_up_to_as_of(conn):
+def test_rows_read_the_stored_periods_and_nothing_before_the_filing_date(conn):
     rows = [
         *_rows_of("k", "10-K", "2024-09-30", "2023-09-30"),
         *_rows_of("ka", "10-K/A", "2023-09-30"),
