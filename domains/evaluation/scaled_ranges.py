@@ -319,6 +319,12 @@ def render(conn: sqlite3.Connection, build_id: str, scaled: list[dict]) -> str:
             + ("n/a" if iv is None else f"{iv[0]:+.4f} to {iv[1]:+.4f}")
             + " |"
         )
+    lines += ["", "Coverage on the common quarters:", "", RR.HEAD]
+    for item in ITEMS:
+        p, sc = common(
+            [r for r in pooled_all if r["item"] == item], [r for r in scaled if r["item"] == item]
+        )
+        lines += [RR._cover_line(f"{item}, pooled", p), RR._cover_line(f"{item}, scaled", sc)]
     lines += [
         "",
         "**Scaled range better by the rule fixed in advance: "
@@ -371,7 +377,7 @@ def _diagnostics(scaled: list[dict]) -> list[str]:
     for r in scaled:
         sc = r["scale"]
         if sc is not None:
-            c = floored[(r["origin_ticker"], r["item"])]
+            c = floored[(r["origin_ticker"], r["horizon"], r["item"])]
             c[0] += 1
             c[1] += sc.floored
         if r["item"] == "revenue":
@@ -390,9 +396,20 @@ def _diagnostics(scaled: list[dict]) -> list[str]:
         "|---|---|---|---|",
     ]
     for t in sorted({k[0] for k in floored} | set(tail)):
-        fr, fe, tl = floored[(t, "revenue")], floored[(t, "ebit")], tail[t]
+        fr = [sum(floored[(t, h, "revenue")][j] for h in R.HORIZONS) for j in (0, 1)]
+        fe = [sum(floored[(t, h, "ebit")][j] for h in R.HORIZONS) for j in (0, 1)]
+        tl = tail[t]
         lines.append(
             f"| {t} | {fr[1]} of {fr[0]} | {fe[1]} of {fe[0]} "
             f"| {_pct(tl[1] / tl[0] if tl[0] else None)} |"
         )
+    lines += ["", "By horizon (rows where a floor set the scale, of rows with a scale):", "",
+              "| Company | Item | h1 | h2 | h3 | h4 |", "|---|---|---|---|---|---|"]  # fmt: skip
+    for t in sorted({k[0] for k in floored}):
+        for item in ITEMS:
+            cells = [floored[(t, h, item)] for h in R.HORIZONS]
+            if any(c[1] for c in cells):
+                lines.append(
+                    f"| {t} | {item} | " + " | ".join(f"{c[1]} of {c[0]}" for c in cells) + " |"
+                )
     return lines + [""]
