@@ -10,11 +10,12 @@ mapping from `facts.filing_dates`; this scan keeps it so.
 One `ast` walk over every first-party file (not the tests) follows each call's `filed_at`
 argument back to where it was made, inside the calling function:
 
-- **made right**: a call to `filing_dates`, `FilingDates` or `_dates_of` (the facts layer's own
-  builder from query rows), `None` passed on purpose is not allowed, and neither is any other
-  expression (a dict literal, a comprehension, `dict(...)`, a subscript);
-- **an attribute** `x.filed_at`: right when every `self.filed_at = ...` in first-party code is
-  made right (today one, `reported._Filings`);
+- **made right**: a call to `filing_dates` or `_dates_of` (the facts layer's own builder from
+  query rows). Nothing else is: not `FilingDates(...)`, which takes any dict, not `None`, a dict
+  literal, a comprehension, `dict(...)` or a subscript;
+- **an attribute** `x.filed_at`: right when at least one assignment to an attribute `.filed_at`
+  exists in first-party code and every one is made right (today one, `reported._Filings`); a
+  bad one is a problem of its own, read or not;
 - **a local name**: right when every assignment to it in the function (or, for a name the
   function does not bind, in the enclosing function) is made right;
 - **a parameter of the calling function**: that function now carries the mapping too, so its
