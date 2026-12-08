@@ -3248,3 +3248,55 @@ def test_show_with_a_period_passes_a_good_as_of_on_as_a_date(monkeypatch, capsys
     assert cli.main(args) == 0
     assert json.loads(capsys.readouterr().out) == {}
     assert seen == [("XOM", 2019, "FY", date(2019, 6, 30))]
+
+
+# -- #775: a derived Q4 is never cut between a 10-K and its same-day 10-K/A --------------------
+
+
+def _same_day_year(amended, *, form="10-K/A", amended_filed="2019-10-31"):
+    """The year's 10-K on the quarters' basis (A 100, B 60), and a second filing of the year."""
+    second = [
+        row("ka", "", sum(amended.values()), filed=amended_filed, form=form),
+        *(row("ka", f"BusinessSegments={m};", v, filed=amended_filed, form=form)
+          for m, v in amended.items()),
+    ]  # fmt: skip
+    return [*_year(), *second]
+
+
+def _q4_tiered(year):
+    tiered = rp._tiered([*year, *(r for q in QUARTERS for r in q)])
+    parts = [[r for r in tiered if r.quarters == 4]]
+    parts += [[r for r in tiered if r.accession_no == q[0].accession_no] for q in QUARTERS]
+    return tiered, derive_q4(parts[0], parts[1:], "BusinessSegments")
+
+
+def test_q4_a_same_day_amendment_that_moves_the_year_is_refused_not_cut_before():
+    # The 10-K/A corrects the year's split the day the 10-K is filed, total unchanged. No date
+    # ever saw the 10-K alone (Warren keeps no filing time), and the amendment restates what it
+    # amends (Rule 12b-15): the year is the amendment's, the quarters are not on its basis, so
+    # the quarter is refused, never derived from the superseded 10-K (#775 analyst)
+    tiered, (view, code) = _q4_tiered(_same_day_year({"A": 90, "B": 70}))
+    assert {r.accession_no for r in tiered if r.tier} == {"ka"}
+    assert (view, code) == (None, "q4_recast")
+
+
+def test_q4_a_same_day_amendment_that_repeats_the_year_gives_the_newest_presentation():
+    tiered, (view, code) = _q4_tiered(_same_day_year({"A": 100, "B": 60}))
+    assert {r.accession_no for r in tiered if r.tier} == {"ka"}
+    assert code is None and view.members == {"A": 25 * M, "B": 20 * M}
+    assert view.filing.accession_no == "ka" and view.changed_later == []
+    assert view.cutoff == date(2019, 10, 31)
+
+
+def test_q4_an_amendment_filed_a_day_later_keeps_the_presentation_a_date_saw():
+    # filed the next day, the 10-K alone was public for a day: that presentation is derived,
+    # and the amendment is named as a later filing that moved the year (#680)
+    tiered, (view, code) = _q4_tiered(
+        _same_day_year({"A": 90, "B": 70}, amended_filed="2019-11-01")
+    )
+    assert not any(r.tier for r in tiered)
+    assert code is None and view.members == {"A": 25 * M, "B": 20 * M}
+    assert view.cutoff == date(2019, 10, 31)
+    assert [(fp, f.accession_no, f.form) for fp, f in view.changed_later] == [
+        ("FY", "ka", "10-K/A")
+    ]

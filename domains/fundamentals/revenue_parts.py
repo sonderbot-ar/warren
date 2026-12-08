@@ -1226,7 +1226,10 @@ def derive_q4(
     code returned otherwise is the newest cut-off's. The four splits may sit on different revenue
     tags (Apple moved to the ASC 606 tag in FY2019) only when each split's own total is the
     revenue Warren reads for its period (`revenues`: FY, Q1, Q2, Q3), so the parts subtracted
-    measure the same thing."""
+    measure the same thing. The cut-offs are dates, not (date, tier) moments, on purpose (#775):
+    Warren keeps no filing time, so no date ever saw a 10-K without its same-day 10-K/A, and an
+    amendment restates what it amends (Rule 12b-15); a year moved by a same-day amendment is the
+    amendment's, never cut back to the superseded original."""
     parts = [year, *quarters]
     filings = [_filings_on_axis(p, axis) for p in parts]
     if any(not f for f in filings):
