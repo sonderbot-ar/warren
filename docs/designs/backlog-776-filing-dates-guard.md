@@ -2,7 +2,7 @@
 
 Issue: https://github.com/sonderbot-ar/warren/issues/776 (from the PR #774 gatekeeper, non-blocking ideas) · Branch `backlog-776-filing-dates-guard` · Version v0.10.110 when merged.
 
-Status: In progress (dec.08.2026).
+Status: Done (dec.08.2026). Merged as v0.10.110 (PR #778, merge `f276d36`); gatekeeper GO; CI green.
 
 ## Problem
 
