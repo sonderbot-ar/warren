@@ -2,7 +2,7 @@
 
 Issue: https://github.com/sonderbot-ar/warren/issues/719 (item 2, from the review of PR #718) · Branch `backlog-719-sec-period` · Version v0.10.112 when merged.
 
-Status: In progress (dec.08.2026).
+Status: PR open (dec.08.2026).
 
 ## Problem
 
@@ -62,4 +62,4 @@ None on the brief's questions. No call, field, note code or English text is adde
 
 ## Where the work stopped
 
-- dec.08.2026: design doc written; review next.
+- dec.08.2026: Steps 1 and 2 built. On the dec.01 snapshot: `revenue-parts filings --backfill` stored 286 filings (44 cached files, none missing); 0 differ, 0 missing, 0 not a month end. `revenue-parts show --as-of 2026-12-01 --years 8 --json` byte-identical to `main` for all eight companies. Full suite 3,827 passed. Next: PR, gatekeeper.

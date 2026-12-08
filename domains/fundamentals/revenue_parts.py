@@ -287,6 +287,37 @@ def backfill_filings(conn: sqlite3.Connection, cache_dir: Path = FSN_DIR) -> lis
     return missing
 
 
+def period_checks(conn: sqlite3.Connection) -> dict[str, list[dict]]:
+    """An audit of the stored filings' SEC periods (#719 item 2), never an analysis input: every
+    filing whose SEC period differs from the latest `period_end` among its revenue rows
+    (`differs`), every filing with rows and no stored period (`missing`), and every stored
+    period that is not a month end (`not_month_end`; the facts' `period_end` always is, so one
+    would never equal it)."""
+    latest = conn.execute(
+        "SELECT f.cik, f.accession_no, f.form, f.filed_at, MAX(f.period_end), p.period "
+        "FROM revenue_part_facts f LEFT JOIN revenue_part_filings p "
+        "ON p.accession_no = f.accession_no "
+        "GROUP BY f.cik, f.accession_no ORDER BY f.cik, f.filed_at, f.accession_no"
+    ).fetchall()
+
+    def item(r, **more):
+        return {"cik": r[0], "accession_no": r[1], "form": r[2], "filed_at": r[3], **more}
+
+    out: dict[str, list[dict]] = {
+        "differs": [item(r, period_end=r[4], period=r[5]) for r in latest if r[5] and r[5] != r[4]],
+        "missing": [item(r, period_end=r[4]) for r in latest if r[5] is None],
+        "not_month_end": [],
+    }
+    for r in conn.execute(
+        "SELECT cik, accession_no, form, filed_at, period FROM revenue_part_filings "
+        "ORDER BY cik, filed_at, accession_no"
+    ):
+        day = date.fromisoformat(r[4])
+        if (day + timedelta(days=1)).day != 1:
+            out["not_month_end"].append(item(r, period=r[4]))
+    return out
+
+
 # -- the axes of a row --------------------------------------------------------------------------
 
 
@@ -570,23 +601,39 @@ def _sum_of_halves(halves: tuple, axis: str, member: str) -> Row:
     )
 
 
-def _tiered(rows: list[Row]) -> list[Row]:
+def _tiered(rows: list[Row], periods: dict[str, date] | None = None) -> list[Row]:
     """The rows, with `tier` 1 on an amendment filed the same day as the original it amends
     (#714 item 2). Warren keeps no filing time, and accession numbers need not follow it, so
     filings on one day are not ordered (#711), except here: an amendment is always filed after
     the filing it amends (Exchange Act Rule 12b-15). A filing date is ordered when it holds,
     across all the company's CIKs, exactly one original (10-K or 10-Q) and every other filing
-    that day amends it: the same CIK, the same form, and the same own period (the latest
-    `period_end` among the filing's rows; the FSN rounds it to a month end alike in both). Any
-    other mix stays one unordered group; two amendments of one original are both tier 1,
-    unordered between them. A filing with no stored row (a 10-K/A adding only Part III) is not
-    seen, and does not stop the order. The rule is `filing_order.later_same_day`, shared with the
-    facts layer (#719); the own period is this store's."""
-    own: dict[str, date] = {}
+    that day amends it: the same CIK, the same form, and the same own period. Any other mix
+    stays one unordered group; two amendments of one original are both tier 1, unordered
+    between them. A filing with no stored row (a 10-K/A adding only Part III) is not seen, and
+    does not stop the order. The rule is `filing_order.later_same_day`, shared with the facts
+    layer (#719); the own period is this store's.
+
+    The own period is the SEC's `period` from `periods` (accession -> date, the FSN `sub`
+    table, #719 item 2) on a filing date where every filing has one; on a date where any filing
+    lacks one, every filing that day falls back to the latest `period_end` among its rows (the
+    FSN rounds it to a month end, and on all 285 stored filings it equals the SEC's period), so
+    one day never compares the two kinds."""
+    periods = periods or {}
+    latest: dict[str, date] = {}
+    days: dict[date, set[str]] = defaultdict(set)
     for r in rows:
-        own[r.accession_no] = max(own.get(r.accession_no, r.period_end), r.period_end)
+        latest[r.accession_no] = max(latest.get(r.accession_no, r.period_end), r.period_end)
+        days[r.filed_at].add(r.accession_no)
+    stated = {d for d, accessions in days.items() if all(a in periods for a in accessions)}
     later = later_same_day(
-        Filing(r.accession_no, r.cik, r.form, r.filed_at, own[r.accession_no]) for r in rows
+        Filing(
+            r.accession_no,
+            r.cik,
+            r.form,
+            r.filed_at,
+            periods[r.accession_no] if r.filed_at in stated else latest[r.accession_no],
+        )
+        for r in rows
     )
     return [replace(r, tier=1) if r.accession_no in later else r for r in rows]
 
@@ -686,6 +733,14 @@ def _rows(conn: sqlite3.Connection, ciks: list[str], as_of: date) -> list[Row]:
     """The companies' revenue-part rows filed on or before `as_of`, tiered (`_tiered`). All of
     a filing's rows share its date, so a row's tier does not depend on `as_of`."""
     marks = ",".join("?" * len(ciks))
+    periods = {
+        r[0]: date.fromisoformat(r[1])
+        for r in conn.execute(
+            "SELECT accession_no, period FROM revenue_part_filings "
+            f"WHERE cik IN ({marks}) AND filed_at <= ?",
+            [*ciks, as_of.isoformat()],
+        )
+    }
     return _tiered(
         [
             Row(
@@ -706,7 +761,8 @@ def _rows(conn: sqlite3.Connection, ciks: list[str], as_of: date) -> list[Row]:
                 f"WHERE cik IN ({marks}) AND filed_at <= ?",
                 [*ciks, as_of.isoformat()],
             )
-        ]
+        ],
+        periods,
     )
 
 
