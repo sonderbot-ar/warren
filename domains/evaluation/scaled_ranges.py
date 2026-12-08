@@ -12,6 +12,7 @@ docs/designs/backlog-125-scaled-ranges.md before any result.
 import sqlite3
 import statistics
 from collections import defaultdict
+from collections.abc import Collection
 from dataclasses import dataclass, field
 from datetime import date
 
@@ -134,11 +135,14 @@ def scaled_ranges(
     return out
 
 
-def subject_rows(subject: R.Subject, pairs: list[R.ErrorPair], n: int = DEFAULT_SAMPLES):
+def subject_rows(
+    subject: R.Subject, pairs: list[R.ErrorPair], n: int = DEFAULT_SAMPLES, pool: str = POOL
+):
     """A subject's baseline rows under the scaled pool, in the shape of `range_results` rows,
-    each with its target scales, pairs left out and tail counts beside it."""
+    each with its target scales, pairs left out and tail counts beside it. `pool` names the rows
+    and keys their seed (`scaled`, or `scaled_no_basis` for #785's line)."""
     samples = R.baseline_samples(subject, n)
-    seed = R.range_seed(f"{subject.subject_id}:baseline", POOL)
+    seed = R.range_seed(f"{subject.subject_id}:baseline", pool)
     rows = []
     for h, sr in sorted(
         scaled_ranges(samples, pairs, subject.as_of, subject.ticker, seed, n).items()
@@ -150,7 +154,7 @@ def subject_rows(subject: R.Subject, pairs: list[R.ErrorPair], n: int = DEFAULT_
             rows.append({
                 "subject_kind": subject.kind, "subject_id": subject.subject_id,
                 "origin_ticker": subject.ticker, "as_of": subject.as_of.isoformat(),
-                "variant": "baseline", "pool": POOL, "item": item, "period": q["period"],
+                "variant": "baseline", "pool": pool, "item": item, "period": q["period"],
                 "period_end": q["period_end"], "horizon": h, "forecast": a["forecast"],
                 "n_errors": sr.range.n_errors, "n_quarters": sr.range.n_quarters,
                 "p10": band[0] if band else None, "p50": band[1] if band else None,
@@ -205,13 +209,16 @@ class ItemResult:
     mean_score: dict[str, float | None]  # pool -> mean interval score
 
 
-def item_result(item: str, pooled: list[dict], scaled: list[dict]) -> ItemResult:
-    """M9's verdict, companies in band and mean interval score of both, on their common rows."""
+def item_result(
+    item: str, pooled: list[dict], scaled: list[dict], names: tuple[str, str] = ("pooled", POOL)
+) -> ItemResult:
+    """M9's verdict, companies in band and mean interval score of both, on their common rows,
+    keyed by `names` (the first set of rows, then the second)."""
     p, s = common(
         [r for r in pooled if r["item"] == item], [r for r in scaled if r["item"] == item]
     )
     verdicts, in_band, means = {}, {}, {}
-    for name, rs in (("pooled", p), (POOL, s)):
+    for name, rs in ((names[0], p), (names[1], s)):
         companies = {t: RR.cover(g) for t, g in RR.group(rs, RR._ticker).items()}
         verdicts[name] = RR.verdict(RR.cover(rs), RR.cluster_bootstrap(rs), companies)
         in_band[name] = companies_in_band(rs)
@@ -255,19 +262,34 @@ def score_difference_interval(
     return float(lo), float(hi)
 
 
-def scaled_rolling_rows(conn: sqlite3.Connection, build_id: str, n: int = DEFAULT_SAMPLES):
-    """The scaled rows of the rolling test's origins, from the pairs the build used."""
+def scaled_rolling_rows(
+    conn: sqlite3.Connection,
+    build_id: str,
+    n: int = DEFAULT_SAMPLES,
+    drop: Collection[tuple[str, str]] | None = None,
+    pool: str = POOL,
+):
+    """The scaled rows of the rolling test's origins, from the pairs the build used; pairs whose
+    (origin, period) is in `drop` leave the scale and the pool (#785, the line without changes
+    of basis)."""
     build = conn.execute("SELECT * FROM range_builds WHERE build_id = ?", (build_id,)).fetchone()
     if build is None:
         raise R.RangeError(f"no range build {build_id!r}")
     pairs = R.pairs_as_of(conn, date.fromisoformat(build["actuals_as_of"]))
     if R.pairs_sha256(pairs) != build["errors_sha256"]:
         raise R.RangeError(f"the stored misses differ from the ones build {build_id} used")
+    pairs = without(pairs, drop or ())
     rows = []
     for s in R.origin_subjects(conn):
         if s.as_of >= R.ROLLING_FROM:
-            rows += subject_rows(s, pairs, n)
+            rows += subject_rows(s, pairs, n, pool)
     return rows
+
+
+def without(pairs: list[R.ErrorPair], drop: Collection[tuple[str, str]]) -> list[R.ErrorPair]:
+    """The pairs, in order, less those whose (origin, period) is in `drop`: a flagged quarter
+    takes the pair out for both items, so revenue and EBIT keep one draw index."""
+    return [p for p in pairs if (p.origin_id, p.period) not in drop]
 
 
 def latest_build(conn: sqlite3.Connection) -> str:
@@ -290,7 +312,14 @@ def _num(x: float | None) -> str:
     return "n/a" if x is None else f"{x:.4f}"
 
 
-def render(conn: sqlite3.Connection, build_id: str, scaled: list[dict]) -> str:
+def render(
+    conn: sqlite3.Connection,
+    build_id: str,
+    scaled: list[dict],
+    no_basis: list[dict] | None = None,
+    drop: dict[tuple[str, str], str] | None = None,
+) -> str:
+    """The report; with `no_basis` (and its `drop`), #785's line without changes of basis."""
     pooled_all = RR.rolling(RR.load_results(conn, build_id), "pooled")
     results = [item_result(i, pooled_all, scaled) for i in ITEMS]
     lines = [
@@ -361,6 +390,14 @@ def render(conn: sqlite3.Connection, build_id: str, scaled: list[dict]) -> str:
             "",
         ]
     lines += _diagnostics(scaled)
+    scaled_common = []
+    for item in ITEMS:
+        scaled_common += common(
+            [r for r in pooled_all if r["item"] == item], [r for r in scaled if r["item"] == item]
+        )[1]
+    lines += miss_section(scaled_common)
+    if no_basis is not None:
+        lines += basis_section(scaled, no_basis, drop or {})
     return "\n".join(lines) + "\n"
 
 
@@ -413,3 +450,275 @@ def _diagnostics(scaled: list[dict]) -> list[str]:
                     f"| {t} | {item} | " + " | ".join(f"{c[1]} of {c[0]}" for c in cells) + " |"
                 )
     return lines + [""]
+
+
+# -- where a company's scaled range misses (#785 item 1) ----------------------------------------
+
+NO_BASIS = "scaled_no_basis"
+NARROW = RR.COMPANY_BAND[0]  # below this, a company-item gets the horizon and quarter tables
+ONE_SIDED_MIN_QUARTERS = 3
+ONE_SIDED_SHARE = 0.75  # of a year's quarters with mean z of one sign
+ONE_SIDED_BIAS = 1.0
+TOO_SMALL_SPREAD = 1.5
+
+
+def standardised(r: dict) -> float | None:
+    """The row's own miss over the target's floored scale on the forecast date (the
+    standardised residual); None without a scale or a reported actual."""
+    if r["status"] != "ok" or r["scale"] is None:
+        return None
+    if r["item"] == "revenue":
+        e = fm.log_ratio(r["actual"], r["forecast"])
+    else:
+        e = fm.margin_error(r["actual"], r["forecast"], r["actual_revenue"])
+    return e / r["scale"].value
+
+
+@dataclass(frozen=True)
+class Profile:
+    """How a group of scored rows sat against their scaled ranges."""
+
+    rows: int
+    quarters: int
+    inside: int
+    below: int
+    above: int
+    bias: float  # median z
+    spread: float  # median |z − median z|
+    positive_quarters: float  # share of distinct quarters whose mean z is above 0
+
+    @property
+    def coverage(self) -> float:
+        return self.inside / self.rows
+
+    @property
+    def one_sided(self) -> bool:
+        side = max(self.positive_quarters, 1 - self.positive_quarters)
+        return (
+            self.quarters >= ONE_SIDED_MIN_QUARTERS
+            and side >= ONE_SIDED_SHARE
+            and abs(self.bias) > ONE_SIDED_BIAS
+        )
+
+    @property
+    def too_small(self) -> bool:
+        return self.quarters >= ONE_SIDED_MIN_QUARTERS and self.spread > TOO_SMALL_SPREAD
+
+
+def _quarter(r: dict) -> tuple[str, str]:
+    return (r["origin_ticker"], r["period"])
+
+
+def profile(rows: list[dict]) -> Profile | None:
+    """Rows, distinct quarters, inside, below, above, bias, spread and the share of quarters
+    leaning up, over the rows with a range, an actual and a scale; None when there are none."""
+    rs = [(r, z) for r in RR.scored(rows) if (z := standardised(r)) is not None]
+    if not rs:
+        return None
+    zs = [z for _, z in rs]
+    by_q: dict[tuple, list[float]] = defaultdict(list)
+    for r, z in rs:
+        by_q[_quarter(r)].append(z)
+    c = RR.cover([r for r, _ in rs])
+    bias = statistics.median(zs)
+    return Profile(
+        len(rs), len(by_q), c.inside, c.below, c.above, bias,
+        statistics.median(abs(z - bias) for z in zs),
+        sum(statistics.fmean(v) > 0 for v in by_q.values()) / len(by_q),
+    )  # fmt: skip
+
+
+def _year(r: dict) -> str:
+    return r["period_end"][:4]
+
+
+def _horizon(r: dict) -> str:
+    return f"h{r['horizon']}"
+
+
+def _fiscal_quarter(r: dict) -> str:
+    return r["period"][-2:]
+
+
+def profiles(rows: list[dict], key) -> dict[str, Profile]:
+    """`profile` per group of `key`, groups in order, empty groups left out."""
+    groups: dict[str, list[dict]] = defaultdict(list)
+    for r in rows:
+        groups[key(r)].append(r)
+    out = {k: profile(v) for k, v in sorted(groups.items())}
+    return {k: v for k, v in out.items() if v is not None}
+
+
+def reading(by_year: dict[str, Profile]) -> str:
+    """The years that are one-sided or whose misses outgrew the scale, and how many of the
+    company's rows outside the range they hold."""
+    marked = {y: p for y, p in by_year.items() if p.one_sided or p.too_small}
+    outside = sum(p.below + p.above for p in by_year.values())
+    if not marked:
+        return "no year is one-sided or outgrew its scale"
+    parts = []
+    for y, p in marked.items():
+        why = []
+        if p.one_sided:
+            why.append("one-sided, " + ("above" if p.bias > 0 else "below"))
+        if p.too_small:
+            why.append("misses outgrew the scale")
+        parts.append(f"{y} ({'; '.join(why)})")
+    held = sum(p.below + p.above for p in marked.values())
+    if not outside:
+        return f"{', '.join(parts)}, but no row is outside the range"
+    return f"{', '.join(parts)}: {held} of its {outside} rows outside the range"
+
+
+PROFILE_HEAD = [
+    "| Group | Rows | Quarters | Coverage | Below p10 | Above p90 | Bias (median z) "
+    "| Spread | Quarters leaning up |",
+    "|---|---|---|---|---|---|---|---|---|",
+]
+
+
+def _profile_line(name: str, p: Profile) -> str:
+    return (
+        f"| {name} | {p.rows} | {p.quarters} | {_pct(p.coverage)} | {p.below} | {p.above} "
+        f"| {p.bias:+.2f} | {p.spread:.2f} | {_pct(p.positive_quarters)} |"
+    )
+
+
+def miss_section(scaled_common: list[dict]) -> list[str]:
+    """The report's section on where each company's scaled range misses, on common rows."""
+    lines = [
+        "## Where the scaled range misses",
+        "",
+        "z is each quarter's own miss over the company's typical miss on the forecast date "
+        "(after its floor). Bias is the median z; spread is the median distance of z from it "
+        "(1 means the scale matched what followed). A year is one-sided when at least "
+        f"{ONE_SIDED_SHARE:.0%} of its quarters (at least {ONE_SIDED_MIN_QUARTERS}) lean one way "
+        f"and |bias| > {ONE_SIDED_BIAS:g}; its misses outgrew the scale when spread > "
+        f"{TOO_SMALL_SPREAD:g}. These describe; they decide nothing.",
+        "",
+    ]
+    for item in ITEMS:
+        rows = [r for r in scaled_common if r["item"] == item]
+        by_t = RR.group(rows, RR._ticker)
+        lines += [f"### {item}: by year", "", *PROFILE_HEAD]
+        readings = []
+        for t in sorted(by_t):
+            by_year = profiles(by_t[t], _year)
+            lines += [_profile_line(f"{t} {y}", p) for y, p in by_year.items()]
+            readings.append(f"- {t}: {reading(by_year)}.")
+        lines += ["", *readings, ""]
+        for t in sorted(by_t):
+            whole = profile(by_t[t])
+            if whole is None or whole.coverage >= NARROW:
+                continue
+            lines += [f"### {item}, {t}: by horizon and fiscal quarter", "", *PROFILE_HEAD]
+            lines += [_profile_line(k, p) for k, p in profiles(by_t[t], _horizon).items()]
+            lines += [_profile_line(k, p) for k, p in profiles(by_t[t], _fiscal_quarter).items()]
+            lines += [""]
+    return lines
+
+
+# -- the scaled range without changes of basis (#785 item 4) -------------------------------------
+
+
+def basis_pairs(
+    conn: sqlite3.Connection, tickers: list[str], on: date
+) -> dict[tuple[str, str], str]:
+    """(origin, period) → ticker of every pair whose revenue or EBIT quarter is a change of
+    basis, with the filings public by `on` (`run_ranges.basis_flags`, `restated_basis`)."""
+    from domains.evaluation.run_ranges import basis_flags
+
+    return {(o, p): t for t in tickers for o, p, _ in basis_flags(conn, t, on)}
+
+
+def no_basis_rows(conn: sqlite3.Connection, build_id: str, n: int = DEFAULT_SAMPLES):
+    """The flagged pairs and the scaled rows rebuilt without them."""
+    build = conn.execute("SELECT * FROM range_builds WHERE build_id = ?", (build_id,)).fetchone()
+    if build is None:
+        raise R.RangeError(f"no range build {build_id!r}")
+    tickers = [r[0] for r in conn.execute(
+        "SELECT DISTINCT ticker FROM forecast_origins ORDER BY ticker")]  # fmt: skip
+    drop = basis_pairs(conn, tickers, date.fromisoformat(build["actuals_as_of"]))
+    return drop, scaled_rolling_rows(conn, build_id, n, drop=drop, pool=NO_BASIS)
+
+
+def basis_section(
+    scaled: list[dict], no_basis: list[dict], drop: dict[tuple[str, str], str]
+) -> list[str]:
+    """The report's section comparing the scaled range with and without the flagged pairs
+    (`drop`, (origin, period) → ticker), on the quarters both have."""
+    names = (POOL, NO_BASIS)
+    results = [item_result(i, scaled, no_basis, names) for i in ITEMS]
+    lines = [
+        "## Information only: the scaled range without changes of basis",
+        "",
+        "Pairs whose revenue or EBIT quarter was a change of reporting basis "
+        "(`restated_basis`) are left out of every scale and pool; nothing is decided by it. "
+        "Scored quarters that are themselves changes of basis stay scored; coverage per company "
+        "is also given without them.",
+        "",
+        "| Item | Common quarters | Verdict, scaled | ... without | Companies in 65–95%, scaled "
+        "| ... without | Mean interval score, scaled | ... without |",
+        "|---|---|---|---|---|---|---|---|",
+    ]
+    for x in results:
+        lines.append(
+            f"| {x.item} | {x.quarters} | {x.verdict[POOL]} | {x.verdict[NO_BASIS]} "
+            f"| {x.in_band[POOL]} | {x.in_band[NO_BASIS]} | {_num(x.mean_score[POOL])} "
+            f"| {_num(x.mean_score[NO_BASIS])} |"
+        )
+
+    def flagged_row(r: dict) -> bool:
+        return (r["subject_id"], r["period"]) in drop
+
+    for item in ITEMS:
+        a, b = common(
+            [r for r in scaled if r["item"] == item], [r for r in no_basis if r["item"] == item]
+        )
+        ga, gb = RR.group(a, RR._ticker), RR.group(b, RR._ticker)
+        lines += [
+            "",
+            f"### {item}: by company",
+            "",
+            "| Company | Quarters | Coverage, scaled | ... without | Flagged scored quarters "
+            "| Coverage on the rest, scaled | ... without |",
+            "|---|---|---|---|---|---|---|",
+        ]
+        for t in sorted(ga):
+            ra = [r for r in ga[t] if not flagged_row(r)]
+            rb = [r for r in gb[t] if not flagged_row(r)]
+            lines.append(
+                f"| {t} | {len(ga[t])} | {_pct(RR.cover(ga[t]).share)} "
+                f"| {_pct(RR.cover(gb[t]).share)} | {len(ga[t]) - len(ra)} "
+                f"| {_pct(RR.cover(ra).share)} | {_pct(RR.cover(rb).share)} |"
+            )
+    periods: dict[str, set[str]] = defaultdict(set)
+    counts: dict[str, int] = defaultdict(int)
+    for (_, p), t in drop.items():
+        periods[t].add(p)
+        counts[t] += 1
+    lines += ["", "Flagged pairs and their quarters:", ""]
+    lines += [
+        f"- {t}: {counts[t]} pairs; " + ", ".join(sorted(periods[t])) for t in sorted(periods)
+    ] or ["- none"]
+    lines += ["", "Rescaled pairs beyond three typical misses, scaled → without:", ""]
+    ta, tb = _tails(scaled), _tails(no_basis)
+    lines += [
+        f"- {t}: {_pct(_share(ta.get(t)))} → {_pct(_share(tb.get(t)))}"
+        for t in sorted(set(ta) | set(tb))
+    ]
+    return lines + [""]
+
+
+def _tails(rows: list[dict]) -> dict[str, list[int]]:
+    tail: dict[str, list[int]] = defaultdict(lambda: [0, 0])
+    for r in rows:
+        if r["item"] == "revenue":
+            for t, (n, z) in r["tail"].items():
+                tail[t][0] += n
+                tail[t][1] += z
+    return dict(tail)
+
+
+def _share(c: list[int] | None) -> float | None:
+    return c[1] / c[0] if c and c[0] else None
