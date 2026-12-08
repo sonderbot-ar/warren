@@ -229,10 +229,11 @@ def cmd_ranges_scaled_test(args: argparse.Namespace) -> int:
         try:
             build_id = args.build or scaled_ranges.latest_build(conn)
             rows = scaled_ranges.scaled_rolling_rows(conn, build_id)
+            drop, no_basis = scaled_ranges.no_basis_rows(conn, build_id)
         except ranges.RangeError as e:
             print(f"error: {e}", file=sys.stderr)
             return 1
-        text = scaled_ranges.render(conn, build_id, rows)
+        text = scaled_ranges.render(conn, build_id, rows, no_basis, drop)
     path = PROJECT_ROOT / "data" / "reports" / "eval" / f"{build_id}_scaled.md"
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(text, encoding="utf-8")

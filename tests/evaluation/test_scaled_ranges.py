@@ -178,3 +178,145 @@ def test_item_result_scores_both_on_common_quarters():
     # pooled: widths 2 and 2, the second missed by 3 → (2 + 2 + 10·3) / 100 / 2
     assert x.mean_score["pooled"] == pytest.approx((2 + 2 + 30) / 100 / 2)
     assert x.mean_score["scaled"] == pytest.approx((1 + 2) / 100 / 2)
+
+
+# -- where a company's scaled range misses (#785 item 1) ----------------------------------------
+
+
+def zrow(ticker, period, z, item="revenue", scale=0.1, h=1, end="2023-03-31", sid=None):
+    """A scored row whose own miss is z typical misses (scale after its floor)."""
+    sc = S.Scale(scale, scale, 12, 8)
+    if item == "revenue":
+        forecast, actual = 100.0, 100.0 * float(np.exp(z * scale))
+    else:
+        forecast, actual = 10.0, 10.0 + z * scale * 100.0
+    return {"subject_id": sid or f"{ticker}_{period}_{h}", "origin_ticker": ticker,
+            "item": item, "horizon": h, "period": period, "period_end": end,
+            "forecast": forecast, "actual": actual, "actual_revenue": 100.0, "p10": -1e9,
+            "p90": 1e9, "status": "ok", "scale": sc}  # fmt: skip
+
+
+def test_z_is_the_rows_own_miss_over_its_floored_scale():
+    assert S.standardised(zrow("A", "FY2023Q1", 2.5)) == pytest.approx(2.5)
+    assert S.standardised(zrow("A", "FY2023Q1", -1.5, item="ebit", scale=0.02)) == pytest.approx(
+        -1.5
+    )
+    floored = zrow("A", "FY2023Q1", 1.0, scale=0.01)
+    floored["scale"] = S.Scale(0.01, 0.002, 12, 8)  # the range used the floor, so z does too
+    assert S.standardised(floored) == pytest.approx(1.0)
+    assert S.standardised({**zrow("A", "FY2023Q1", 1.0), "scale": None}) is None
+    assert S.standardised({**zrow("A", "FY2023Q1", 1.0), "status": "missing"}) is None
+
+
+def test_bias_and_spread_are_read_apart():
+    rows = [zrow("A", f"FY2023Q{q}", 2.0, h=h) for q in range(1, 5) for h in (1, 2)]
+    p = S.profile(rows)
+    assert p.bias == pytest.approx(2.0) and p.spread == pytest.approx(0.0, abs=1e-12)
+    assert p.one_sided and not p.too_small
+    wide = [zrow("A", f"FY2023Q{q}", z) for q, z in zip(range(1, 5), (-3, -2, 2, 3), strict=True)]
+    w = S.profile(wide)
+    assert w.bias == pytest.approx(0.0) and w.spread == pytest.approx(2.5)
+    assert w.too_small and not w.one_sided
+
+
+def test_the_one_sided_share_counts_quarters_not_rows():
+    rows = [zrow("A", "FY2023Q1", 3.0, sid=f"o{i}") for i in range(10)]
+    rows += [zrow("A", "FY2023Q2", -0.5), zrow("A", "FY2023Q3", -0.5)]
+    p = S.profile(rows)
+    assert (p.rows, p.quarters) == (12, 3)
+    assert p.positive_quarters == pytest.approx(1 / 3)
+    assert not p.one_sided  # ten rows up, but one quarter of three
+
+
+def test_the_cut_offs_and_too_few_quarters():
+    two = [zrow("A", "FY2023Q1", 4.0), zrow("A", "FY2023Q2", -4.0)]
+    assert not S.profile(two).one_sided and not S.profile(two).too_small
+    just = [zrow("A", f"FY2023Q{q}", 0.99) for q in range(1, 4)]  # |bias| must exceed 1
+    assert not S.profile(just).one_sided
+    more = [zrow("A", f"FY2023Q{q}", 1.01) for q in range(1, 4)]
+    assert S.profile(more).one_sided
+
+
+def test_below_and_above_and_rows_without_a_scale_are_skipped():
+    rows = [zrow("A", f"FY2023Q{q}", 1.0) for q in range(1, 4)]
+    rows[0] = {**rows[0], "p10": 200.0, "p90": 300.0}  # actual below
+    rows[1] = {**rows[1], "p10": 0.0, "p90": 50.0}  # actual above
+    rows.append({**zrow("A", "FY2023Q4", 9.0), "scale": None})
+    rows.append({**zrow("A", "FY2024Q1", 9.0), "status": "no_history"})
+    p = S.profile(rows)
+    assert (p.rows, p.inside, p.below, p.above) == (3, 1, 1, 1)
+    assert S.profile([rows[-1]]) is None
+
+
+def test_profiles_by_year_and_the_reading():
+    rows = [zrow("A", f"FY2021Q{q}", 3.0, end=f"2021-0{q * 2}-30") for q in range(1, 5)]
+    rows += [zrow("A", f"FY2022Q{q}", 0.1 * q, end=f"2022-0{q * 2}-30") for q in range(1, 5)]
+    for r in rows[:3]:
+        r["p90"] = 50.0  # three 2021 rows above the range
+    by_year = S.profiles(rows, S._year)
+    assert list(by_year) == ["2021", "2022"]
+    assert by_year["2021"].one_sided and not by_year["2022"].one_sided
+    assert S.reading(by_year) == "2021 (one-sided, above): 3 of its 3 rows outside the range"
+    assert S.reading({"2022": by_year["2022"]}) == "no year is one-sided or outgrew its scale"
+
+
+def test_horizon_and_quarter_tables_only_for_a_too_narrow_company():
+    narrow = [{**zrow("A", f"FY2023Q{q}", 3.0, h=h), "p90": 50.0}
+              for q in range(1, 5) for h in (1, 2)]  # fmt: skip
+    fine = [zrow("B", f"FY2023Q{q}", 0.5) for q in range(1, 5)]
+    text = "\n".join(S.miss_section(narrow + fine))
+    assert "### revenue, A: by horizon and fiscal quarter" in text
+    assert "### revenue, B: by horizon" not in text
+    assert "| h2 | 4 | 4 |" in text and "| Q3 | 2 | 1 |" in text
+
+
+# -- the scaled range without changes of basis (#785 item 4) -------------------------------------
+
+
+def test_a_flagged_pair_leaves_for_both_items_and_order_is_kept():
+    pairs = book("AAA", [0.05] * 4)
+    kept = S.without(pairs, {("AAA_1", "P1")})
+    assert [p.origin_id for p in kept] == ["AAA_0", "AAA_2", "AAA_3"]
+    assert S.without(pairs, ()) == pairs
+    assert S.without(pairs, {("AAA_1", "P2")}) == pairs  # the period must match too
+
+
+def test_dropping_flagged_pairs_changes_the_scale_and_can_remove_it():
+    flagged = book("AAA", [0.05] * 12) + [pair("AAA", 50 + i, 0.9, 0.9) for i in range(12)]
+    drop = {(p.origin_id, p.period) for p in flagged if p.revenue == 0.9}
+    others = book("BBB", [0.05] * 12)
+    before = S.scales(flagged + others)["AAA"]["revenue"].value
+    after = S.scales(S.without(flagged + others, drop))["AAA"]["revenue"].value
+    assert before == pytest.approx(0.475) and after == pytest.approx(0.05)
+    few = book("CCC", [0.05] * 12)
+    gone = S.without(few, {(p.origin_id, p.period) for p in few[:1]})
+    assert S.scales(gone)["CCC"]["revenue"] is None  # 11 pairs: below the minimum
+
+
+def test_no_flags_give_the_scaled_rows_to_the_bit():
+    rng = np.random.default_rng(5)
+    pairs = book("AAA", list(rng.normal(0, 0.05, 12))) + book("BBB", list(rng.normal(0, 0.2, 12)))
+    pairs = [R.ErrorPair(p.origin_id, p.ticker, 1, p.period, p.filed_at, float(p.revenue),
+                         float(p.ebit)) for p in pairs]  # fmt: skip
+    a = S.scaled_ranges(samples(n=800), pairs, ON, "AAA", 9, 800)[1]
+    b = S.scaled_ranges(samples(n=800), S.without(pairs, set()), ON, "AAA", 9, 800)[1]
+    assert a.range == b.range and a.target == b.target
+
+
+def brow(sid, ticker, period, inside, item="revenue", tail=None):
+    r = row(sid, ticker, 1.0, 0.0 if inside else 5.0, 2.0 if inside else 6.0, item=item)
+    return {**r, "period": period, "tail": tail or {}}
+
+
+def test_the_basis_section_gives_coverage_with_and_without_flagged_scored_rows():
+    scaled, without_ = [], []
+    for item in S.ITEMS:
+        for i in range(4):
+            tail = {"A": [10, 3]} if item == "revenue" else {}
+            scaled.append(brow(f"A_{i}", "A", f"P{i}", True, item, tail))
+            without_.append(brow(f"A_{i}", "A", f"P{i}", i != 0, item, {"A": [8, 1]}))
+    drop = {("A_0", "P0"): "A", ("A_x", "P9"): "A"}
+    text = "\n".join(S.basis_section(scaled, without_, drop))
+    assert "| A | 4 | 100.0% | 75.0% | 1 | 100.0% | 100.0% |" in text
+    assert "- A: 2 pairs; P0, P9" in text
+    assert "- A: 30.0% → 12.5%" in text
