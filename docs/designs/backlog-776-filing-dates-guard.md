@@ -50,6 +50,10 @@ New `tests/fundamentals/test_filing_dates_callers.py`, an `ast` walk over every 
 - **Explainer**: thirteen points, taken or answered. (1) "on `main`" added to Problem 1. (2) The test now checks all five carriers, `math_engine._meaning_notes` included. (3, 4) Every assignment to `.filed_at` is checked (tuples, annotated, augmented), and a bad one is a problem even when nothing reads it; found and fixed on the way: `harness.py:368`'s `at_filing[actual.filed_at] = ...` is a subscript, not an attribute assignment. (5) `FilingDates(...)` is no longer a maker, since it takes any dict. (6, 7, 8, 9) What the scan does not see is now listed in Step 2. (10) The file set is `tests/shared_kernel/test_calendar._source_files`, as stated. (11) Positions come from `inspect` for the five, from the AST for carriers; stated. (12) The Step 1 query leaves out rows with no date, as `filing_dates` does. (13) Not a gap: read by the author.
 - Analyst and professor not run: tests only; no number, method or output changes.
 
+## PR review (dec.08.2026)
+
+- **Gatekeeper: GO.** 722 fundamentals tests and the full suite (3811 passed, 10 skipped) green, ruff clean; in a scratch copy the scan caught six mutations of real callers (`dict(...)` and `{**...}` copies, `{}`, a left-out argument, `None`, `.rows` in place of `.filed_at`), and the new equality check caught three mutations of `filing_dates` that `main`'s check let through. Ideas: (1) the scan's docstring still named `FilingDates` as a maker: fixed on the branch. (2) The Step 1 check repeats `filing_dates`'s query, so a change to both would not show; not taken: the same test also checks the two filings' known date (`every[LOW] == every[HIGH] == D`), and the query is the pre-#765 one on purpose. (3) `reported._Filings` reads `filing_dates` without `as_of`: answered in #765's design (*Step 1*, point-in-time): only accessions of the query's own facts, all public by its date, are looked up.
+
 ## Product impact
 
 None. Tests only: no code, output, field, code or text is added, renamed or removed; no brief question is served, changed or broken; no stored number changes.
