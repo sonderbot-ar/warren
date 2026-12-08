@@ -79,6 +79,7 @@ def test_migration_0009_applies_to_an_existing_database(tmp_path, db_path):
             23,
             24,
             25,
+            26,
         ]
         tables = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}
         assert {"news_files", "articles", "article_sightings", "events", "sightings_fts"} <= tables
@@ -329,6 +330,7 @@ def test_migration_0011_keeps_news_rows_and_accepts_fetch_error(tmp_path, db_pat
             23,
             24,
             25,
+            26,
         ]
         assert conn.execute("SELECT * FROM news_files ORDER BY file_url").fetchall() == before
         assert conn.execute("SELECT COUNT(*) FROM article_sightings").fetchone()[0] == 1

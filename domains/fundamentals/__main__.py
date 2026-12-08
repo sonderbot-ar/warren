@@ -8,6 +8,7 @@
     python -m domains.fundamentals revenue-parts show --ticker AAPL [--period FY2025|FY2025Q3]
         [--as-of D] [--years 5] [--json]
     python -m domains.fundamentals revenue-parts halves [--as-of YYYY-MM-DD] [--json]
+    python -m domains.fundamentals revenue-parts filings [--backfill] [--json]
 
 `report` writes data/reports/quality/<TICKER>.md and exits 1 if any gap is unexplained.
 """
@@ -25,7 +26,9 @@ from domains.fundamentals.ingest import crowded_openings, ingest_company
 from domains.fundamentals.quality import build_report
 from domains.fundamentals.revenue_parts import (
     RevenuePartsError,
+    backfill_filings,
     load_file,
+    period_checks,
     revenue_parts,
     revenue_parts_series,
     unpaired_flat_halves,
@@ -237,6 +240,33 @@ def cmd_revenue_parts_halves(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_revenue_parts_filings(args: argparse.Namespace) -> int:
+    """Each filing's SEC period against its facts (#719 item 2); `--backfill` first fills the
+    periods from the cached files, no download. A list, never an error."""
+    with get_db_connection() as conn:
+        apply_migrations(conn)
+        missing_files = backfill_filings(conn) if args.backfill else []
+        stored = conn.execute("SELECT COUNT(*) FROM revenue_part_filings").fetchone()[0]
+        checks = period_checks(conn)
+    if args.json:
+        print(json.dumps({"stored": stored, "uncached_files": missing_files, **checks}, indent=2))
+        return 0
+    for name in missing_files:
+        print(f"no cached copy of {name}: its filings were not filled")
+    for key, label in (
+        ("differs", "SEC period differs from the latest period_end"),
+        ("missing", "no stored SEC period"),
+        ("not_month_end", "SEC period not a month end"),
+    ):
+        for f in checks[key]:
+            print(f"{label}: {f['cik']} {f['form']} {f['accession_no']} filed {f['filed_at']}")
+    print(
+        f"{stored} filings stored; {len(checks['differs'])} differ, "
+        f"{len(checks['missing'])} missing, {len(checks['not_month_end'])} not a month end"
+    )
+    return 0
+
+
 def build_parser() -> argparse.ArgumentParser:
     """The whole command line, built without parsing anything (tests read it, #744)."""
     parser = argparse.ArgumentParser(prog="python -m domains.fundamentals")
@@ -275,6 +305,10 @@ def build_parser() -> argparse.ArgumentParser:
     )
     halves.add_argument("--json", action="store_true")
     halves.set_defaults(func=cmd_revenue_parts_halves)
+    filings = actions.add_parser("filings", help="each filing's SEC period, checked (#719)")
+    filings.add_argument("--backfill", action="store_true", help="fill periods from the cache")
+    filings.add_argument("--json", action="store_true")
+    filings.set_defaults(func=cmd_revenue_parts_filings)
     return parser
 
 
