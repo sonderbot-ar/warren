@@ -68,3 +68,44 @@ dec.08.2026, on the first draft. Explainer: 14 gaps, taken (z uses the floored s
 ## Product impact
 
 None: no stored row, field, code or text the app reads is added, renamed or removed, and no number on any screen changes. It bears on brief Q3 and Q6 (how sure the forecast is, and how Warren's ranges have done) through #785: what it finds about Apple and about changes of basis is what the front-end team needs to know before a scaled range is shown and explained.
+
+## Results
+
+dec.08.2026, on the dec.08 snapshot (schema 26), build `ranges_2026-11-25_1` (`ranges reproduce` OK first: 5,496 misses, 15,664 ranges). `python -m domains.evaluation ranges scaled-test` now takes about 12 s and writes both new sections into `data/reports/eval/ranges_2026-11-25_1_scaled.md` (not in git; the figures below are copied from it). #125's verdict tables are unchanged.
+
+**Point in time.** For all eight companies, the flags read at each year end from 2019 to 2025 equal the final flags restricted to pairs filed by then: 56 checks, no difference (`basis_flags` recomputed at each date; about 23 s).
+
+### Why Apple's revenue range is too narrow
+
+Not a lagging scale and not a season: **Apple's forecast ran one way for years at a time, and a range centred on the forecast cannot cover a streak once the scale is small.**
+
+| Apple revenue | Rows | Quarters | Coverage | Below p10 | Above p90 | Bias (median z) | Spread |
+|---|---|---|---|---|---|---|---|
+| 2021 | 18 | 4 | 33.3% | 0 | 12 | +3.49 | 1.87 |
+| 2022 | 43 | 4 | 48.8% | 22 | 0 | −1.77 | 1.22 |
+| 2023 | 51 | 4 | 7.8% | 47 | 0 | −2.58 | 0.31 |
+| 2024 | 46 | 4 | 73.9% | 12 | 0 | −0.65 | 0.16 |
+| 2025 | 47 | 4 | 100.0% | 0 | 0 | +0.62 | 0.33 |
+| 2026 | 23 | 2 | 100.0% | 0 | 0 | +1.83 | 0.08 |
+
+- 2021, 2022 and 2023 are one-sided (every quarter leaning the same way) and hold **81 of Apple's 93 rows outside the range**. In 2021 actual revenue beat the forecast; in 2022 and 2023 it fell short every quarter.
+- The worst year, 2023 (8% covered), has a spread of 0.31: the misses were *smaller* than Apple's typical miss around their centre, but all on one side. A faster or larger scale would not fix that; only 2021's spread (1.87) is above the 1.5 line.
+- By horizon, coverage falls from 62% (one quarter ahead) to 54% (four ahead), with the bias growing (−0.38 to −0.64): a streak compounds over the horizon. By fiscal quarter it is even (53% to 65%), so it is not Apple's holiday quarter.
+- The pooled range covered Apple (84.6%) only because it was wide for everyone.
+
+Other companies show the same pattern in their bad years: Microsoft revenue 2021 (above) and 2023 (below), J&J 2021 (above), Exxon 2021 (above, 15 of its 15 rows outside), Caterpillar EBIT 2023 (above, 22 of 25). Two years are spread, not bias: Walmart revenue 2022 (spread 2.32, misses both ways; 30 of its 48 rows outside) and J&J revenue 2023 (2.42, the Kenvue separation). So what #785 item 5 must settle is mostly **bias that persists**, not the speed of the scale; the faster-scale alternative is not supported by this table.
+
+### The scaled range without changes of basis
+
+Flagged pairs: J&J 46 (FY2023Q3 to FY2024Q2, after Kenvue), Coca-Cola 34 (FY2019Q2 to FY2020Q1), Exxon 43 (FY2019Q3 to FY2020Q2), P&G 6 (FY2019Q3, Q4); none for Apple, Caterpillar, Microsoft or Walmart. On the 1,787 quarters both have (95 fewer than #125's common set, because some early quarters lose their scale without the flagged pairs):
+
+| Item | Verdict, scaled → without | Companies in 65–95% | Mean interval score |
+|---|---|---|---|
+| Revenue | met on average → met on average | 4 → 5 | 0.569 → 0.593 |
+| EBIT | failed: too wide → failed: too wide | 6 → 6 | 0.270 → 0.279 |
+
+**Leaving them out makes the range worse, not better.** Both interval scores rise. Coca-Cola loses most: its revenue coverage falls from 99.0% to 89.1% and EBIT from 84.6% to 76.6%, because its own 2019 recast misses were part of its typical miss, and its share of pairs beyond three typical misses rises from 11.3% to 16.2%. J&J's tails shrink (28.9% → 22.3%), but its coverage barely moves (revenue 75.0% → 74.6%). What does move J&J is scoring: on its 194 quarters that are not themselves changes of basis, its revenue coverage is 90.2%; its 46 flagged scored quarters are where it misses. That is a scoring question (like for like across a recast, #265), not a pool question. P&G's tails barely move (25.8% → 24.8%), as the review's correction predicted.
+
+### What follows
+
+Nothing changes in the app or in stored ranges. For #785: item 1 is answered (streaks of one-sided misses; the next step is whether a shown range should say "the forecast has missed one way for N quarters", a front-end question), item 4 is answered (do not drop changes of basis from the pool; score like for like instead, #265). Items 2, 3, 5 and the early-quarter fallback stay open.
