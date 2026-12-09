@@ -12,7 +12,7 @@ With `scaled=True` (backlog #785 item 5), a third band per quarter, the pooled m
 the run's company (#125), falling back to the pooled band while the company has no scale, with
 its track record beside M9's.
 Designs: docs/designs/backlog-144-run-ranges.md, docs/designs/backlog-167-shocked-range.md,
-docs/designs/backlog-785-scaled-on-runs.md.
+docs/designs/backlog-785-scaled-on-runs.md, docs/designs/backlog-785-streak.md (the streak note).
 """
 
 import json
@@ -33,9 +33,11 @@ from domains.analysis.montecarlo import (
 )
 from domains.analysis.reported import Coded
 from domains.analysis.runs import load_assumptions, load_outputs
+from domains.analysis.text import Lesson
 from domains.evaluation import ranges as R
 from domains.evaluation import ranges_report as RR
 from domains.evaluation import scaled_ranges as S
+from domains.evaluation import streak as ST
 from domains.evaluation.harness import EvaluationError
 from domains.evaluation.ranges_report import cover
 
@@ -240,6 +242,60 @@ SCALED_METHOD = "rescaled_misses"
 VERY_WIDE = 0.5  # revenue p10–p90 width over the centre (backlog #785, fixed before results)
 TYPICAL_UNIT = {"revenue": "share_of_forecast", "ebit": "margin_fraction"}
 UNIT = {"revenue": "log_ratio", "ebit": "margin_fraction"}
+
+
+RANGE_GROUPS = {"range": "How far to trust the range"}
+_RANGE_RULE = "Warren's own rule, fixed before results"
+_CHRISTOFFERSEN = (
+    "Christoffersen (1998), Evaluating interval forecasts, International Economic Review"
+)
+# Why each scaled-range code matters, for a student (backlog #796 item 1, #785 part 2a). Each
+# rests on a Warren threshold, so `warren_rule` is always set and the app can say "Criterio
+# propio de Warren" from data. Floats are fractions, as in the run-warning lessons.
+RANGE_LESSONS = {
+    "scale_not_yet": Lesson(
+        "range",
+        "Warren resizes the range to this company only once it has at least {min_own_pairs} "
+        "past forecasts of its own, on at least {min_own_quarters} different quarters. Until "
+        "then the range uses every company's misses unresized, and may be wider or narrower "
+        "than this company needs.",
+        {"min_own_pairs": S.MIN_OWN_PAIRS, "min_own_quarters": S.MIN_OWN_QUARTERS},
+        None,
+        f"{_RANGE_RULE}: the own-pool minimum of M9 and #125 (domains/evaluation/scaled_ranges.py)",
+    ),
+    "scale_at_floor": Lesson(
+        "range",
+        "This company's past misses are so small that Warren sizes the range by a minimum: "
+        "about {revenue_floor}% of revenue (0.01 log points) and {ebit_floor} margin points of "
+        "EBIT. A range with almost no width would look like certainty, and no forecast is "
+        "that exact.",
+        {"revenue_floor": S.FLOOR["revenue"], "ebit_floor": S.FLOOR["ebit"]},
+        None,
+        f"{_RANGE_RULE}: the scale floors of #125 (domains/evaluation/scaled_ranges.py)",
+    ),
+    "range_very_wide": Lesson(
+        "range",
+        "The range from p10 to p90 is at least {threshold}% of the forecast revenue itself, so the "
+        "forecast's single number says little: read the range as a measure of uncertainty. Wide "
+        "is not the same as wrong; the company's own track record says how often such ranges "
+        "held the reported figure.",
+        {"threshold": VERY_WIDE},
+        _CHRISTOFFERSEN,
+        f"{_RANGE_RULE}: the very-wide line of #785 (domains/evaluation/run_ranges.py)",
+    ),
+    "forecast_streak": Lesson(
+        "range",
+        "The forecast Warren made one quarter ahead missed in the same direction for at least "
+        "{min_quarters} reported quarters in a row. Misses that keep the same sign suggest the "
+        "forecast is biased for this company for now, and a range built from past misses "
+        "assumes they are not; whether that made the range fall short is measured, and said "
+        "only if it did.",
+        {"min_quarters": ST.MIN_QUARTERS},
+        "Campbell & Ghysels (1995), Federal budget projections: a nonparametric assessment of "
+        f"bias and efficiency, Review of Economics and Statistics; {_CHRISTOFFERSEN}",
+        f"{_RANGE_RULE}: four quarters, a fiscal year (domains/evaluation/streak.py)",
+    ),
+}
 
 
 def typical(item: str, size: float) -> tuple[float, float]:
@@ -683,6 +739,10 @@ def run_ranges(
         notes = [_shocked_note(sim_id), COVERAGE_IS_BASELINE, HORIZONS_POOLED]
     if not coverage:
         notes.append(COVERAGE_SKIPPED)
+    if scaled:  # the streak reads every flag public by the run's date (backlog #785 part 2a)
+        streak_notes = ST.run_notes(conn, ticker, on, flags)
+    else:
+        streak_notes = []
     newest = max((p.filed_at for p in pairs), default=None)
     if newest is not None and on > newest:
         notes.append(_stale(on, newest))
@@ -695,6 +755,7 @@ def run_ranges(
             f"the run was made with code {run['code_version']}; the past misses are those of the "
             f"baseline built with {', '.join(versions)}",
         ))  # fmt: skip
+    notes += streak_notes
     return RunRanges(
         run_id, ticker, on, _currency(conn), basis, sim_id, n, R.pairs_sha256(known),
         max((p.filed_at for p in known), default=None), quarters, cells, notes,

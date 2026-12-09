@@ -1,0 +1,36 @@
+{
+  "errors_sha256": "4a6dc9f654a5abb30a48923396fcf036e2074cc71db50df0e2d0d2b0bf0fc8f9",
+  "items": {
+    "ebit": {
+      "coverage_off": 0.8516228748068007,
+      "coverage_on": 0.8925831202046036,
+      "difference": -0.01943482879454547,
+      "earned": false,
+      "errors_sha256": "4a6dc9f654a5abb30a48923396fcf036e2074cc71db50df0e2d0d2b0bf0fc8f9",
+      "fire_share": 0.3892857142857143,
+      "interval": [
+        -0.059836770697018794,
+        0.020386961784368482
+      ],
+      "measured_to": "2026-11-02",
+      "n_off": 1294,
+      "n_on": 782
+    },
+    "revenue": {
+      "coverage_off": 0.7419642857142857,
+      "coverage_on": 0.895397489539749,
+      "difference": -0.1627590409360289,
+      "earned": false,
+      "errors_sha256": "4a6dc9f654a5abb30a48923396fcf036e2074cc71db50df0e2d0d2b0bf0fc8f9",
+      "fire_share": 0.4625,
+      "interval": [
+        -0.23092204839599537,
+        -0.09034773547357766
+      ],
+      "measured_to": "2026-11-02",
+      "n_off": 1120,
+      "n_on": 956
+    }
+  },
+  "measured_to": "2026-11-02"
+}
