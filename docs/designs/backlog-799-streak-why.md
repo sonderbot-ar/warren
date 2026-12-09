@@ -64,7 +64,22 @@ None on screen and no output added to `run_ranges`: a report only. It informs th
 
 ## Results
 
-(Step 2.)
+dec.09.2026, on the dec.08 snapshot (schema 26, restored; misses filed to 2026-11-02, errors sha256 `4a6dc9f654a5`). `ranges streak-test` first reproduced v0.10.118's stored result exactly (revenue 89.5% / 74.2%, −16.3 points, −23.1 to −9.0; EBIT 89.3% / 85.2%, −1.9). `ranges streak-why` takes 15 s; 2,076 rows per item, 25 calendar-quarter clusters.
+
+**v0.10.118's reason is wrong. The scaled band is wider during a streak, but that is not why it covers better: the pooled band, which never looks at the company's own record, covers better during a streak by the same amount.** Neither verdict is met for either item.
+
+| Item | Q1: scaled width against pooled, on − off | D scaled (off − on) | D pooled (off − on) | Q2: G | Q3: scaled, late − early | Scale explains | Learns late |
+|---|---|---|---|---|---|---|---|
+| Revenue | ×1.18 (×1.10 to ×1.26) | −16.3 pts (−23.1 to −9.0) | −16.6 pts (−22.0 to −10.8) | −0.3 pts (−7.7 to +6.9) | +5.5 pts (−3.9 to +14.8) | no | no |
+| EBIT | ×1.01 (×0.96 to ×1.08) | −1.9 pts (−6.0 to +2.0) | +0.7 pts (−4.2 to +5.6) | +2.7 pts (−2.8 to +8.0) | +1.1 pts (−11.1 to +10.4) | no | no |
+
+- **Q1 holds for revenue:** during a streak the scaled band is about 18% wider, relative to the pooled band, than otherwise. So the scale does widen after one-way misses, as the reason said.
+- **Q2 fails:** the pooled band's within-company gain during a streak (−16.6 points) is the same as the scaled band's (−16.3). Whatever makes streak quarters easier to cover, any band sees it. The same without fallback rows (G −3.7), without Apple (+0.4) and on horizon 1 (+2.1). Per company it differs: for P&G and Walmart the pooled band held every revenue quarter, so their gain is the scale's (G +25.9 and +22.7 points); for Caterpillar the pooled band gained 44 points during streaks and the scaled band only 2.
+- **Q3 is not met on all rows** (+5.5 points, interval crosses zero). On horizon 1 alone, a reading not judged, it is large: the scaled range covered 17.2 points more in a run's fourth or later quarter than in its first three (+9.2 to +25.3), and the pooled band 8.5. This is Christoffersen's (1998) independence question: on the forecast made one quarter ahead, the range's misses do bunch at the start of a run. Over all horizons the bunching is too weak to claim.
+- **Why streak quarters are easier, then, is still not measured.** Two candidates, for a later item if anyone needs it: the misses during a streak may be smaller than the ones that start or end it, or streaks may fall in the years when every company's misses, and so the pooled band, were widest. Neither is tested here.
+- **Caveats.** About 25 clusters: the intervals are a guide (Cameron, Gelbach & Miller 2008). Rows overlap (about 3 origins × 4 horizons score each quarter). 24 revenue and 36 EBIT rows are on a change-of-basis quarter (`k` 0) and left out of Q3.
+
+**What it means.** For the screen: there is still no ground to say the scaled range is weakest when a company's forecasts start to go wrong, except as a horizon-1 reading; no lesson should claim it. For #799 item 1 (a tracking signal or a bias correction): the argument that the scaled range already catches up on its own is weaker than v0.10.118 suggested, because its gain during streaks is not its own. The full report is `data/reports/eval/streak_why_2026-11-02.md` (not committed; rebuilt by the command).
 
 ## Design review
 
