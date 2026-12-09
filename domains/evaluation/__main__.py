@@ -23,7 +23,7 @@ difference.
     python -m domains.evaluation ranges origins [--ticker T ...] [--from D] [--to D]
     python -m domains.evaluation ranges test [--batch EVAL_BATCH] [--guidance PATH]
     python -m domains.evaluation ranges reproduce --build B [--guidance PATH]
-    python -m domains.evaluation ranges run --run-id R [--json]
+    python -m domains.evaluation ranges run --run-id R [--sim-id S] [--scaled] [--json]
     python -m domains.evaluation ranges scaled-test [--build B]
 
 M9 (honest ranges): `origins` runs the baseline on the 1st of every month for every company and
@@ -272,7 +272,7 @@ def cmd_ranges_basis_flags_check(args: argparse.Namespace) -> int:
         )
     print(f"build {build_id}")
     print("\n".join(scaled_ranges.render_check(check)))
-    return 1 if check.differences else 0
+    return 1 if check.failures else 0
 
 
 def cmd_ranges_reproduce(args: argparse.Namespace) -> int:
@@ -338,7 +338,9 @@ def cmd_ranges_run(args: argparse.Namespace) -> int:
     with get_db_connection() as conn:
         apply_migrations(conn)
         try:
-            result = run_ranges.run_ranges(conn, args.run_id, sim_id=args.sim_id)
+            result = run_ranges.run_ranges(
+                conn, args.run_id, sim_id=args.sim_id, scaled=args.scaled
+            )
         except EvaluationError as e:
             print(f"FAILED: {e}")
             return 1
@@ -478,6 +480,11 @@ def build_parser() -> argparse.ArgumentParser:
     rn.add_argument("--run-id", required=True)
     rn.add_argument("--sim-id", help="a simulation of the run: the range on its shocked samples")
     rn.add_argument("--json", action="store_true", help="print JSON for the app")
+    rn.add_argument(
+        "--scaled",
+        action="store_true",
+        help="add the range resized to the company and its track record (#785)",
+    )
     rn.set_defaults(func=cmd_ranges_run)
     tr = commands.add_parser("track-record", help="how well Warren has forecast one company")
     tr.add_argument("--ticker", required=True)

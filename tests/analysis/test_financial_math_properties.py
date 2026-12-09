@@ -5,6 +5,7 @@ that must hold between values, so a change that breaks the economics fails even 
 happens to cover it.
 """
 
+import math
 import sys
 
 import pytest
@@ -397,3 +398,46 @@ def test_rescaling_keeps_the_sign_and_scales_the_size(error, a, b):
 def test_rescaling_refuses_a_scale_that_is_not_positive(a, b):
     with pytest.raises(fm.FinancialMathError):
         fm.rescale_error(0.1, a, b)
+
+
+# -- a miss's size as shares of the forecast, a range's relative width (backlog #785) ----------
+
+size = st.floats(min_value=0.0, max_value=5.0, allow_nan=False)
+
+
+@given(size)
+@example(0.262)
+def test_the_shares_give_back_the_ratio_both_ways(s):
+    up, down = fm.log_ratio_as_shares(s)
+    assert 1 + up == pytest.approx(math.exp(s), rel=1e-12)
+    assert 1 - down == pytest.approx(math.exp(-s), rel=1e-12, abs=1e-300)
+
+
+@given(size)
+def test_the_downward_share_never_exceeds_the_upward_one(s):
+    up, down = fm.log_ratio_as_shares(s)
+    assert 0 <= down <= up and down < 1
+    if s >= 1e-6:  # below that the two agree to the last bit
+        assert down < up
+
+
+def test_exxons_size_reads_as_plus_30_and_minus_23_percent():
+    up, down = fm.log_ratio_as_shares(0.262)
+    assert round(up, 3) == 0.300 and round(down, 3) == 0.230
+
+
+@pytest.mark.parametrize("s", [-0.01, float("nan")])
+def test_a_negative_or_nan_size_is_refused(s):
+    with pytest.raises(fm.FinancialMathError):
+        fm.log_ratio_as_shares(s)
+
+
+@given(st.floats(-1e6, 1e6), st.floats(0, 1e6), st.floats(1e-3, 1e6))
+def test_relative_width_is_width_over_centre(low, extra, centre):
+    assert fm.relative_width(low, low + extra, centre) == pytest.approx(extra / centre)
+
+
+@pytest.mark.parametrize("centre", [0.0, -1.0])
+def test_relative_width_refuses_a_centre_that_is_not_positive(centre):
+    with pytest.raises(fm.FinancialMathError):
+        fm.relative_width(1.0, 2.0, centre)

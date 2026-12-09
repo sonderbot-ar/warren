@@ -534,6 +534,23 @@ def rescale_error(error: Number, from_scale: Number, to_scale: Number) -> Number
     return error * (to_scale / from_scale)
 
 
+def log_ratio_as_shares(size: float) -> tuple[float, float]:
+    """A miss of `size` log points (ln(actual / forecast), M9) as shares of the forecast, upward
+    and downward: (exp(s) − 1, 1 − exp(−s)) (backlog #785). The two differ: 0.262 is +29.9% and
+    −23.0%. Needs a size of zero or more."""
+    if not size >= 0:
+        raise FinancialMathError(f"a miss's size must be zero or more, got {size}")
+    return math.expm1(size), -math.expm1(-size)
+
+
+def relative_width(low: float, high: float, centre: float) -> float:
+    """(high − low) / centre: a range's width as a share of its centre (backlog #785, the
+    very-wide note). Needs a positive centre."""
+    if not centre > 0:
+        raise FinancialMathError(f"a relative width needs a positive centre, got {centre}")
+    return (high - low) / centre
+
+
 # -- the inputs behind an answer (backlog #471) ---------------------------------------------------
 
 
