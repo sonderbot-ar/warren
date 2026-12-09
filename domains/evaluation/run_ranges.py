@@ -276,20 +276,34 @@ def basis_flags(conn: sqlite3.Connection, ticker: str, on: date) -> set[tuple[st
     """This company's origin quarters whose reporting filing recast the year before
     (`hindsight` `restated_basis`, v0.9.7), with the filings public by `on`: (origin, period,
     item)."""
+    return set(basis_flag_dates(conn, ticker, on))
+
+
+def basis_flag_dates(
+    conn: sqlite3.Connection, ticker: str, on: date
+) -> dict[tuple[str, str, str], date]:
+    """`basis_flags` with each flag's own date: the newest filing behind its quarter's revenue
+    and EBIT actuals (the day `hindsight` reads the year-before comparative on), so a check can
+    compare it with the stored `actual_filed_at` (backlog #789)."""
     from domains.evaluation.hindsight import FactReads, against_actuals
 
     reads = FactReads(conn)  # every origin of the company reads the same filings (#252)
-    out = set()
+    out = {}
     for o in conn.execute(
         "SELECT origin_id, run_id FROM forecast_origins WHERE ticker = ? AND status = 'ok' "
         "AND as_of < ? ORDER BY origin_id",
         (ticker, on.isoformat()),
     ).fetchall():
         for q in against_actuals(conn, o["run_id"], on, reads).quarters[:MAX_HORIZON]:
+            days = [_day(f.filed_at) for i in q.items for f in i.filings if f is not None]
             for item in q.items:
                 if item.missing is not None and item.missing.code == "restated_basis":
-                    out.add((o["origin_id"], q.period, item.name))
+                    out[(o["origin_id"], q.period, item.name)] = max(days) if days else None
     return out
+
+
+def _day(d: date | str) -> date:
+    return d if isinstance(d, date) else date.fromisoformat(d)
 
 
 # An origin's baseline range rows depend only on the origin (its date, run and forecasts), every

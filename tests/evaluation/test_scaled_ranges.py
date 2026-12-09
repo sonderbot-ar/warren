@@ -322,3 +322,137 @@ def test_the_basis_section_gives_coverage_with_and_without_flagged_scored_rows()
     assert "| A | 4 | 100.0% | 75.0% | 1 | 100.0% | 100.0% |" in text
     assert "- A: 2 pairs; P0, P9" in text
     assert "- A: 30.0% → 12.5%" in text
+
+
+# -- the year-end and filing-day check of the flags (#789) -------------------------------------
+
+F = date(2021, 6, 30)
+
+
+def flag_db(rows):
+    """An in-memory store with origins and their stored misses: (origin, as_of, period, item,
+    actual_filed_at or None)."""
+    import sqlite3
+
+    conn = sqlite3.connect(":memory:")
+    conn.row_factory = sqlite3.Row
+    conn.execute("CREATE TABLE forecast_origins (origin_id TEXT, ticker TEXT, as_of TEXT)")
+    conn.execute(
+        "CREATE TABLE baseline_errors (origin_id TEXT, period TEXT, item TEXT, "
+        "actual_filed_at TEXT)"
+    )
+    for o, as_of, period, item, filed in rows:
+        seen = conn.execute("SELECT 1 FROM forecast_origins WHERE origin_id = ?", (o,)).fetchone()
+        if seen is None:
+            conn.execute("INSERT INTO forecast_origins VALUES (?, 'AAA', ?)", (o, as_of))
+        conn.execute("INSERT INTO baseline_errors VALUES (?, ?, ?, ?)", (o, period, item, filed))
+    return conn
+
+
+def fake_flags(monkeypatch, flags):
+    """`basis_flag_dates` from a list of (origin, period, item, origin as_of, appears, gone,
+    own date): a flag is read on `on` when its origin is before `on`, appears <= on, and gone is
+    None or after `on`."""
+    from domains.evaluation import run_ranges
+
+    def read(conn, ticker, on):
+        return {
+            (o, p, i): own
+            for o, p, i, as_of, appears, gone, own in flags
+            if as_of < on and appears <= on and (gone is None or gone > on)
+        }
+
+    monkeypatch.setattr(run_ranges, "basis_flag_dates", read)
+
+
+O1 = ("AAA_2019-12-01", "FY2020Q1", "revenue")
+FILED = date(2020, 4, 30)
+FILED_TEXT = FILED.isoformat()
+
+
+def one_flag(monkeypatch, appears=FILED, gone=None, own=FILED, stored=FILED_TEXT):
+    fake_flags(monkeypatch, [(*O1, date(2019, 12, 1), appears, gone, own)])
+    return flag_db([(O1[0], "2019-12-01", O1[1], O1[2], stored)])
+
+
+def kinds(check):
+    return [(d.kind, d.on) for d in check.differences]
+
+
+def test_check_days_are_year_ends_and_each_filing_day_with_the_day_before():
+    days = S.check_days(range(2019, 2022), {FILED}, F)
+    assert days == [date(2019, 12, 31), date(2020, 4, 29), FILED, date(2020, 12, 31)]
+    assert S.check_days([2021], set(), date(2021, 12, 31)) == []  # the final day is skipped
+    assert S.check_days([2021], {FILED}, F) == []  # a filing day before the first year
+    assert S.check_days([], {FILED}, F) == []
+
+
+def test_a_flag_read_on_its_own_filing_day_passes(monkeypatch):
+    check = S.basis_flags_check(one_flag(monkeypatch), ["AAA"], F, range(2019, 2021))
+    assert check.differences == [] and check.checks == 4 and check.flags == {"AAA": 1}
+    assert S.render_check(check)[-1] == "4 checks, no difference"
+
+
+def test_a_flag_that_appears_only_after_its_filing_is_later_only(monkeypatch):
+    conn = one_flag(monkeypatch, appears=date(2020, 7, 1))  # in the same calendar year
+    check = S.basis_flags_check(conn, ["AAA"], F, range(2019, 2021))
+    assert kinds(check) == [("later_only", FILED)]  # the year end alone would not see it
+    assert "1 difference: not point in time" in S.render_check(check)[-1]
+
+
+def test_a_flag_read_before_its_actual_was_filed_is_look_ahead(monkeypatch):
+    conn = one_flag(monkeypatch, appears=date(2020, 1, 1))
+    check = S.basis_flags_check(conn, ["AAA"], F, range(2019, 2021))
+    assert kinds(check) == [("look_ahead", date(2020, 4, 29))]
+    assert check.differences[0].detail == f"filed {FILED}"
+
+
+def test_a_flag_a_later_filing_took_away_is_taken_away(monkeypatch):
+    # appears on its filing day and goes on the next filing day, both inside 2020
+    gone = date(2020, 10, 1)
+    fake_flags(monkeypatch, [(*O1, date(2019, 12, 1), FILED, gone, FILED)])
+    conn = flag_db(
+        [
+            (O1[0], "2019-12-01", O1[1], O1[2], FILED.isoformat()),
+            ("AAA_2020-06-01", "2020-06-01", "FY2020Q3", "revenue", gone.isoformat()),
+        ]
+    )
+    check = S.basis_flags_check(conn, ["AAA"], F, range(2019, 2021))
+    # gone from the final flags, so nothing is due; every filing day sees it come and go
+    assert kinds(check) == [("taken_away", FILED), ("taken_away", date(2020, 9, 30))]
+    assert check.flags == {"AAA": 0}
+
+
+def test_an_undated_flag_fails_and_is_left_out_of_the_days(monkeypatch):
+    check = S.basis_flags_check(one_flag(monkeypatch, stored=None), ["AAA"], F, [2020])
+    assert kinds(check) == [("undated", F)]
+    assert check.days == {"AAA": [date(2020, 12, 31)]}
+
+
+def test_a_flag_whose_own_date_is_not_the_stored_one_is_a_date_mismatch(monkeypatch):
+    conn = one_flag(monkeypatch, own=date(2020, 5, 2))
+    check = S.basis_flags_check(conn, ["AAA"], F, [2020])
+    assert kinds(check) == [("date_mismatch", F)]
+    assert check.differences[0].detail == f"own 2020-05-02, stored {FILED}"
+
+
+def test_an_origin_dated_on_the_day_is_not_due_that_day(monkeypatch):
+    # the flag's actual is filed on the origin's own date: neither side has it that day
+    fake_flags(monkeypatch, [(*O1, date(2019, 12, 31), date(2019, 12, 31), None,
+                              date(2019, 12, 31))])  # fmt: skip
+    conn = flag_db([(O1[0], "2019-12-31", O1[1], O1[2], "2019-12-31")])
+    assert S.basis_flags_check(conn, ["AAA"], F, [2019, 2020]).differences == []
+
+
+def test_an_ebit_flag_is_due_on_its_own_items_filing_day(monkeypatch):
+    # revenue filed first, EBIT later: each flag is cut by its own item's stored date
+    ebit = (O1[0], O1[1], "ebit")
+    later = date(2020, 5, 15)
+    fake_flags(monkeypatch, [(*O1, date(2019, 12, 1), FILED, None, FILED),
+                             (*ebit, date(2019, 12, 1), FILED, None, later)])  # fmt: skip
+    conn = flag_db([(O1[0], "2019-12-01", O1[1], "revenue", FILED.isoformat()),
+                    (O1[0], "2019-12-01", O1[1], "ebit", later.isoformat())])  # fmt: skip
+    check = S.basis_flags_check(conn, ["AAA"], F, [2020])
+    # read with revenue's filing, the EBIT flag is ahead of its stored date
+    assert ("look_ahead", FILED) in kinds(check)
+    assert ("look_ahead", date(2020, 5, 14)) in kinds(check)

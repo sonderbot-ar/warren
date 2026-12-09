@@ -722,3 +722,116 @@ def _tails(rows: list[dict]) -> dict[str, list[int]]:
 
 def _share(c: list[int] | None) -> float | None:
     return c[1] / c[0] if c and c[0] else None
+
+
+# -- the flags read on each day, against the final flags cut at that day (#789) ------------------
+
+DIFFERENCE_KINDS = ("later_only", "look_ahead", "taken_away", "undated", "date_mismatch")
+
+
+@dataclass(frozen=True)
+class BasisDifference:
+    """One way the flags read on `on` differ from the final flags cut at `on`.
+
+    `later_only`: due by `on` but read only later; `look_ahead`: read on `on` though its actual
+    was filed after it; `taken_away`: read on `on` and gone from the final flags; `undated`: a
+    final flag with no stored `actual_filed_at`; `date_mismatch`: a final flag whose own date
+    (the newest filing behind its quarter) is not its stored `actual_filed_at`. The last two are
+    found once, on the final day."""
+
+    ticker: str
+    on: date
+    kind: str
+    origin_id: str
+    period: str
+    item: str
+    detail: str = ""
+
+
+@dataclass
+class BasisCheck:
+    final_on: date
+    days: dict[str, list[date]] = field(default_factory=dict)
+    flags: dict[str, int] = field(default_factory=dict)
+    differences: list[BasisDifference] = field(default_factory=list)
+
+    @property
+    def checks(self) -> int:
+        return sum(len(d) for d in self.days.values())
+
+
+def check_days(years: Collection[int], filed: Collection[date], final_on: date) -> list[date]:
+    """The days a company is checked on: each December 31 of `years`, and each day one of its
+    actuals was filed in those years and the day before. A flag can only appear or go when an
+    actual is filed, so this sees every state the flags pass through, a flag that comes and goes
+    between two year ends included. All before `final_on` (on it the two sets are one)."""
+    if not years:
+        return []
+    first = date(min(years), 1, 1)
+    days = {date(y, 12, 31) for y in years}
+    days |= {d for f in filed if f >= first for d in (f, date.fromordinal(f.toordinal() - 1))}
+    return sorted(d for d in days if d < final_on)
+
+
+def basis_flags_check(
+    conn: sqlite3.Connection, tickers: list[str], final_on: date, years: Collection[int]
+) -> BasisCheck:
+    """The change-of-basis flags are point in time when, on every checked day, the flags read
+    with only the filings public that day equal the final flags (read on `final_on`) whose origin
+    is dated before the day and whose item's actual was filed on or before it."""
+    from domains.evaluation.run_ranges import basis_flag_dates
+
+    out = BasisCheck(final_on)
+    for t in tickers:
+        final = basis_flag_dates(conn, t, final_on)
+        stored = {
+            (r["origin_id"], r["period"], r["item"]): r["actual_filed_at"]
+            for r in conn.execute(
+                "SELECT e.origin_id, e.period, e.item, e.actual_filed_at FROM baseline_errors e "
+                "JOIN forecast_origins o ON o.origin_id = e.origin_id WHERE o.ticker = ?",
+                (t,),
+            )
+        }
+        as_of = {r[0]: date.fromisoformat(r[1]) for r in conn.execute(
+            "SELECT origin_id, as_of FROM forecast_origins WHERE ticker = ?", (t,))}  # fmt: skip
+        dated: dict[tuple[str, str, str], date] = {}
+        for f, own in sorted(final.items()):
+            if stored.get(f) is None:
+                out.differences.append(BasisDifference(t, final_on, "undated", *f))
+                continue
+            dated[f] = date.fromisoformat(stored[f])
+            if own != dated[f]:
+                out.differences.append(BasisDifference(
+                    t, final_on, "date_mismatch", *f, f"own {own}, stored {dated[f]}"))  # fmt: skip
+        out.flags[t] = len(final)
+        filed = {date.fromisoformat(d) for d in stored.values() if d is not None}
+        out.days[t] = check_days(years, filed, final_on)
+        for day in out.days[t]:
+            read = set(basis_flag_dates(conn, t, day)) - (set(final) - set(dated))
+            due = {f for f, d in dated.items() if d <= day and as_of[f[0]] < day}
+            for f in sorted(due - read):
+                out.differences.append(BasisDifference(t, day, "later_only", *f))
+            for f in sorted(read - due):
+                kind, detail = (
+                    ("look_ahead", f"filed {dated[f]}") if f in dated else ("taken_away", "")
+                )
+                out.differences.append(BasisDifference(t, day, kind, *f, detail))
+    return out
+
+
+def render_check(check: BasisCheck) -> list[str]:
+    """The check's lines: one per company, every difference, and the verdict."""
+    lines = [f"final flags read on {check.final_on}"]
+    for t, days in check.days.items():
+        span = f"{days[0]} to {days[-1]}" if days else "no day before the final day"
+        lines.append(f"{t}: {check.flags[t]} flags, {len(days)} days ({span})")
+    for d in check.differences:
+        extra = f" ({d.detail})" if d.detail else ""
+        lines.append(f"  {d.kind}: {d.ticker} on {d.on}: {d.origin_id} {d.period} {d.item}{extra}")
+    n = len(check.differences)
+    lines.append(
+        f"{check.checks} checks, no difference"
+        if n == 0
+        else f"{check.checks} checks, {n} difference{'s' if n != 1 else ''}: not point in time"
+    )
+    return lines
