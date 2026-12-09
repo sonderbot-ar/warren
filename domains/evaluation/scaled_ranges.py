@@ -726,7 +726,13 @@ def _share(c: list[int] | None) -> float | None:
 
 # -- the flags read on each day, against the final flags cut at that day (#789) ------------------
 
-DIFFERENCE_KINDS = ("later_only", "look_ahead", "taken_away", "undated", "date_mismatch")
+DIFFERENCE_KINDS = (
+    "later_only", "look_ahead", "taken_away", "undated", "date_mismatch", "no_filing",
+    "partial_quarter",
+)  # fmt: skip
+# Kinds listed but not failing the check: a flag read from a quarter whose other item was not yet
+# filed is no leak, since its pair is public only from the quarter's stored date (backlog #791).
+INFO_KINDS = ("partial_quarter",)
 
 
 @dataclass(frozen=True)
@@ -734,10 +740,15 @@ class BasisDifference:
     """One way the flags read on `on` differ from the final flags cut at `on`.
 
     `later_only`: due by `on` but read only later; `look_ahead`: read on `on` though its actual
-    was filed after it; `taken_away`: read on `on` and gone from the final flags; `undated`: a
-    final flag with no stored `actual_filed_at`; `date_mismatch`: a final flag whose own date
-    (the newest filing behind its quarter) is not its stored `actual_filed_at`. The last two are
-    found once, on the final day."""
+    was filed after it, and not from a part of its quarter public that day (a leak);
+    `partial_quarter`: read on `on` from the part of its quarter filed by then (its own date that
+    day is before its stored date, so its pair is not yet public): listed, not a failure;
+    `taken_away`: read on `on` and gone from the final flags; `undated`: a final flag with no
+    stored `actual_filed_at`; `date_mismatch`: a final flag whose own date (the newest filing
+    behind its quarter) is not its stored `actual_filed_at` (the quarter's date too,
+    `actuals.first_reported`); `no_filing`: a final flag none of whose quarter's filings is in
+    the filings table, so it has no own date. The last three are found once, on the final
+    day."""
 
     ticker: str
     on: date
@@ -758,6 +769,11 @@ class BasisCheck:
     @property
     def checks(self) -> int:
         return sum(len(d) for d in self.days.values())
+
+    @property
+    def failures(self) -> list[BasisDifference]:
+        """The differences that fail the check (all but `INFO_KINDS`)."""
+        return [d for d in self.differences if d.kind not in INFO_KINDS]
 
 
 def check_days(years: Collection[int], filed: Collection[date], final_on: date) -> list[date]:
@@ -801,21 +817,29 @@ def basis_flags_check(
                 out.differences.append(BasisDifference(t, final_on, "undated", *f))
                 continue
             dated[f] = date.fromisoformat(stored[f])
-            if own != dated[f]:
+            if own is None:
+                out.differences.append(BasisDifference(
+                    t, final_on, "no_filing", *f, f"stored {dated[f]}"))  # fmt: skip
+            elif own != dated[f]:
                 out.differences.append(BasisDifference(
                     t, final_on, "date_mismatch", *f, f"own {own}, stored {dated[f]}"))  # fmt: skip
         out.flags[t] = len(final)
         filed = {date.fromisoformat(d) for d in stored.values() if d is not None}
         out.days[t] = check_days(years, filed, final_on)
         for day in out.days[t]:
-            read = set(basis_flag_dates(conn, t, day)) - (set(final) - set(dated))
+            read_on = basis_flag_dates(conn, t, day)
+            read = set(read_on) - (set(final) - set(dated))
             due = {f for f, d in dated.items() if d <= day and as_of[f[0]] < day}
             for f in sorted(due - read):
                 out.differences.append(BasisDifference(t, day, "later_only", *f))
             for f in sorted(read - due):
-                kind, detail = (
-                    ("look_ahead", f"filed {dated[f]}") if f in dated else ("taken_away", "")
-                )
+                own = read_on[f]
+                if f not in dated:
+                    kind, detail = "taken_away", ""
+                elif own is not None and own <= day:
+                    kind, detail = "partial_quarter", f"read on {own}, quarter filed {dated[f]}"
+                else:
+                    kind, detail = "look_ahead", f"filed {dated[f]}"
                 out.differences.append(BasisDifference(t, day, kind, *f, detail))
     return out
 
@@ -829,10 +853,13 @@ def render_check(check: BasisCheck) -> list[str]:
     for d in check.differences:
         extra = f" ({d.detail})" if d.detail else ""
         lines.append(f"  {d.kind}: {d.ticker} on {d.on}: {d.origin_id} {d.period} {d.item}{extra}")
-    n = len(check.differences)
+    n = len(check.failures)
+    info = len(check.differences) - n
+    note = f" ({info} partial-quarter read{'s' if info != 1 else ''}, not a leak)" if info else ""
     lines.append(
-        f"{check.checks} checks, no difference"
+        f"{check.checks} checks, no difference{note}"
         if n == 0
         else f"{check.checks} checks, {n} difference{'s' if n != 1 else ''}: not point in time"
+        f"{note}"
     )
     return lines

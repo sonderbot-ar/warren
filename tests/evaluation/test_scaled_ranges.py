@@ -1,9 +1,11 @@
 """Backlog #125: pooled misses scaled to each company, and the rule that compares it with M9."""
 
-from datetime import date
+from datetime import date, timedelta
 
 import numpy as np
 import pytest
+from hypothesis import given, settings
+from hypothesis import strategies as st
 
 from domains.evaluation import ranges as R
 from domains.evaluation import scaled_ranges as S
@@ -457,3 +459,78 @@ def test_an_ebit_flag_is_due_on_its_own_items_filing_day(monkeypatch):
     # read with revenue's filing, the EBIT flag is ahead of its stored date
     assert ("look_ahead", FILED) in kinds(check)
     assert ("look_ahead", date(2020, 5, 14)) in kinds(check)
+
+
+# -- follow-ups (#791): the quarter's date, a flag with no filing, the days rule as a property ---
+
+
+def test_a_revenue_flag_read_before_its_quarters_ebit_is_a_partial_quarter_read(monkeypatch):
+    # revenue filed on FILED, EBIT on `later`: both stored rows carry the quarter's date
+    # (`actuals.first_reported`), and the flag read in between is dated by revenue alone
+    from domains.evaluation import run_ranges
+
+    later = date(2020, 5, 15)
+
+    def read(conn, ticker, on):
+        if on < FILED:
+            return {}
+        return {O1: later if on >= later else FILED}
+
+    monkeypatch.setattr(run_ranges, "basis_flag_dates", read)
+    conn = flag_db([(O1[0], "2019-12-01", O1[1], "revenue", later.isoformat()),
+                    (O1[0], "2019-12-01", O1[1], "ebit", later.isoformat())])  # fmt: skip
+    check = S.basis_flags_check(conn, ["AAA"], F, [2020])
+    # the days come from the stored dates, so revenue's own filing day is not one of them
+    assert kinds(check) == [("partial_quarter", date(2020, 5, 14))]
+    assert check.failures == []
+    assert check.differences[0].detail == f"read on {FILED}, quarter filed {later}"
+    assert S.render_check(check)[-1] == (
+        "3 checks, no difference (1 partial-quarter read, not a leak)"
+    )
+
+
+def test_a_flag_dated_after_the_day_it_was_read_is_still_look_ahead(monkeypatch):
+    conn = one_flag(monkeypatch, appears=date(2020, 1, 1))  # own date FILED, after the day
+    check = S.basis_flags_check(conn, ["AAA"], F, [2020])
+    assert [d.kind for d in check.failures] == ["look_ahead"]
+
+
+def test_a_flag_with_no_filing_behind_it_is_no_filing_not_a_date_mismatch(monkeypatch):
+    conn = one_flag(monkeypatch, own=None)
+    check = S.basis_flags_check(conn, ["AAA"], F, [2020])
+    assert ("no_filing", F) in kinds(check)
+    assert "date_mismatch" not in [d.kind for d in check.differences]
+    assert check.differences[0].detail == f"stored {FILED}"
+    assert "not point in time" in S.render_check(check)[-1]
+
+
+@settings(max_examples=300, deadline=None)
+@given(
+    filed=st.sets(st.dates(date(2018, 1, 1), date(2027, 12, 31)), max_size=30),
+    years=st.sets(st.integers(2019, 2026), min_size=1, max_size=8),
+    final_on=st.dates(date(2019, 1, 1), date(2028, 1, 1)),
+    seed=st.integers(0, 2**32 - 1),
+)
+def test_check_days_see_every_state_a_filings_only_reader_passes_through(
+    filed, years, final_on, seed
+):
+    # any function of the set of filings public by a day: it may change at every filing
+    def state(day):
+        public = frozenset(f for f in filed if f <= day)
+        return hash((seed, public)) % 7
+
+    days = S.check_days(years, filed, final_on)
+    assert days == sorted(set(days))
+    # the span: from the day before January 1 of the first year (a filing on January 1 adds the
+    # day before it) to December 31 of the last year, and always before the final day
+    first = date(min(years), 1, 1) - timedelta(days=1)
+    last = min(date(max(years), 12, 31), final_on - timedelta(days=1))
+    assert all(first <= d <= last for d in days)
+    start = date(min(years), 1, 1)
+    if last < start:
+        return
+    span = [start + timedelta(days=k) for k in range((last - start).days + 1)]
+    # every state held on a day of the years checked is read on some checked day, or is the
+    # state of the final day itself, where the read and the final flags are one set
+    seen = {state(d) for d in days} | {state(final_on)}
+    assert {state(d) for d in span} <= seen

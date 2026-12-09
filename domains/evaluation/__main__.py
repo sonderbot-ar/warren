@@ -272,7 +272,7 @@ def cmd_ranges_basis_flags_check(args: argparse.Namespace) -> int:
         )
     print(f"build {build_id}")
     print("\n".join(scaled_ranges.render_check(check)))
-    return 1 if check.differences else 0
+    return 1 if check.failures else 0
 
 
 def cmd_ranges_reproduce(args: argparse.Namespace) -> int:
