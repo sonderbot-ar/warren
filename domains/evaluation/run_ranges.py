@@ -8,13 +8,17 @@ fell inside their range, over all companies and over this company, counting only
 before D whose actual was filed by D. Nothing is written; gaps are coded, never raised.
 With a simulation (backlog #167), the misses are applied to its shocked samples instead of the
 baseline repeated, as M9 does for its cases ("combined" range).
-Designs: docs/designs/backlog-144-run-ranges.md, docs/designs/backlog-167-shocked-range.md.
+With `scaled=True` (backlog #785 item 5), a third band per quarter, the pooled misses rescaled to
+the run's company (#125), falling back to the pooled band while the company has no scale, with
+its track record beside M9's.
+Designs: docs/designs/backlog-144-run-ranges.md, docs/designs/backlog-167-shocked-range.md,
+docs/designs/backlog-785-scaled-on-runs.md.
 """
 
 import json
 import sqlite3
 import threading
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict, dataclass, field, replace
 from datetime import date
 
 import numpy as np
@@ -31,6 +35,7 @@ from domains.analysis.reported import Coded
 from domains.analysis.runs import load_assumptions, load_outputs
 from domains.evaluation import ranges as R
 from domains.evaluation import ranges_report as RR
+from domains.evaluation import scaled_ranges as S
 from domains.evaluation.harness import EvaluationError
 from domains.evaluation.ranges_report import cover
 
@@ -62,6 +67,10 @@ class Band:
     # equal to the two above; for a shocked range, measured from the shocked p50
     revenue_vs_center: dict | None = None  # the band is centre × (1 + x)
     ebit_vs_center: dict | None = None  # (band − EBIT centre) / revenue centre
+    # the scaled pool only (backlog #785): `scaled`, or `pooled` when it falls back to the pooled
+    # band; None on M9's pools and when no band exists. `scale` per item when `scaled`.
+    kind: str | None = None
+    scale: dict | None = None
 
 
 @dataclass(frozen=True)
@@ -101,6 +110,7 @@ class Cell:
     origins_from: date
     missing: Coded | None = None
     notes: list[Coded] = field(default_factory=list)
+    n_fallback: int | None = None  # scaled cells: rows that are the pooled range (backlog #785)
 
 
 @dataclass(frozen=True)
@@ -225,6 +235,123 @@ HORIZONS_POOLED = Coded(
 )
 
 
+SCALED = S.POOL
+SCALED_METHOD = "rescaled_misses"
+VERY_WIDE = 0.5  # revenue p10–p90 width over the centre (backlog #785, fixed before results)
+TYPICAL_UNIT = {"revenue": "share_of_forecast", "ebit": "margin_fraction"}
+UNIT = {"revenue": "log_ratio", "ebit": "margin_fraction"}
+
+
+def typical(item: str, size: float) -> tuple[float, float]:
+    """A size in the misses' own unit as the panel reads it: upward and downward shares of the
+    forecast for revenue; margin points (a fraction) both ways for EBIT."""
+    return fm.log_ratio_as_shares(size) if item == "revenue" else (size, size)
+
+
+def scale_fields(target: dict) -> dict:
+    out = {}
+    for item in ITEMS:
+        sc = target[item]
+        up, down = typical(item, sc.value)
+        out[item] = {"value": sc.value, "raw": sc.raw, "floor": S.FLOOR[item], "unit": UNIT[item],
+                     "at_floor": sc.floored, "n_pairs": sc.n_pairs, "n_quarters": sc.n_quarters,
+                     "typical_up": up, "typical_down": down,
+                     "typical_unit": TYPICAL_UNIT[item]}  # fmt: skip
+    return out
+
+
+def _at_floor(item: str, h: int, sc) -> Coded:
+    floor_up, floor_down = typical(item, S.FLOOR[item])
+    raw_up, raw_down = typical(item, sc.raw)
+    return Coded(
+        "scale_at_floor",
+        {"item": item, "horizon": h, "floor_up": floor_up, "floor_down": floor_down,
+         "raw_up": raw_up, "raw_down": raw_down, "typical_unit": TYPICAL_UNIT[item]},
+        f"quarter {h}: the company's typical {item} miss is smaller than Warren's minimum, so the "
+        "range is sized by the minimum: a range with almost no width would look like certainty",
+    )  # fmt: skip
+
+
+def fallback_reason(known_h: list[R.ErrorPair], ticker: str, n_pool: int) -> str:
+    own = [p for p in known_h if p.ticker == ticker]
+    if len(own) < S.MIN_OWN_PAIRS:
+        return "own_pairs"
+    if len({p.period for p in own}) < S.MIN_OWN_QUARTERS:
+        return "own_quarters"
+    return "pool"
+
+
+def _not_yet(h: int, known_h: list[R.ErrorPair], ticker: str, n_pool: int) -> Coded:
+    own = [p for p in known_h if p.ticker == ticker]
+    reason = fallback_reason(known_h, ticker, n_pool)
+    return Coded(
+        "scale_not_yet",
+        {"horizon": h, "reason": reason, "n_own_pairs": len(own),
+         "n_own_quarters": len({p.period for p in own}), "min_own_pairs": S.MIN_OWN_PAIRS,
+         "min_own_quarters": S.MIN_OWN_QUARTERS, "n_pool": n_pool, "min_pool": S.MIN_POOL},
+        f"quarter {h}: the company has {len(own)} past misses of its own on "
+        f"{len({p.period for p in own})} quarters (a scale needs {S.MIN_OWN_PAIRS} on "
+        f"{S.MIN_OWN_QUARTERS}), or too few rescaled misses ({n_pool}, a range needs "
+        f"{S.MIN_POOL}); the range is every company's past misses as they are",
+    )  # fmt: skip
+
+
+def _very_wide(h: int, band: dict, centre: float, share: float) -> Coded:
+    return Coded(
+        "range_very_wide",
+        {"item": "revenue", "horizon": h, "p10": band["p10"], "p90": band["p90"],
+         "centre": centre, "width_share": share, "threshold": VERY_WIDE},
+        f"quarter {h}: the revenue range is {share:.0%} of the forecast wide; read it as a measure "
+        "of the uncertainty, not a fine estimate (Warren's own threshold: half the forecast)",
+    )  # fmt: skip
+
+
+def very_wide(revenue: dict | None, centre: float) -> float | None:
+    """The revenue band's width over the centre when it is at least VERY_WIDE, else None."""
+    if revenue is None or not centre > 0:
+        return None
+    share = fm.relative_width(revenue["p10"], revenue["p90"], centre)
+    return share if share >= VERY_WIDE else None
+
+
+def scaled_bands(
+    forecasts: dict[int, tuple[float, float]],
+    middle: dict[int, tuple[float, float]],
+    pairs: list[R.ErrorPair],
+    on: date,
+    ticker: str,
+    seed_key: str,
+    n: int,
+    samples: dict[int, tuple[np.ndarray, np.ndarray]],
+    pooled: dict[int, Band],
+) -> dict[int, Band]:
+    """The scaled band of each horizon (backlog #785): #125's rescaled pool drawn in one call over
+    the horizons, or the pooled band of the same call, relabelled, while it has no range."""
+    seed = R.range_seed(seed_key, SCALED)
+    built = S.scaled_ranges(samples, pairs, on, ticker, seed, n)
+    out = {}
+    for h, sr in sorted(built.items()):
+        if sr.range.ok and sr.target is not None:
+            revenue, ebit = _pcts(sr.range.revenue), _pcts(sr.range.ebit)
+            rev_vs, ebit_vs = vs_forecast(revenue, ebit, *forecasts[h])
+            rev_vc, ebit_vc = vs_forecast(revenue, ebit, *middle[h])
+            notes = [_at_floor(i, h, sr.target[i]) for i in ITEMS if sr.target[i].floored]
+            notes.append(_unchecked(ticker))
+            out[h] = Band(SCALED, sr.range.n_errors, sr.range.n_quarters, revenue, ebit, rev_vs,
+                          ebit_vs, None, SCALED_METHOD, None, notes, rev_vc, ebit_vc, "scaled",
+                          scale_fields(sr.target))  # fmt: skip
+            continue
+        p = pooled[h]
+        notes = list(p.notes)
+        kind = None
+        if p.missing is None:
+            known_h = R.known(pairs, on, h, "pooled", ticker)
+            notes.insert(0, _not_yet(h, known_h, ticker, sr.range.n_errors))
+            kind = "pooled"
+        out[h] = replace(p, pool=SCALED, notes=notes, kind=kind)
+    return out
+
+
 def centers(samples: dict[int, tuple[np.ndarray, np.ndarray]]) -> dict[int, tuple[float, float]]:
     """The median revenue and EBIT of each horizon's samples (M9's `forecast` of a variant)."""
     return {h: (float(np.median(r)), float(np.median(e))) for h, (r, e) in samples.items()}
@@ -240,12 +367,14 @@ def bands(
     flags: set[tuple[str, str, str]] | None = None,
     samples: dict[int, tuple[np.ndarray, np.ndarray]] | None = None,
     basis: str = BASIS,
+    scaled: bool = False,
 ) -> dict[int, list[Band]]:
     """Both pools' bands per horizon 1–4, as M9 builds a subject's (`ranges.subject_rows`).
     `flags` holds this company's basis changes as (origin id, period, item). Without `samples`
     the misses are applied to the forecasts repeated n times (the baseline range); with them,
     to each sample, and the change from the forecast is read from the samples' median. The
-    seed key is `<subject_id>:<basis>`."""
+    seed key is `<subject_id>:<basis>`. With `scaled`, a third band per horizon (backlog #785),
+    and every band gets the very-wide note when its revenue range is."""
     if samples is None:
         samples = R.constant_samples(forecasts, n)
         middle = forecasts
@@ -269,6 +398,15 @@ def bands(
             out[h].append(Band(pool, r.n_errors, r.n_quarters, revenue, ebit, rev_vs, ebit_vs,
                                changes, METHOD, None if r.ok else _no_history(h, pool, r.n_errors),
                                notes, rev_vc, ebit_vc))  # fmt: skip
+    if scaled:
+        third = scaled_bands(forecasts, middle, pairs, on, ticker, f"{subject_id}:{basis}", n,
+                             samples, {h: bs[0] for h, bs in out.items()})  # fmt: skip
+        for h, bs in out.items():
+            bs.append(third[h])
+            for b in bs:
+                share = very_wide(b.revenue, middle[h][0])
+                if share is not None:
+                    b.notes.append(_very_wide(h, b.revenue, middle[h][0], share))
     return out
 
 
@@ -321,18 +459,45 @@ _KEPT: dict = {"pairs": None, "n": None, "rows": {}}
 _KEPT_LOCK = threading.Lock()
 
 
-def _origin_rows(s: R.Subject, pairs: list[R.ErrorPair], n: int) -> list[dict]:
-    """`R.subject_rows` of an origin's baseline, built once per process for the same inputs."""
+def _kept(s: R.Subject, pairs: list[R.ErrorPair], n: int, which: str, build) -> list[dict]:
     exact = tuple(pairs)
     quarters = json.dumps(s.quarters, sort_keys=True)
-    key = (s.kind, s.subject_id, s.ticker, s.as_of, s.run_id, quarters)
+    key = (s.kind, s.subject_id, s.ticker, s.as_of, s.run_id, quarters, which)
     with _KEPT_LOCK:
         if _KEPT["pairs"] != exact or _KEPT["n"] != n:
             _KEPT.update(pairs=exact, n=n, rows={})
         kept = _KEPT["rows"]
         if key not in kept:
-            kept[key] = R.subject_rows(s, pairs, {BASIS: R.baseline_samples(s, n)}, n)
+            kept[key] = build()
         return [dict(row) for row in kept[key]]
+
+
+def _origin_rows(s: R.Subject, pairs: list[R.ErrorPair], n: int) -> list[dict]:
+    """`R.subject_rows` of an origin's baseline, built once per process for the same inputs."""
+    return _kept(
+        s, pairs, n, "m9", lambda: R.subject_rows(s, pairs, {BASIS: R.baseline_samples(s, n)}, n)
+    )
+
+
+def merged_scaled_rows(scaled: list[dict], pooled: list[dict]) -> list[dict]:
+    """An origin's rows under the scaled pool as the screen would show them (backlog #785): its
+    scaled row, or its pooled row relabelled `scaled` (with `fallback`) where that has no range."""
+    by = {(r["horizon"], r["item"]): r for r in pooled if r["pool"] == "pooled"}
+    out = []
+    for r in scaled:
+        if r["status"] == "no_history":
+            p = by[(r["horizon"], r["item"])]
+            out.append(p | {"pool": SCALED, "fallback": True})
+        else:
+            out.append({k: v for k, v in r.items() if k not in ("scale", "tail")}
+                       | {"fallback": False})  # fmt: skip
+    return out
+
+
+def _origin_scaled_rows(s: R.Subject, pairs: list[R.ErrorPair], n: int) -> list[dict]:
+    pooled = _origin_rows(s, pairs, n)
+    return _kept(s, pairs, n, SCALED,
+                 lambda: merged_scaled_rows(S.subject_rows(s, pairs, n), pooled))  # fmt: skip
 
 
 def forget_kept_rows() -> None:
@@ -342,11 +507,16 @@ def forget_kept_rows() -> None:
 
 
 def scored_origin_rows(
-    conn: sqlite3.Connection, on: date, pairs: list[R.ErrorPair], n: int = DEFAULT_SAMPLES
+    conn: sqlite3.Connection,
+    on: date,
+    pairs: list[R.ErrorPair],
+    n: int = DEFAULT_SAMPLES,
+    scaled: bool = False,
 ) -> list[dict]:
     """M9's rolling-test rows cut at `on`: baseline ranges of the origins dated ROLLING_FROM or
     later and before `on`, each from the misses known on its own date, scored only where the
-    item's actual was filed by `on`. Each row gains `ticker`."""
+    item's actual was filed by `on`. Each row gains `ticker`. With `scaled`, each origin's rows
+    under the scaled pool too (`merged_scaled_rows`)."""
     query = "SELECT origin_id, horizon, item, actual_filed_at FROM baseline_errors"
     filed = {(r["origin_id"], r["horizon"], r["item"]): r["actual_filed_at"]
              for r in conn.execute(query)}  # fmt: skip
@@ -354,7 +524,10 @@ def scored_origin_rows(
     for s in R.origin_subjects(conn):
         if not (R.ROLLING_FROM <= s.as_of < on):
             continue
-        for row in _origin_rows(s, pairs, n):
+        rows = _origin_rows(s, pairs, n)
+        if scaled:
+            rows += _origin_scaled_rows(s, pairs, n)
+        for row in rows:
             when = filed.get((s.subject_id, row["horizon"], row["item"]))
             if row["status"] == "ok" and when and date.fromisoformat(when) <= on:
                 out.append(row | {"ticker": s.ticker})
@@ -370,11 +543,15 @@ def verdict(share: float | None) -> str | None:
 
 
 def coverage_cells(
-    rows: list[dict], ticker: str, on: date, flags: set[tuple[str, str, str]] | None = None
+    rows: list[dict],
+    ticker: str,
+    on: date,
+    flags: set[tuple[str, str, str]] | None = None,
+    pools: tuple[str, ...] = R.POOLS,
 ) -> list[Cell]:
     """Inside, below and above p10–p90, per pool, scope (all companies, this one) and item."""
     cells: list[Cell] = []
-    for pool in R.POOLS:
+    for pool in pools:
         alls: dict[str, float | None] = {}
         for scope in SCOPES:
             mine = [r for r in rows if r["pool"] == pool
@@ -422,6 +599,7 @@ def coverage_cells(
                     None if missing else verdict(share),
                     None if missing or iv is None else iv[0] <= TARGET <= iv[1],
                     differs, width[item], changes, outside, R.ROLLING_FROM, missing, notes,
+                    sum(bool(r.get("fallback")) for r in rs) if pool == SCALED else None,
                 ))  # fmt: skip
     return cells
 
@@ -456,11 +634,13 @@ def run_ranges(
     check_basis: bool = True,
     sim_id: str | None = None,
     coverage: bool = True,
+    scaled: bool = False,
 ) -> RunRanges:
     """The range of each forecast quarter of `run_id` and the range's track record, as of the
     run's own date. `check_basis` runs the change-of-basis count on the run's company. With
     `sim_id` (a simulation of this run), the range is built on its shocked samples, with its own
-    sample count in place of `n` (backlog #167). `coverage=False` skips the track record."""
+    sample count in place of `n` (backlog #167). `coverage=False` skips the track record.
+    `scaled=True` adds the scaled band, its notes and its track record (backlog #785)."""
     run = conn.execute(
         "SELECT ticker, as_of, code_version FROM runs WHERE run_id = ?", (run_id,)
     ).fetchone()
@@ -482,20 +662,21 @@ def run_ranges(
         if h <= MAX_HORIZON
     }
     banded = None if samples is None else {h: samples[h] for h in forecasts}
-    by_h = bands(forecasts, known, on, ticker, subject, n, flags, banded, basis)
+    by_h = bands(forecasts, known, on, ticker, subject, n, flags, banded, basis, scaled)
+    pools = (*R.POOLS, SCALED) if scaled else R.POOLS
     middle = forecasts if samples is None else centers(samples)
     quarters = []
     for h, p in enumerate(periods, start=1):
         bs = by_h.get(h) or [
-            Band(pool, 0, 0, None, None, None, None, None, METHOD, _beyond(h)) for pool in R.POOLS
+            Band(pool, 0, 0, None, None, None, None, None, METHOD, _beyond(h)) for pool in pools
         ]
         rev, ebit = outputs[("revenue", p)], outputs[("ebit", p)]
         center = middle.get(h, (rev, ebit))
         quarters.append(Quarter(p, h, rev, ebit, bs, *center))
     cells = []
     if coverage:
-        rows = scored_origin_rows(conn, on, pairs, coverage_n)  # the baseline's, as asked
-        cells = coverage_cells(rows, ticker, on, flags)
+        rows = scored_origin_rows(conn, on, pairs, coverage_n, scaled)  # the baseline's
+        cells = coverage_cells(rows, ticker, on, flags, pools)
     if sim_id is None:
         notes = [BASELINE_ONLY, HORIZONS_POOLED]
     else:
@@ -539,8 +720,11 @@ def render(r: RunRanges) -> str:
         + f" as of {r.as_of}: p10–p90 range of the {r.basis} forecast "
         f"from past misses filed by {r.as_of} (newest {r.errors_filed_to}); {r.currency} millions",
     ]
-    for i, pool in enumerate(R.POOLS):
-        whose = "every company" if pool == "pooled" else f"{r.ticker} only"
+    pools = [b.pool for b in r.quarters[0].bands] if r.quarters else list(R.POOLS)
+    for i, pool in enumerate(pools):
+        whose = {"pooled": "every company", SCALED: f"every company, resized to {r.ticker}"}.get(
+            pool, f"{r.ticker} only"
+        )
         out += ["", f"{pool} pool (past misses of {whose})",
                 "| Quarter | Revenue | p10 | p50 | p90 | EBIT | p10 | p50 | p90 | Misses |",
                 "|---|---|---|---|---|---|---|---|---|---|"]  # fmt: skip
@@ -563,10 +747,17 @@ def render(r: RunRanges) -> str:
         line = (f"- {c.pool} range, {c.item}, {who}: {_p(c.share)} inside ({c.inside} of {c.n} "
                 f"rows, {c.n_quarters} quarters; {c.below} below, {c.above} above), 90% interval "
                 f"{iv}, {c.missing.code if c.missing else c.verdict}")  # fmt: skip
+        if c.n_fallback:
+            line += f"; {c.n_fallback} rows are the pooled range (no scale yet)"
         if c.basis_changes:
             line += (f"; {c.basis_changes} rows are changes of basis "
                      f"({c.basis_changes_outside} outside)")  # fmt: skip
         out.append(line)
+    for q in r.quarters:
+        for b in q.bands:
+            for n in b.notes:
+                if n.code in ("scale_not_yet", "scale_at_floor", "range_very_wide"):
+                    out.append(f"Note ({b.pool}): {n.text}")
     out += ["", *[f"Note: {n.text}" for n in r.notes]]
     if any(n.code == "basis_unchecked" for c in r.coverage for n in c.notes):
         out.append(f"Note: {_unchecked(r.ticker).text}")
