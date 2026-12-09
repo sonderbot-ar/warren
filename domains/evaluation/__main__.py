@@ -67,7 +67,7 @@ from domains.evaluation.guidance import guidance_sha256, load_guides
 from domains.evaluation.harness import run_batch
 from domains.evaluation.report import load_rows, summary, write_report
 from shared_kernel.calendar import last_ended_day
-from shared_kernel.cli import day
+from shared_kernel.cli import day, year
 from shared_kernel.config import PROJECT_ROOT
 from shared_kernel.database import apply_migrations, get_db_connection
 
@@ -239,6 +239,40 @@ def cmd_ranges_scaled_test(args: argparse.Namespace) -> int:
     path.write_text(text, encoding="utf-8")
     print(f"{build_id}  {_shown(path)}")
     return 0
+
+
+def cmd_ranges_basis_flags_check(args: argparse.Namespace) -> int:
+    """Backlog #789: the change-of-basis flags read on each year end and each flag's filing day
+    (and the day before) against the final flags cut at that day; exit 1 on any difference."""
+    from domains.evaluation import ranges, scaled_ranges
+
+    with get_db_connection() as conn:
+        apply_migrations(conn)
+        try:
+            build_id = args.build or scaled_ranges.latest_build(conn)
+        except ranges.RangeError as e:
+            print(f"error: {e}", file=sys.stderr)
+            return 1
+        build = conn.execute(
+            "SELECT actuals_as_of FROM range_builds WHERE build_id = ?", (build_id,)
+        ).fetchone()
+        if build is None:
+            print(f"error: no range build {build_id!r}", file=sys.stderr)
+            return 1
+        final_on = date.fromisoformat(build["actuals_as_of"])
+        last = args.to_year if args.to_year is not None else final_on.year
+        if last < args.from_year:
+            print(f"error: --to-year {last} is before --from-year {args.from_year}",
+                  file=sys.stderr)  # fmt: skip
+            return 2
+        tickers = args.ticker or [r[0] for r in conn.execute(
+            "SELECT DISTINCT ticker FROM forecast_origins ORDER BY ticker")]  # fmt: skip
+        check = scaled_ranges.basis_flags_check(
+            conn, tickers, final_on, range(args.from_year, last + 1)
+        )
+    print(f"build {build_id}")
+    print("\n".join(scaled_ranges.render_check(check)))
+    return 1 if check.differences else 0
 
 
 def cmd_ranges_reproduce(args: argparse.Namespace) -> int:
@@ -425,6 +459,14 @@ def build_parser() -> argparse.ArgumentParser:
     rsc = rcmd.add_parser("scaled-test", help="misses scaled to each company, against pooled")
     rsc.add_argument("--build", help="a stored range build (default: the newest)")
     rsc.set_defaults(func=cmd_ranges_scaled_test)
+    rbf = rcmd.add_parser(
+        "basis-flags-check", help="are the change-of-basis flags point in time (#789)"
+    )
+    rbf.add_argument("--build", help="a stored range build (default: the newest)")
+    rbf.add_argument("--ticker", action="append", help="a ticker (repeatable); default: all")
+    rbf.add_argument("--from-year", type=year, default=2019, help="first year end checked")
+    rbf.add_argument("--to-year", type=year, help="last year end checked (default: the build's)")
+    rbf.set_defaults(func=cmd_ranges_basis_flags_check)
     gr = commands.add_parser("grid", help="write or check the rule-dated grid cases (M10)")
     gr.add_argument("--write", action="store_true", help="regenerate the file from the rule")
     gr.add_argument(

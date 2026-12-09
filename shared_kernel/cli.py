@@ -14,6 +14,7 @@ from datetime import UTC, date, datetime
 
 _DAY = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}")
 _INSTANT = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z")
+_YEAR = re.compile(r"[0-9]{4}")
 _MONTH = re.compile(r"[0-9]{4}-(0[1-9]|1[0-2])")
 
 
@@ -55,6 +56,13 @@ def utc_instant(text: str) -> str:
     except ValueError:
         pass
     raise argparse.ArgumentTypeError(f"expected YYYY-MM-DDTHH:MM:SSZ (UTC), got {text!r}")
+
+
+def year(text: str) -> int:
+    """A typed year: exactly four ASCII digits (backlog #789's `--from-year` and `--to-year`)."""
+    if _YEAR.fullmatch(text):
+        return int(text)
+    raise argparse.ArgumentTypeError(f"expected YYYY, got {text!r}")
 
 
 def month(text: str) -> str:
