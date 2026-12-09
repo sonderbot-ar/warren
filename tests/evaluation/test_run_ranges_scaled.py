@@ -288,3 +288,22 @@ def test_a_run_with_the_flag_carries_a_streak_note_and_without_it_none(company, 
     assert json.loads(json.dumps(out.to_dict()))["notes"][-1]["code"] == "forecast_streak"
     plain = RN.run_ranges(company, run, N, coverage=False, check_basis=False)
     assert all(n.code != "forecast_streak" for n in plain.notes)
+
+
+def test_h1_rows_read_horizon_1_only_and_the_scaled_call_leaves_bands_and_cells(company, run):
+    from domains.evaluation import streak as ST
+
+    add_origin(company, "TST", date(2018, 3, 1), [
+        {"h": 1, "period": "FY2018Q1", "period_end": "2018-03-28", "filed": date(2018, 5, 1),
+         "actual_rev": 98.0, "actual_ebit": 10.0},
+        {"h": 2, "period": "FY2018Q2", "period_end": "2018-06-28", "filed": date(2018, 8, 1),
+         "actual_rev": 98.0, "actual_ebit": 10.0}])  # fmt: skip
+    rows = ST.h1_rows(company, "TST")
+    assert {r.period for r in rows if r.origin_id == "TST_2018-03-01"} == {"FY2018Q1"}
+    assert all(r.ticker == "TST" for r in rows)
+    RN.forget_kept_rows()
+    with_scaled = RN.run_ranges(company, run, N, scaled=True, check_basis=False)
+    plain = RN.run_ranges(company, run, N, check_basis=False)
+    for a, b in zip(with_scaled.quarters, plain.quarters, strict=True):
+        assert a.bands[:2] == b.bands
+    assert [c for c in with_scaled.coverage if c.pool != "scaled"] == plain.coverage

@@ -63,13 +63,15 @@ class Streak:
         return self.n >= MIN_QUARTERS
 
 
-def h1_rows(conn: sqlite3.Connection) -> list[H1Row]:
-    """Every stored horizon-1 row of the misses, any status, in a fixed order."""
+def h1_rows(conn: sqlite3.Connection, ticker: str | None = None) -> list[H1Row]:
+    """Every stored horizon-1 row of the misses (of `ticker` when given), any status, in a
+    fixed order."""
     out = []
+    where, args = ("AND ticker = ? ", (HORIZON, ticker)) if ticker else ("", (HORIZON,))
     for r in conn.execute(
         "SELECT origin_id, ticker, item, period, actual_filed_at, error, status "
-        "FROM baseline_errors WHERE horizon = ? ORDER BY origin_id, item",
-        (HORIZON,),
+        f"FROM baseline_errors WHERE horizon = ? {where}ORDER BY origin_id, item",
+        args,
     ):
         filed = date.fromisoformat(r["actual_filed_at"]) if r["actual_filed_at"] else None
         ok = r["status"] == "ok" and r["error"] is not None
@@ -110,7 +112,7 @@ def streak(
     last_filed = max(r.filed_at for r in by_period[last])
     if coverage_ends is not None and coverage_ends <= on:
         return Streak(ticker, item, 0, None, None, last, last_filed, "history_cut")
-    oldest = min((r.period for r in mine), key=parse_label)
+    oldest = min(by_period, key=parse_label)
 
     def flagged(r: H1Row) -> bool:
         key = (r.origin_id, r.period, item)
@@ -194,7 +196,7 @@ def run_notes(
 ) -> list[Coded]:
     """The run's streak notes, revenue first; `flags` as `run_ranges.basis_flags` gives them
     (public by `on`), or None when unchecked (the notes then say `basis_checked` false)."""
-    rows = h1_rows(conn)
+    rows = h1_rows(conn, ticker)
     dated = dict.fromkeys(flags or ())
     ends = coverage_end(ticker)
     test = stored_test() if test is None else test
