@@ -73,7 +73,7 @@ None: no stored row, field, code or text the app reads is added, renamed or remo
 
 dec.08.2026, on the dec.08 snapshot (schema 26), build `ranges_2026-11-25_1` (`ranges reproduce` OK first: 5,496 misses, 15,664 ranges). `python -m domains.evaluation ranges scaled-test` now takes about 12 s and writes both new sections into `data/reports/eval/ranges_2026-11-25_1_scaled.md` (not in git; the figures below are copied from it). #125's verdict tables are unchanged.
 
-**Point in time.** For all eight companies, the flags read at each year end from 2019 to 2025 equal the final flags restricted to pairs filed by then: 56 checks, no difference (`basis_flags` recomputed at each date; about 23 s).
+**Point in time.** For all eight companies, the flags read at each year end from 2019 to 2025 equal the final flags restricted to pairs filed by then: 56 checks, no difference (`basis_flags` recomputed at each date; about 23 s). Since dec.09.2026 (#789) the check is a command, `python -m domains.evaluation ranges basis-flags-check`, which also checks every filing day and the day before: 546 checks, no difference.
 
 ### Why Apple's revenue range is too narrow
 
