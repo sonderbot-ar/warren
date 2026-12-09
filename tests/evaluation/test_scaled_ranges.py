@@ -384,6 +384,7 @@ def test_check_days_are_year_ends_and_each_filing_day_with_the_day_before():
     assert days == [date(2019, 12, 31), date(2020, 4, 29), FILED, date(2020, 12, 31)]
     assert S.check_days([2021], set(), date(2021, 12, 31)) == []  # the final day is skipped
     assert S.check_days([2021], {FILED}, F) == []  # a filing day before the first year
+    assert S.check_days([2019], {FILED}, F) == [date(2019, 12, 31)]  # or after the last
     assert S.check_days([], {FILED}, F) == []
 
 

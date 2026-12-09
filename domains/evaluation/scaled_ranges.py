@@ -767,9 +767,10 @@ def check_days(years: Collection[int], filed: Collection[date], final_on: date) 
     between two year ends included. All before `final_on` (on it the two sets are one)."""
     if not years:
         return []
-    first = date(min(years), 1, 1)
+    first, last = date(min(years), 1, 1), date(max(years), 12, 31)
     days = {date(y, 12, 31) for y in years}
-    days |= {d for f in filed if f >= first for d in (f, date.fromordinal(f.toordinal() - 1))}
+    days |= {d for f in filed if first <= f <= last
+             for d in (f, date.fromordinal(f.toordinal() - 1))}  # fmt: skip
     return sorted(d for d in days if d < final_on)
 
 
