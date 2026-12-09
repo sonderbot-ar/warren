@@ -82,3 +82,35 @@ dec.09.2026, on the first draft.
 - **Analyst** (NO-GO on 3, all taken): the streak counted J&J's Kenvue quarters as misses and the "one in eight" claim was false on the data (45% of company-item-months), so the streak moves to part 2 to be redesigned; the seed claim was wrong (runs are keyed by run id, origins by origin id) and is dropped. Ideas taken: `typical_up`/`typical_down`, `n_fallback`, kinds by horizon tested. Idea 4 (very wide fires on Caterpillar and Coca-Cola, which are over-covered) is recorded in B and on #785, not a rule change: changing the rule after seeing it fire would fit it to results.
 - **Professor** (GO after one blocker, taken): EBIT units were ambiguous (now `margin_fraction`, a test pins 0.005). Suggestions taken: "a quarter" not "a third"; the independence claim dropped; both directions of the typical miss; fallback counts. Ideas (shrinking the scale toward the pool instead of a hard switch; a tracking signal and a sharpness lesson for the app) filed as backlog.
 - **Front-end lead** (4 blockers, all taken): a `reason` and `item` on `scale_not_yet`, and where it sits; `unit` vs `typical_unit`; `floor` in one unit per name; brief Q5, not Q3. Ideas: Q6 on the scaled pool with part 2 (said above); `n_fallback` (taken); lessons with `warren_rule` for the three codes (filed as backlog); `n_errors` stated (taken).
+
+## Results
+
+dec.09.2026, on the dec.08 snapshot (schema 26; restored, no migration). `run_ranges(..., scaled=True)` on 48 stored runs: the latest run of each company in each calendar year from 2021 to 2026 (6 per company, horizons 1–4, 192 scaled bands). The whole batch took 90 s (about 1.9 s a call, the scaled track record included); a repeat call on a 2026 run, with the origins' rows kept, 2.5 s. Nothing is stored.
+
+**Kind.** Every one of the 192 scaled bands is `scaled`: on these dates every company has a scale at every horizon. The fallback is for earlier dates (no company has a scale at h3 and h4 before 2021-05, analyst) and for a company added later; in the track record it covers 194 of 2,065 rows (the early origins), the same 194 quarters #785 named.
+
+**The company's typical miss** at quarter 1 (revenue as a share of the forecast, up / down; EBIT in margin points), latest 2026 run: Walmart 1.0% / 1.0%, 0.5 (the floor); P&G 2.3% / 2.2%, 1.3; Microsoft 3.0% / 2.9%, 4.6; J&J 3.4% / 3.3%, 3.3; Coca-Cola 5.4% / 5.1%, 6.1; Apple 8.8% / 8.1%, 3.5; Caterpillar 17.6% / 15.0%, 3.3; Exxon 29.6% / 22.8%, 7.6. Exxon's widest was 2022–2023 (44.7% / 30.9%).
+
+**The floor** sets Walmart's EBIT scale on all 24 of its bands and its revenue scale on 4 (2021 and 2025 at the 1% floor); no other company reaches it. So `scale_at_floor` is a Walmart note in practice.
+
+**Very wide** (revenue p10–p90 at least half the forecast):
+- Scaled bands: Exxon 24 of 24 (0.96 to 3.78 times the forecast), Caterpillar 24 of 24 (0.57 to 1.60), Coca-Cola 7 of 24 (0.57 to 1.13, 2021–2022), Apple 1 (exactly 0.50); none for Microsoft, J&J, P&G or Walmart.
+- Pooled bands: 2 of 24 for every company (0.51 to 0.52, quarter 4 of the 2021 run), which no screen shows with the flag today.
+- As the analyst warned, the note fires on Caterpillar, whose scaled range is about right (91% inside below), and on Coca-Cola's early years, which were over-wide. The note says the range is wide, which is true; whether it is too wide is the track record's job, shown beside it.
+
+**Track record** on the latest 2026 run (origins from 2021 to before 2026-10-30, 2,065 rows, 194 of them pooled fallback): all companies, revenue 81.2% inside (pooled 82.8%), EBIT 86.6% (pooled 83.9%), both `held`. Per company, revenue / EBIT, scaled against pooled:
+
+| Company | Scaled revenue | Pooled revenue | Scaled EBIT | Pooled EBIT |
+|---|---|---|---|---|
+| Apple | 58.8% too narrow | 82.0% | 82.0% | 90.8% |
+| Caterpillar | 91.3% | 70.9% | 90.2% | 99.6% too wide |
+| J&J | 75.7% | 89.0% | 76.4% | 81.7% |
+| Coca-Cola | 92.8% | 90.5% | 84.0% | 75.3% |
+| Microsoft | 81.7% | 100% too wide | 96.6% too wide | 94.3% |
+| P&G | 82.5% | 100% too wide | 85.6% | 93.5% |
+| Walmart | 81.2% | 100% too wide | 94.1% | 100% too wide |
+| Exxon | 84.6% | 28.3% too narrow | 84.3% | 35.4% too narrow |
+
+Companies inside 65–95%: scaled 7 of 8 on revenue (Apple out) and 7 of 8 on EBIT (Microsoft out); pooled 3 of 8 and 5 of 8. This agrees with #125 (which used the stored build and only the common quarters) in direction and size: Apple's revenue is the one the scaled range gets wrong, for the reason v0.10.114 found (its forecast ran one way for years).
+
+**What it means for the screen.** If the app switches to the scaled range, Exxon and Caterpillar always carry the very-wide note, Walmart always carries the floor note, Apple's own record says its revenue range has been too narrow, and the all-companies record moves from 82.8% to 81.2% on revenue and from 83.9% to 86.6% on EBIT. Said on #785 for the front-end team.
