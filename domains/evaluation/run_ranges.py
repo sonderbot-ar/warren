@@ -272,7 +272,7 @@ def _at_floor(item: str, h: int, sc) -> Coded:
     )  # fmt: skip
 
 
-def fallback_reason(known_h: list[R.ErrorPair], ticker: str, n_pool: int) -> str:
+def fallback_reason(known_h: list[R.ErrorPair], ticker: str) -> str:
     own = [p for p in known_h if p.ticker == ticker]
     if len(own) < S.MIN_OWN_PAIRS:
         return "own_pairs"
@@ -283,7 +283,7 @@ def fallback_reason(known_h: list[R.ErrorPair], ticker: str, n_pool: int) -> str
 
 def _not_yet(h: int, known_h: list[R.ErrorPair], ticker: str, n_pool: int) -> Coded:
     own = [p for p in known_h if p.ticker == ticker]
-    reason = fallback_reason(known_h, ticker, n_pool)
+    reason = fallback_reason(known_h, ticker)
     return Coded(
         "scale_not_yet",
         {"horizon": h, "reason": reason, "n_own_pairs": len(own),

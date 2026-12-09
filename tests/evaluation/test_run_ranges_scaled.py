@@ -114,6 +114,15 @@ def test_without_a_scaled_range_it_falls_back_to_the_pooled_band(pairs, reason):
     assert "scale_not_yet" not in codes(pooled)  # the pooled band itself is untouched
 
 
+def test_the_fallback_notes_params_are_exactly_these():
+    pairs = pairs_of(11) + pairs_of(25, "BBB", start=100)
+    b = third(RN.bands(FC, pairs, ON, "AAA", "r", N, scaled=True)[1])
+    assert b.notes[0].params == {
+        "horizon": 1, "reason": "own_pairs", "n_own_pairs": 11, "n_own_quarters": 11,
+        "min_own_pairs": 12, "min_own_quarters": 8, "n_pool": 0, "min_pool": 20,
+    }  # fmt: skip
+
+
 def test_no_pooled_band_either_leaves_the_scaled_band_missing():
     pooled, _, b = RN.bands(FC, pairs_of(15), ON, "AAA", "r", N, scaled=True)[1]
     assert pooled.missing.code == "no_history"
