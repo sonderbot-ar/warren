@@ -26,6 +26,7 @@ difference.
     python -m domains.evaluation ranges run --run-id R [--sim-id S] [--scaled] [--json]
     python -m domains.evaluation ranges scaled-test [--build B]
     python -m domains.evaluation ranges streak-test [--out FILE] [--write]
+    python -m domains.evaluation ranges streak-why [--out FILE]
 
 M9 (honest ranges): `origins` runs the baseline on the 1st of every month for every company and
 stores each forecast quarter's miss; `test` builds every range from the misses public on its
@@ -269,6 +270,29 @@ def cmd_ranges_streak_test(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_ranges_streak_why(args: argparse.Namespace) -> int:
+    """Backlog #799 item 2: why the scaled range covers better during a streak. A report only;
+    nothing is stored."""
+    from domains.evaluation import ranges, streak_why
+
+    with get_db_connection() as conn:
+        apply_migrations(conn)
+        try:
+            result = streak_why.run_why(conn)
+        except (ranges.RangeError, streak_why.PairingError) as e:
+            print(f"error: {e}", file=sys.stderr)
+            return 1
+    path = (
+        Path(args.out)
+        if args.out
+        else (PROJECT_ROOT / "data" / "reports" / "eval" / f"streak_why_{result.measured_to}.md")
+    )
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(streak_why.render(result), encoding="utf-8")
+    print(f"{_shown(path)}")
+    return 0
+
+
 def cmd_ranges_basis_flags_check(args: argparse.Namespace) -> int:
     """Backlog #789: the change-of-basis flags read on each year end and each flag's filing day
     (and the day before) against the final flags cut at that day; exit 1 on any difference."""
@@ -493,6 +517,9 @@ def build_parser() -> argparse.ArgumentParser:
     rst.add_argument("--out", type=Path, help="where to write the report")
     rst.add_argument("--write", action="store_true", help="store the result the notes carry")
     rst.set_defaults(func=cmd_ranges_streak_test)
+    rsw = rcmd.add_parser("streak-why", help="why the scaled range covers better in a streak")
+    rsw.add_argument("--out", type=Path, help="where to write the report")
+    rsw.set_defaults(func=cmd_ranges_streak_why)
     rbf = rcmd.add_parser(
         "basis-flags-check", help="are the change-of-basis flags point in time (#789)"
     )
