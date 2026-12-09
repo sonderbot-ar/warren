@@ -71,3 +71,7 @@ dec.09.2026, on the dec.08 snapshot (schema 26), build `ranges_2026-11-25_1` (fi
 | Exxon | 43 | 69 |
 
 No flag is read before its actual was filed, none comes late, none is taken away by a later filing, every flag has a stored filing date and each flag's own date equals it. A first build of the command that checked only year ends and each flag's own filing day gave 84 checks, no difference, in 22 s; v0.10.114's one-off year-end script gave 56. Nothing in the app or any stored row changes.
+
+## PR review
+
+Gatekeeper GO on PR #790 (3,866 passed; J&J and P&G re-run: 138 checks, no difference, matching the table). Taken: note 1, filing days after `--to-year` are no longer checked (the default `--to-year` is F's year, so the result above is unchanged). Left to backlog: a flag's own date per item rather than per quarter (a company that files revenue before EBIT would show a false `date_mismatch`), a clearer kind for a flag with no filing behind it, and a property test of the days rule.
