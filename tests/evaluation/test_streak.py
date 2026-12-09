@@ -2,6 +2,7 @@
 
 import json
 from datetime import date, timedelta
+from pathlib import Path
 
 import pytest
 
@@ -263,4 +264,4 @@ def test_the_command_takes_its_flags():
     from domains.evaluation import __main__ as cli
 
     args = cli.build_parser().parse_args(["ranges", "streak-test", "--out", "x.md", "--write"])
-    assert (args.out, args.write, args.func) == ("x.md", True, cli.cmd_ranges_streak_test)
+    assert (args.out, args.write, args.func) == (Path("x.md"), True, cli.cmd_ranges_streak_test)

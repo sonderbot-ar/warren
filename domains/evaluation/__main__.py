@@ -490,7 +490,7 @@ def build_parser() -> argparse.ArgumentParser:
     rsc.add_argument("--build", help="a stored range build (default: the newest)")
     rsc.set_defaults(func=cmd_ranges_scaled_test)
     rst = rcmd.add_parser("streak-test", help="does a streak of one-way misses hurt coverage")
-    rst.add_argument("--out", help="where to write the report")
+    rst.add_argument("--out", type=Path, help="where to write the report")
     rst.add_argument("--write", action="store_true", help="store the result the notes carry")
     rst.set_defaults(func=cmd_ranges_streak_test)
     rbf = rcmd.add_parser(
