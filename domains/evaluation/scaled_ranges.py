@@ -836,7 +836,7 @@ def basis_flags_check(
                 own = read_on[f]
                 if f not in dated:
                     kind, detail = "taken_away", ""
-                elif own is not None and own <= day:
+                elif own is not None and own <= day < dated[f]:
                     kind, detail = "partial_quarter", f"read on {own}, quarter filed {dated[f]}"
                 else:
                     kind, detail = "look_ahead", f"filed {dated[f]}"

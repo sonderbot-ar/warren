@@ -68,3 +68,7 @@ dec.09.2026, on the first draft. *Analyst*: NO-GO, two blockers, both taken: the
 ## Results
 
 dec.09.2026, on the dec.08 snapshot (schema 26), build `ranges_2026-11-25_1` (final day 2026-11-24): **546 checks, no difference** (exit 0) in 2 min 20 s, the same as v0.10.115: no flag has an empty date and none is read early from part of a quarter, as expected when every company files both items on one day. Nothing in the app or any stored row changes.
+
+## PR review
+
+Gatekeeper GO on PR #793 (ruff clean, 262 targeted tests pass, J&J re-run: 69 checks, no difference). Taken: the `partial_quarter` condition now states `own <= day < stored date` in full, so it stays right if the reader's `as_of < on` filter ever changes. Left: a test of the command's exit code with only a `partial_quarter` (the exit reads `BasisCheck.failures`, which the tests cover).
