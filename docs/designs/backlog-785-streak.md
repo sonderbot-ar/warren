@@ -79,6 +79,26 @@ This is a conditional-coverage check (Christoffersen 1998): a calibrated range's
 
 Serves brief Q5's "¿Qué tan seguro?" panel, the front-end team's #785 item 5. Additive and opt-in: with `scaled=True`, `RunRanges.notes` may gain one `forecast_streak` note per item, carrying the test's verdict per item (`test.earned`) and its figures; `RANGE_LESSONS` adds four lessons. Without `scaled=True` nothing changes. The note needs a Spanish sentence before it is shown (the front-end's draft is on #785); its second clause ("el rango puede quedarse corto") may be said only for an item whose `test.earned` is true, and each item's verdict stands alone (revenue may earn it and EBIT not). The fire share comes to the front-end team with the results before anything is shown (its constraint 4); nobody retunes N. No brief question changes; no output is renamed or removed.
 
+## Results
+
+dec.09.2026, on the dec.08 snapshot (schema 26, restored; misses filed to 2026-11-02, errors sha256 `4a6dc9f654a5`). `ranges streak-test` takes 24 s; run twice, the reports are identical. The result is stored in `domains/evaluation/streak_test.json`.
+
+**The warning does not earn its sentence, for either item. During a streak the scaled range covered more often, not less.**
+
+| Item | Coverage, streak on | Coverage, off | Rows on / off | Within-company difference (off − on) | 90% interval | Earned |
+|---|---|---|---|---|---|---|
+| Revenue | 89.5% | 74.2% | 956 / 1,120 | −16.3 points | −23.1 to −9.0 | no |
+| EBIT | 89.3% | 85.2% | 782 / 1,294 | −1.9 points | −6.0 to +2.0 | no |
+
+- Leaving any one company out changes nothing: every revenue difference stays between −11.5 and −19.2 points, every EBIT one between −4.1 and 0. Without Apple (reading only), revenue on 94.7% against off 75.9%.
+- Apple, the case that prompted the rule, is the same on and off (revenue 58.7% on, 58.9% off): its range is too narrow all the time, not more so during a streak.
+- **Why, as far as the data show.** A streak usually follows a stretch of large misses in one direction, and those large misses have already widened the company's scale (Exxon: 100% inside during streaks, 61% otherwise). The range has caught up by the time four quarters have passed. The misses that leave the range are mostly the first large ones, before any streak exists.
+- Among rows outside while on, the share outside on the streak's side: revenue 56%, EBIT 71%. When the range does miss during a streak, it usually misses in the streak's direction, but that happens rarely.
+
+**It is not rare.** A streak is on in 46% of company-months for revenue and 39% for EBIT (from 2021-01 to 2026-10). Per company it ranges from 19% (Walmart) to 61% (Caterpillar) for revenue, and from 7% (Walmart) to 74% (Microsoft) for EBIT. Part 1's first draft fired 45%. Counting each quarter once did not make streaks rarer, because Warren's quarter-ahead misses really do persist: Apple's forecast was above the reported revenue in each of the ten quarters from FY2022Q1 to FY2024Q2, then below in every quarter from FY2025Q1 to FY2026Q3. Streaks of 4 are the most common length (65 company-months for revenue), and 10 or more come up 35 times.
+
+**What it means for the screen.** By the rule fixed before results, "el rango puede quedarse corto" must not be said: `test.earned` is false for both items. The streak itself is true and coded. Whether a true but common fact (Warren's forecast ran one way for n quarters) belongs on the screen without the warning is the front-end team's call under its constraint 4. Posted on #785. The persistence itself is a forecasting finding: the baseline's quarter-ahead misses are autocorrelated, which is the bias a tracking signal or a bias correction would address (left as backlog).
+
 ## Design review
 
 dec.09.2026, on the first draft.
