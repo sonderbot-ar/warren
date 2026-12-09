@@ -270,3 +270,21 @@ def test_the_call_round_trips_through_json_and_the_command_takes_the_flag(compan
     assert "scaled pool (past misses of every company, resized to TST)" in RN.render(out)
     args = cli.build_parser().parse_args(["ranges", "run", "--run-id", run, "--scaled"])
     assert args.scaled is True
+
+
+def test_a_run_with_the_flag_carries_a_streak_note_and_without_it_none(company, run):
+    # backlog #785 part 2a: four quarters before the run's date, each forecast too high
+    for i, (y, q) in enumerate([(2018, 1), (2018, 2), (2018, 3), (2018, 4)]):
+        add_origin(company, "TST", date(2018, 1, 1) + timedelta(days=i), [
+            {"h": 1, "period": f"FY{y}Q{q}", "period_end": f"{y}-{3 * q:02d}-28",
+             "filed": date(2019, 2, 1), "actual_rev": 98.0, "actual_ebit": 10.0}])  # fmt: skip
+    RN.forget_kept_rows()
+    out = RN.run_ranges(company, run, N, scaled=True, coverage=False, check_basis=False)
+    (note,) = [n for n in out.notes if n.code == "forecast_streak"]  # EBIT's miss is 0
+    assert (note.params["item"], note.params["direction"], note.params["n_quarters"]) == (
+        "revenue", "forecast_above", 4)  # fmt: skip
+    assert (note.params["first_period"], note.params["last_period"]) == ("FY2018Q1", "FY2018Q4")
+    assert note.params["basis_checked"] is False
+    assert json.loads(json.dumps(out.to_dict()))["notes"][-1]["code"] == "forecast_streak"
+    plain = RN.run_ranges(company, run, N, coverage=False, check_basis=False)
+    assert all(n.code != "forecast_streak" for n in plain.notes)
