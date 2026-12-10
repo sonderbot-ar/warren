@@ -68,7 +68,23 @@ None: a report only, no output added to any query, nothing renamed or removed, n
 
 ## Results
 
-(Step 2.)
+dec.10.2026, on the dec.10 snapshot (schema 27, restored; misses filed to 2026-11-02, errors sha256 `4a6dc9f654a5`, the same misses v0.10.118 and v0.10.119 read). `ranges bias-check` takes 7 s; 522 revenue and 525 EBIT rows at horizon 1, 25 calendar-quarter clusters.
+
+**The verdict is not met for either item. A correction by the last year's average miss would not have helped in a way this test can show, and beyond one quarter ahead it would have hurt badly.**
+
+| Item, horizon 1 | Skill (MAE) | Skill (RMSE) | Slope of e on b | Lowest skill with one company left out | Mean of company skills | Trigg-gated skill (fires) | Verdict |
+|---|---|---|---|---|---|---|---|
+| Revenue | +8.5% (−0.7% to +17.5%) | +2.4% (−10.7% to +15.0%) | 0.53 (0.37 to 0.67) | +1.8% (without Exxon) | −0.9% | −6.3% (15% of rows) | not met |
+| EBIT | −8.2% (−21.1% to +4.0%) | −7.3% (−26.6% to +6.5%) | 0.32 (0.11 to 0.66) | −14.7% (without Microsoft) | −7.7% | −6.8% (26%) | not met |
+
+- **Revenue came close.** Pooled, the correction removed 8.5% of the average quarter-ahead miss and stayed positive with each company left out, but the interval reaches below zero (−0.7%), so the test is not passed. The company-by-company picture is split: Exxon +19.8%, Apple +13.4%, Coca-Cola +7.3%, Microsoft +6.6%, P&G +2.8%, Caterpillar −0.6%, Walmart −23.6%, J&J −33.2%. The mean of company skills is −0.9%: the pooled gain is carried by the companies with large misses.
+- **EBIT is worse with the correction** (−8.2%), except Microsoft (+40.3%, 13.5% to 60.9%), whose margin forecast ran below reported margins for most of 2021–26.
+- **The misses persist, but only about half carries over.** The slope of the next miss on the last year's average is 0.53 for revenue and 0.32 for EBIT at horizon 1, and falls to about 0 by four quarters ahead (revenue 0.01, EBIT −0.24). A full correction overshoots: it moves the forecast by the whole past average when only about half of it comes back. This is why RMSE skill is lower than MAE skill: the overshoots are the large errors.
+- **Further ahead the correction hurts:** revenue −8.1%, −28.4%, −41.2% at horizons 2–4; EBIT −22.2%, −36.6%, −47.2%. Last year's bias says little about a quarter a year away.
+- **Trigg's gate is worse than no gate** for both items (revenue −6.3%, EBIT −6.8%): when the signal fires the run is usually near its end, so the correction lands as the misses turn. It fires on 15% of revenue rows and 26% of EBIT rows (Walmart revenue 49%, Microsoft EBIT 86%).
+- **Left out:** J&J 52 revenue and 67 EBIT rows (the Kenvue restatement ends the history) and 41 / 46 scored rows on a change-of-basis quarter; Coca-Cola 16 and 16; Exxon 32 revenue rows. No company ran short of history otherwise.
+
+**What it means.** Goodwin's (2000) prior holds: a bias correction pays only when the bias is large and stable, and Warren's is neither for most companies. The forecasts stay as they are, and no decision goes to the owner. A shrunk correction (about half of b, as the slope suggests) is the obvious next idea, but choosing the half from these results and testing it on the same misses would be tuning after the fact; it needs misses that are not in this set (the quarters filed after 2026-11-02) and is filed as an idea, not run. For the app: nothing changes; the honest sentence for a student is that the forecast's one-way misses partly persist (about half the past year's average carries into the next quarter), but correcting for them by hand would not have made Warren more accurate. The full report is `data/reports/eval/bias_check_2026-11-02.md` (not committed; rebuilt by the command).
 
 ## Design review
 
