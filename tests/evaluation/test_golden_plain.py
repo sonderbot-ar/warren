@@ -110,7 +110,7 @@ def test_the_frozen_files_hold_real_bands_and_cells():
     """The fixture reaches the parts the options add to: bands with numbers, judged or counted
     coverage and track-record cells, and rows with a benchmark."""
     rr = json.loads((GOLDEN / "run_ranges_plain.json").read_text(encoding="utf-8"))
-    assert any(b["revenue"] for q in rr["quarters"] for b in q["bands"])
+    assert any(b["revenue"] and b["ebit"] for q in rr["quarters"] for b in q["bands"])
     assert any(q["horizon"] > 4 for q in rr["quarters"])
     tr = json.loads((GOLDEN / "track_record_plain.json").read_text(encoding="utf-8"))
     assert tr["rows"] and tr["summaries"]
