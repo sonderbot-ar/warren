@@ -122,6 +122,7 @@ def test_0012_applies_to_a_v11_database(db_path, tmp_path):
             24,
             25,
             26,
+            27,
         ]
         tables = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}
         assert {"llm_calls", "event_classifications", "headline_checks", "shock_proposals",

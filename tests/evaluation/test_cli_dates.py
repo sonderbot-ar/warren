@@ -45,8 +45,9 @@ def test_a_mistyped_day_is_one_usage_error(command, option, bad, monkeypatch, ca
 def test_track_record_hands_its_day_on_as_a_date(monkeypatch):
     seen = []
 
-    def fake(conn, ticker, as_of):
+    def fake(conn, ticker, as_of, scaled=False):
         seen.append(as_of)
+        assert scaled is False  # only --scaled turns it on (#785 part 2b)
         raise EvaluationError("stub")
 
     monkeypatch.setattr(cli, "get_db_connection", lambda: nullcontext(None))
