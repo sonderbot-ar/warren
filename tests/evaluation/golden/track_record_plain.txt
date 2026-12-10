@@ -1,0 +1,76 @@
+TST track record as of 2021-07-01: monthly baseline forecasts against the actuals as first reported; USD millions
+
+| Item | Horizon | Quarters | Warren's median miss | Benchmark's | Skill | Warren closer | Verdict | Pooled range held | Own range held |
+|---|---|---|---|---|---|---|---|---|---|
+| revenue | all | 16 | 2.0% | 4.8% | 22% | 1 of 1 | not_shown | 33% of 3 (few_scored) | 50% of 2 (few_scored) |
+| revenue | 1 | 15 | 2.0% | – | – | 0 of 0 | – | 50% of 2 (few_scored) | 50% of 2 (few_scored) |
+| revenue | 2 | 1 | 3.8% | 4.8% | 20% | 1 of 1 | few_quarters | 0% of 1 (few_scored) | – of 0 (few_scored) |
+| revenue | 3 | 0 | – | – | – | 0 of 0 | few_quarters | – of 0 (few_scored) | – of 0 (few_scored) |
+| revenue | 4 | 0 | – | – | – | 0 of 0 | few_quarters | – of 0 (few_scored) | – of 0 (few_scored) |
+| ebit | all | 16 | 0.0% | – | – | 0 of 0 | – | 67% of 3 (few_scored) | 50% of 2 (few_scored) |
+| ebit | 1 | 15 | 0.0% | – | – | 0 of 0 | – | 50% of 2 (few_scored) | 50% of 2 (few_scored) |
+| ebit | 2 | 1 | 0.0% | – | – | 0 of 0 | few_quarters | 100% of 1 (few_scored) | – of 0 (few_scored) |
+| ebit | 3 | 0 | – | – | – | 0 of 0 | few_quarters | – of 0 (few_scored) | – of 0 (few_scored) |
+| ebit | 4 | 0 | – | – | – | 0 of 0 | few_quarters | – of 0 (few_scored) | – of 0 (few_scored) |
+
+Second benchmark: the same quarter a year earlier plus the average year-on-year change known then (Foster's seasonal random walk with drift)
+| Item | Horizon | Rows | Its median miss | Warren's skill against it | Warren closer | Verdict | Pooled range, Wilson 90% | Own range, Wilson 90% |
+|---|---|---|---|---|---|---|---|---|
+| revenue | all | 0 | – | – | 0 of 0 | few_quarters | 6%–80% | 12%–88% |
+| revenue | 1 | 0 | – | – | 0 of 0 | few_quarters | 12%–88% | 12%–88% |
+| revenue | 2 | 0 | – | – | 0 of 0 | few_quarters | 0%–73% | – |
+| revenue | 3 | 0 | – | – | 0 of 0 | few_quarters | – | – |
+| revenue | 4 | 0 | – | – | 0 of 0 | few_quarters | – | – |
+| ebit | all | 0 | – | – | 0 of 0 | few_quarters | 20%–94% | 12%–88% |
+| ebit | 1 | 0 | – | – | 0 of 0 | few_quarters | 12%–88% | 12%–88% |
+| ebit | 2 | 0 | – | – | 0 of 0 | few_quarters | 27%–100% | – |
+| ebit | 3 | 0 | – | – | 0 of 0 | few_quarters | – | – |
+| ebit | 4 | 0 | – | – | 0 of 0 | few_quarters | – | – |
+
+revenue: forecast, first-reported actual, miss (+ = forecast too high)
+| Quarter | h | Made on | Forecast | Actual | Miss | Benchmark miss | Closer | Pooled | Own |
+|---|---|---|---|---|---|---|---|---|---|
+| FY2017Q1 | 1 | 2020-01-01 | 0 | 0 | 4.1% | – | – | warm_up | warm_up |
+| FY2017Q2 | 1 | 2020-01-02 | 0 | 0 | 2.0% | – | – | warm_up | warm_up |
+| FY2017Q3 | 1 | 2020-01-03 | 0 | 0 | 0.0% | – | – | warm_up | warm_up |
+| FY2017Q4 | 1 | 2020-01-04 | 0 | 0 | -2.0% | – | – | warm_up | warm_up |
+| FY2018Q1 | 1 | 2020-01-05 | 0 | 0 | -3.9% | – | – | warm_up | warm_up |
+| FY2018Q2 | 1 | 2020-01-06 | 0 | 0 | 4.1% | – | – | warm_up | warm_up |
+| FY2018Q3 | 1 | 2020-01-07 | 0 | 0 | 2.0% | – | – | warm_up | warm_up |
+| FY2018Q4 | 1 | 2020-01-08 | 0 | 0 | 0.0% | – | – | warm_up | warm_up |
+| FY2019Q1 | 1 | 2020-01-09 | 0 | 0 | -2.0% | – | – | warm_up | warm_up |
+| FY2019Q2 | 1 | 2020-01-10 | 0 | 0 | -3.9% | – | – | warm_up | warm_up |
+| FY2019Q3 | 1 | 2020-01-11 | 0 | 0 | 4.1% | – | – | warm_up | warm_up |
+| FY2019Q4 | 1 | 2020-01-12 | 0 | 0 | 2.0% | – | – | warm_up | warm_up |
+| FY2020Q1 | 1 | 2020-01-13 | 0 | 0 | 0.0% | – | – | warm_up | warm_up |
+| FY2020Q4 | 1 | 2021-01-04 | 0 | 0 | 25.0% | – | – | below | below |
+| FY2021Q1 | 1 | 2021-02-01 | 0 | 0 | -1.0% | – | – | inside | inside |
+| FY2021Q2 | 2 | 2021-03-15 | 0 | 0 | -3.8% | -4.8% | warren | above | no_history |
+
+ebit: forecast, first-reported actual, miss (+ = forecast too high)
+| Quarter | h | Made on | Forecast | Actual | Miss | Benchmark miss | Closer | Pooled | Own |
+|---|---|---|---|---|---|---|---|---|---|
+| FY2017Q1 | 1 | 2020-01-01 | 0 | 0 | 0.0% | – | – | warm_up | warm_up |
+| FY2017Q2 | 1 | 2020-01-02 | 0 | 0 | 0.0% | – | – | warm_up | warm_up |
+| FY2017Q3 | 1 | 2020-01-03 | 0 | 0 | 0.0% | – | – | warm_up | warm_up |
+| FY2017Q4 | 1 | 2020-01-04 | 0 | 0 | 0.0% | – | – | warm_up | warm_up |
+| FY2018Q1 | 1 | 2020-01-05 | 0 | 0 | 0.0% | – | – | warm_up | warm_up |
+| FY2018Q2 | 1 | 2020-01-06 | 0 | 0 | 0.0% | – | – | warm_up | warm_up |
+| FY2018Q3 | 1 | 2020-01-07 | 0 | 0 | 0.0% | – | – | warm_up | warm_up |
+| FY2018Q4 | 1 | 2020-01-08 | 0 | 0 | 0.0% | – | – | warm_up | warm_up |
+| FY2019Q1 | 1 | 2020-01-09 | 0 | 0 | 0.0% | – | – | warm_up | warm_up |
+| FY2019Q2 | 1 | 2020-01-10 | 0 | 0 | 0.0% | – | – | warm_up | warm_up |
+| FY2019Q3 | 1 | 2020-01-11 | 0 | 0 | 0.0% | – | – | warm_up | warm_up |
+| FY2019Q4 | 1 | 2020-01-12 | 0 | 0 | 0.0% | – | – | warm_up | warm_up |
+| FY2020Q1 | 1 | 2020-01-13 | 0 | 0 | 0.0% | – | – | warm_up | warm_up |
+| FY2020Q4 | 1 | 2021-01-04 | 0 | 0 | 3.8% | – | – | below | below |
+| FY2021Q1 | 1 | 2021-02-01 | 0 | 0 | 0.0% | – | – | inside | inside |
+| FY2021Q2 | 2 | 2021-03-15 | 0 | 0 | 0.0% | – | – | inside | no_history |
+
+Note: one row per target quarter and horizon, from the first monthly forecast that made it; later months repeated the same forecast. The range's share per origin (share_by_origin) is the count the forecast's own range screen uses
+Note: the benchmark is the same quarter a year earlier, as known when the forecast was made
+Note: these are the baseline's own forecasts and ranges, without news shocks
+Note: the event case library is not included: its dates were chosen around events, so they are not a fair sample of the company; the grid dates are, in their own section
+Note: the headline is all horizons together and the pooled range, the range the forecast screen shows; the other cells are detail
+Note: a second benchmark adds growth: the same quarter a year earlier plus the average year-on-year change of the quarters known when the forecast was made
+
