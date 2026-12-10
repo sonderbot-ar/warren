@@ -334,6 +334,27 @@ def _num(x: float | None) -> str:
     return "n/a" if x is None else f"{x:.4f}"
 
 
+def stored_match(conn: sqlite3.Connection, build_id: str, scaled: list[dict]) -> str | None:
+    """Whether the build's stored scaled rows (#785 part 2c) are the ones computed here: same keys
+    on the rolling test's origins, p10/p50/p90 to the cent. None for a build without the pool."""
+    build = conn.execute(
+        "SELECT notes FROM range_builds WHERE build_id = ?", (build_id,)
+    ).fetchone()
+    if build is None or POOL not in R.build_pools(build["notes"]):
+        return None
+    key = ("subject_id", "item", "period")
+    stored = {
+        tuple(r[k] for k in key): r for r in RR.rolling(RR.load_results(conn, build_id), POOL)
+    }
+    now = {tuple(r[k] for k in key): r for r in scaled if r["pool"] == POOL}
+    equal = set(stored) == set(now) and all(
+        not R._differs(stored[k][c], now[k][c], R.MONEY) for k in now for c in ("p10", "p50", "p90")
+    )
+    return f"Stored scaled rows on this test: {len(stored)}; equal to the ones computed here: " + (
+        "yes." if equal else "**no**: run `ranges reproduce` on the build."
+    )
+
+
 def render(
     conn: sqlite3.Connection,
     build_id: str,
@@ -351,6 +372,7 @@ def render(
         "own company's typical miss to the target company's; M9's pooled range uses the misses "
         "as they are. Both are compared on the quarters where both have a range.",
         "",
+        *([m, ""] if (m := stored_match(conn, build_id, scaled)) else []),
         "## Verdict",
         "",
         "| Item | Common quarters | Verdict, pooled | Verdict, scaled | Companies in 65–95%, "

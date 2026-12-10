@@ -296,3 +296,25 @@ def test_the_command_builds_two_pools_with_no_scaled(db, monkeypatch, capsys):
     assert cli.main(["ranges", "test", "--no-scaled"]) == 0
     assert cli.main(["ranges", "test"]) == 0
     assert seen == [{"scaled": False}, {"scaled": True}]
+
+
+# -- Step 3: the reports ----------------------------------------------------------------------
+
+
+def test_the_scaled_report_says_whether_its_rows_are_the_stored_ones(db):
+    b = build(db)
+    rows = S.scaled_rolling_rows(db, b, N)
+    assert rows  # the 2021 origin is on the rolling test
+    line = S.stored_match(db, b, rows)
+    assert line.startswith(f"Stored scaled rows on this test: {len(rows)};") and line.endswith(
+        "yes."
+    )
+    assert line in S.render(db, b, rows)
+    with db:
+        db.execute("UPDATE range_results SET p50 = p50 + 0.01 WHERE rowid = ?",
+                   (_scaled_ok_rowid(db, b),))  # fmt: skip
+    assert "**no**" in S.stored_match(db, b, rows)
+    assert S.stored_match(db, b, rows[1:]).endswith("run `ranges reproduce` on the build.")
+    two = build(db, scaled=False)
+    assert S.stored_match(db, two, rows) is None
+    assert "Stored scaled rows" not in S.render(db, two, rows)
