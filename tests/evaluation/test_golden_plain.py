@@ -8,7 +8,8 @@ The frozen files are in `tests/evaluation/golden/`. A later change that adds a k
 must keep it `null` without its option and name it in `NEW_NULL_KEYS`; any other change to a
 frozen file fails here. Regenerate the files (`WARREN_WRITE_GOLDEN=1 python -m pytest -n 0
 tests/evaluation/test_golden_plain.py`) only for a change meant to alter the plain output, and
-say so in the PR.
+say so in the PR. A regeneration freezes the keys named in `NEW_NULL_KEYS` into the files,
+so empty that dict in the same change.
 """
 
 import json
