@@ -2,7 +2,7 @@
 
 Issue: https://github.com/sonderbot-ar/warren/issues/807 (from the PR #806 gatekeeper) · Branch `backlog-807-golden-output` · Version v0.10.122 when merged.
 
-Status: In progress (dec.10.2026).
+Status: Done (dec.10.2026). Merged as v0.10.122 (PR #809, merge `49dbbad`); gatekeeper GO; CI green.
 
 ## Problem
 
@@ -14,7 +14,7 @@ Status: In progress (dec.10.2026).
 
 **Step 1. Frozen text and JSON of both calls, without options.**
 
-- New `tests/evaluation/test_golden_plain.py`, on the hand-made test database (Test Corp, `tests/conftest.py`): OTH's 25 misses per horizon 1–3 and TST's own 13 at horizon 1, all known by 2020-06-01 (the helpers the #785 tests use); three scored TST origins in 2021 (2021-01-04: FY2020Q4 below its range; 2021-02-01: FY2021Q1 inside; 2021-03-15: FY2021Q1 inside and FY2021Q2 above at horizon 2, where a year-earlier benchmark is stored and Warren's miss is the smaller); and a fourth origin, the run dated 2021-06-15, with no reported quarters and with forecast outputs with forecast outputs for five quarters and one later year (`Y3`, left out as on real runs).
+- New `tests/evaluation/test_golden_plain.py`, on the hand-made test database (Test Corp, `tests/conftest.py`): OTH's 25 misses per horizon 1–3 and TST's own 13 at horizon 1, all known by 2020-06-01 (the helpers the #785 tests use); three scored TST origins in 2021 (2021-01-04: FY2020Q4 below its range; 2021-02-01: FY2021Q1 inside; 2021-03-15: FY2021Q1 inside and FY2021Q2 above at horizon 2, where a year-earlier benchmark is stored and Warren's miss is the smaller); and a fourth origin, the run dated 2021-06-15, with no reported quarters and with forecast outputs for five quarters and one later year (`Y3`, left out as on real runs).
 - `track_record(conn, "TST", 2021-07-01, 200)` and `run_ranges(conn, "TST_2021-06-15_1", 200)`, both with their defaults (`check_basis=True`, the change-of-basis count), are compared with `tests/evaluation/golden/{track_record,run_ranges}_plain.{json,txt}`: the text byte for byte, the JSON byte for byte after `json.dumps(indent=1, ensure_ascii=False)`; each file ends with one newline.
 - A later change may add a key to the JSON only if it is `null` without its option and is named in `NEW_NULL_KEYS` (with the PR that added it); the name exempts the key at any depth, its value must be `null` there, and the test removes those keys before the byte comparison, so the frozen files stay as they are. Any other change fails. Regenerating the files (`WARREN_WRITE_GOLDEN=1`; the run then writes and compares the same files, so it cannot fail) is for a change meant to alter the plain output; the PR must say so and its gatekeeper checks the diff of the frozen files. They were generated on this branch, whose evaluation code is `main`'s.
 - Two guards: a test that the frozen files hold real content (revenue and EBIT bands with numbers, a quarter past horizon 4, rows held inside, below and above, a benchmark row, coverage cells with rows), so the freeze cannot pass on an empty fixture; and a test of the new-key rule (a named null key passes, an unnamed one or a non-null one fails, at any depth).
@@ -37,6 +37,10 @@ Status: In progress (dec.10.2026).
 
 - **Explainer**: eleven points. Taken: the four origins and which quarter falls where (3), the basis check named (4), the trailing newline and `ensure_ascii` (5), what a regeneration run does and who checks it (6), a named key's depth and that its value must be `null` (7, the code already checked the value), EBIT bands in the guard (8), where the files were generated (10). Answered: the helpers (1, 2) are the #785 tests' own, read in `tests/evaluation/test_run_ranges.py` and `test_track_record.py`; the numpy point (9) is that the two versions give the same files, checked by hand; mutations are by hand as in earlier test-only items (#776).
 - Analyst and professor not run (11): tests only, no number, method or output changes, as for earlier test-only items (#776, #757).
+
+## PR review (dec.10.2026)
+
+- **Gatekeeper: GO.** 640 evaluation tests, ruff clean; the golden tests pass twice, in parallel and with `-n 0`; nine mutations tried (a word, key order, a removed key, a shorter list, a changed value, an int turned float, an unnamed new key, a named non-null key: all fail; a named null key passes, as designed). Ideas: the doc repeated a phrase (fixed here); the text prints the fixture's amounts as 0 (said in *Alternatives*); a regeneration should also empty `NEW_NULL_KEYS` (one line added to the test's docstring here).
 
 ## Product impact
 
