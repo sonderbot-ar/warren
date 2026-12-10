@@ -1,6 +1,6 @@
 # Backlog #802: a miss too small to rescale
 
-Status: built, PR open (dec.10.2026). Branch `backlog-802-subnormal-miss`. From the PR #801 gatekeeper.
+Status: merged (dec.10.2026) as v0.10.120, PR #804, merge `d0d164d`. Branch `backlog-802-subnormal-miss`. From the PR #801 gatekeeper.
 
 ## Problem
 
