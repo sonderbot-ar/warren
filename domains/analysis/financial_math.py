@@ -10,6 +10,7 @@ elapsed until then, each period at its own annual rate.
 """
 
 import math
+import sys
 from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import Any
@@ -18,6 +19,9 @@ Number = Any  # float, or a numpy array of samples (M4)
 
 # Blume (1971): betas regress toward 1 over time; the adjusted beta weights the raw one by 2/3.
 BLUME_WEIGHT = 2 / 3
+
+# The smallest positive normal float; below it a float loses precision (backlog #802).
+_SMALLEST_NORMAL = sys.float_info.min
 
 
 # Why a formula has no value, as a code a run can store (backlog #9). The words a reader sees
@@ -526,12 +530,25 @@ def apply_margin_error(forecast_ebit: Number, error: Number, revenue: Number) ->
 def rescale_error(error: Number, from_scale: Number, to_scale: Number) -> Number:
     """A past miss moved from its own company's scale to another's: e · (to / from) (backlog
     #125). Written as one ratio, so a miss rescaled between equal scales is returned to the bit.
-    Both scales must be positive."""
+    Both scales must be positive.
+
+    A miss that is not zero but is, or would come back, below the smallest normal float (about
+    2.2e-308) is refused (backlog #802): below it a float keeps only a few bits, so the moved miss
+    would lose its size, and at zero its sign, without saying so. IEEE 754 lets a program signal
+    underflow instead of passing it on silently (Goldberg 1991, section 2.2.4). No real miss comes
+    near it: a nonzero log ratio or margin difference is about 1e-17 or more."""
     if _any(from_scale <= 0) or _any(to_scale <= 0):
         raise FinancialMathError(
             f"rescaling a miss needs positive scales, got {from_scale} and {to_scale}"
         )
-    return error * (to_scale / from_scale)
+    moved = error * (to_scale / from_scale)
+    tiny = (abs(error) < _SMALLEST_NORMAL) | (abs(moved) < _SMALLEST_NORMAL)
+    if _any((error != 0) & tiny):
+        raise FinancialMathError(
+            f"the miss {error!r} moved from scale {from_scale!r} to {to_scale!r} is below the "
+            "smallest normal float, so its size or sign would be lost"
+        )
+    return moved
 
 
 def log_ratio_as_shares(size: float) -> tuple[float, float]:
