@@ -27,6 +27,7 @@ difference.
     python -m domains.evaluation ranges scaled-test [--build B]
     python -m domains.evaluation ranges streak-test [--out FILE] [--write]
     python -m domains.evaluation ranges streak-why [--out FILE]
+    python -m domains.evaluation ranges bias-check [--out FILE]
 
 M9 (honest ranges): `origins` runs the baseline on the 1st of every month for every company and
 stores each forecast quarter's miss; `test` builds every range from the misses public on its
@@ -267,6 +268,29 @@ def cmd_ranges_streak_test(args: argparse.Namespace) -> int:
     if args.write:
         streak.write(result)
         print(f"wrote {_shown(streak.TEST_PATH)}")
+    print(f"{_shown(path)}")
+    return 0
+
+
+def cmd_ranges_bias_check(args: argparse.Namespace) -> int:
+    """Backlog #799 item 1: would correcting the forecast's recent one-way misses have helped?
+    A report only; nothing is stored."""
+    from domains.evaluation import bias_check, ranges
+
+    with get_db_connection() as conn:
+        apply_migrations(conn)
+        try:
+            result = bias_check.run_check(conn)
+        except ranges.RangeError as e:
+            print(f"error: {e}", file=sys.stderr)
+            return 1
+    path = (
+        Path(args.out)
+        if args.out
+        else (PROJECT_ROOT / "data" / "reports" / "eval" / f"bias_check_{result.measured_to}.md")
+    )
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(bias_check.render(result), encoding="utf-8")
     print(f"{_shown(path)}")
     return 0
 
@@ -523,6 +547,9 @@ def build_parser() -> argparse.ArgumentParser:
     rsw = rcmd.add_parser("streak-why", help="why the scaled range covers better in a streak")
     rsw.add_argument("--out", type=Path, help="where to write the report")
     rsw.set_defaults(func=cmd_ranges_streak_why)
+    rbc = rcmd.add_parser("bias-check", help="would a recent-miss correction have helped")
+    rbc.add_argument("--out", type=Path, help="where to write the report")
+    rbc.set_defaults(func=cmd_ranges_bias_check)
     rbf = rcmd.add_parser(
         "basis-flags-check", help="are the change-of-basis flags point in time (#789)"
     )
