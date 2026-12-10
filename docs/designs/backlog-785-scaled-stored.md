@@ -2,7 +2,7 @@
 
 Issue: https://github.com/sonderbot-ar/warren/issues/785 · Branch `backlog-785-scaled-stored` · Follows v0.10.121 (`docs/designs/backlog-785-scaled-track-record.md`, part 2b).
 
-Status: In progress (dec.10.2026). Design reviewed (explainer, analyst); build not started.
+Status: In progress (dec.10.2026). Steps 0–4 done; PR open.
 
 ## Problem
 
@@ -43,6 +43,12 @@ Nothing new is measured, tuned or shown. The method is v0.10.113's (`scaled_rang
 - Restore the newest snapshot in `/mnt/project-files/warren-data/` (dec.08.2026); `ranges test` (as of the snapshot's actuals date) with all three pools; `ranges reproduce` on it; `ranges reproduce` on the newest stored two-pool build (must pass unchanged); `ranges scaled-test --build` on the new build says the stored rows equal the computed ones, and its coverage table is the same as on the build it replaces when the misses are the same (`errors_sha256` equal). Save a snapshot.
 - Exit: both reproduce checks print OK; build and reproduce times recorded in *Results* here.
 
+## Results (dec.10.2026, on the dec.08 snapshot)
+
+- **The build.** `ranges test --batch eval_2026-11-25_1` (the batch of the newest stored build) made `ranges_2026-12-10_1` in 9 s: 15,664 M9 rows, as before, plus 7,224 scaled rows (origins: 3,764 with a band, 1,732 with no scale yet, 328 with no actual; the grid's cases, baseline only: 772, 292, 336). Its misses are the same as the nov.25 build's (`errors_sha256` equal), and its 15,664 pooled and own rows are identical to that build's, value for value.
+- **Reproduce.** `ranges reproduce` on the new build: OK, 5,496 misses and 22,888 ranges checked (64 s). On the nov.25 two-pool build: OK, 5,496 and 15,664 (60 s), with no scaled rows expected.
+- **The report.** `ranges scaled-test` on the new build says "Stored scaled rows on this test: 4480; equal to the ones computed here: yes", and the rest of its report is the same, line for line, as on the nov.25 build: revenue failed too wide (pooled) and met on average (scaled), EBIT failed too wide both ways, with 3 → 5 and 3 → 7 companies in 65–95%, as in v0.10.113.
+
 ## Alternatives considered
 
 - **A separate table for scaled rows** (`range_scaled_results`). Avoids rebuilding `range_results`, but every reader would join two tables for one concept, and `reproduce_build` would compare two shapes. Rejected: one table, one key, one reproduce loop.
@@ -72,4 +78,4 @@ Step 4 needs the stored snapshot (`/mnt/project-files/warren-data/`); no downloa
 
 ## Where the work stopped
 
-dec.10.2026: design reviewed; Step 1 next.
+dec.10.2026: Steps 0–4 done; PR review next. Found on the way, filed as #811: a property test of `relative_width` fails on a float-cancellation example, on `main` too.
