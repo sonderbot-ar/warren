@@ -7,7 +7,9 @@ happens to cover it.
 
 import math
 import sys
+from fractions import Fraction
 
+import numpy as np
 import pytest
 from hypothesis import example, given
 from hypothesis import strategies as st
@@ -376,22 +378,91 @@ miss = st.floats(min_value=-5.0, max_value=5.0, allow_nan=False)
 scale_value = st.floats(min_value=1e-4, max_value=10.0)
 
 
+# Backlog #802: a nonzero miss that is, or would come back, below the smallest normal float is
+# refused, because there a float keeps only a few bits (5e-324 moved from 1.0 to 0.5 used to come
+# back as 0.0, a miss above the forecast turned into no miss). Every property below covers the
+# whole `miss` range, subnormals included, and says which branch each input must take, checked
+# against the exact product in fractions. A normal result is correctly rounded twice (the ratio,
+# then the product), so it is within 2u of the exact one; 4u leaves room (u = eps / 2).
+_U = sys.float_info.epsilon / 2
+_NORMAL = sys.float_info.min
+
+
+def _exact_move(error: float, a: float, b: float) -> Fraction:
+    return Fraction(error) * Fraction(b) / Fraction(a)
+
+
+def _must_refuse(error: float, a: float, b: float) -> bool | None:
+    """True when the rule must refuse, False when it must not, None on the rounding edge (the
+    exact product within 4u of the smallest normal, where rounding decides)."""
+    if error == 0:
+        return False
+    if abs(error) < _NORMAL:
+        return True
+    exact = abs(_exact_move(error, a, b))
+    if exact < Fraction(_NORMAL) * Fraction(1 - 4 * _U):
+        return True
+    if exact > Fraction(_NORMAL) * Fraction(1 + 4 * _U):
+        return False
+    return None
+
+
+def _move_or_refusal(error: float, a: float, b: float) -> float | None:
+    """The moved miss, or None when the call refused; checks the refusal is the rule's."""
+    try:
+        moved = fm.rescale_error(error, a, b)
+    except fm.FinancialMathError:
+        assert _must_refuse(error, a, b) is not False, (error, a, b)
+        return None
+    assert _must_refuse(error, a, b) is not True, (error, a, b)
+    return moved
+
+
 @given(miss, scale_value)
+@example(5e-324, 1.0)
+@example(0.0, 1.0)
 def test_rescaling_between_equal_scales_returns_the_miss_to_the_bit(error, s):
-    assert fm.rescale_error(error, s, s) == error
+    moved = _move_or_refusal(error, s, s)
+    if moved is not None:
+        assert moved == error
 
 
 @given(miss, scale_value, scale_value)
+@example(3e-308, 10.0, 1e-4)  # normal in, below normal out: refused
+@example(1e-300, 1e-4, 10.0)
 def test_rescaling_there_and_back_returns_the_miss(error, a, b):
-    back = fm.rescale_error(fm.rescale_error(error, a, b), b, a)
-    assert back == pytest.approx(error, rel=1e-12, abs=1e-300)
+    there = _move_or_refusal(error, a, b)
+    back = None if there is None else _move_or_refusal(there, b, a)
+    if back is not None:
+        assert back == pytest.approx(error, rel=1e-12, abs=0)
 
 
 @given(miss, scale_value, scale_value)
+@example(5e-324, 1.0, 0.5)  # the #802 flake: came back as 0.0
+@example(-5e-324, 1.0, 0.4)  # came back as -0.0
+@example(3e-323, 1.0, 0.7)  # a nonzero result 4.8% off: refused too
+@example(0.0, 1.0, 0.5)
+@example(-0.0, 1.0, 0.5)
 def test_rescaling_keeps_the_sign_and_scales_the_size(error, a, b):
-    moved = fm.rescale_error(error, a, b)
+    moved = _move_or_refusal(error, a, b)
+    if moved is None:
+        return
     assert (moved > 0) == (error > 0) and (moved < 0) == (error < 0)
-    assert abs(moved) == pytest.approx(abs(error) * b / a, rel=1e-12)
+    exact = _exact_move(error, a, b)
+    assert abs(Fraction(moved) - exact) <= 4 * _U * abs(exact)
+
+
+def test_a_miss_too_small_to_rescale_is_refused_and_named():
+    with pytest.raises(fm.FinancialMathError, match="5e-324") as refused:
+        fm.rescale_error(5e-324, 1.0, 0.5)
+    assert refused.value.reason == "invalid_input"
+
+
+def test_one_tiny_sample_refuses_an_array_of_misses():
+    fine = np.array([0.0, -0.0, 0.03, -0.2, 1e-17])
+    assert np.array_equal(fm.rescale_error(fine, 0.02, 0.01), fine * 0.5)
+    with pytest.raises(fm.FinancialMathError):
+        fm.rescale_error(np.array([0.03, 5e-324]), 0.02, 0.01)
 
 
 @pytest.mark.parametrize("a,b", [(0.0, 1.0), (1.0, 0.0), (-0.1, 1.0)])
