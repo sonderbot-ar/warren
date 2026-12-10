@@ -29,7 +29,6 @@ TRIGG_ALPHA = 0.1
 TRIGG_ALARM = 0.51  # Trigg (1964): about the 95% limit at alpha 0.1
 JUDGED_HORIZON = 1
 LEFT_OUT_FOR_READING = ST.LEFT_OUT_FOR_READING
-REASONS = ("history", "gap", "no_miss", "basis_change", "history_cut")
 
 
 # -- the history and the correction ------------------------------------------------------------
@@ -360,6 +359,11 @@ def _iv(m: tuple, fmt) -> str:
     return f"{fmt(p)} [{fmt(iv[0])} to {fmt(iv[1])}]" if iv else fmt(p)
 
 
+LEGEND = (
+    "Rows left out: `history`, `gap`, `no_miss`, `basis_change` and `history_cut` say why the "
+    "origin had no correction; `scored_basis_change` is a scored quarter on a change of basis, "
+    "never read by b."
+)
 VERDICT = {True: "the correction would have helped", False: "not met"}
 
 HEADER = (
@@ -407,7 +411,8 @@ def render(c: Check) -> str:
         lines.append(_row(f"horizon 1 without {LEFT_OUT_FOR_READING}", x["without_apple"]))
         for t, m in x["by_company"].items():
             lines.append(_row(f"{t} (horizon 1)", m))
-        lines += ["", "| Company | Scored quarters (horizon 1) | Rows left out, by reason |",
+        lines += ["", LEGEND,
+                  "", "| Company | Scored quarters (horizon 1) | Rows left out, by reason |",
                   "|---|---|---|"]  # fmt: skip
         for t in sorted(set(c.quarters[item]) | set(c.left_out[item])):
             why = ", ".join(f"{k} {n}" for k, n in c.left_out[item].get(t, {}).items()) or "none"
