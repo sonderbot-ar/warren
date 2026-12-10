@@ -1,0 +1,3765 @@
+{
+ "ticker": "TST",
+ "as_of": "2021-07-01",
+ "as_of_default": false,
+ "currency": "USD",
+ "errors_sha256": "76b5434f82a2bbe36e562d898b5a8de2b1a4e9e08485c07dd810b5e3b816569b",
+ "headline": {
+  "horizon": null,
+  "pool": "pooled"
+ },
+ "rows": [
+  {
+   "period": "FY2017Q1",
+   "period_end": "2017-03-28",
+   "horizon": 1,
+   "made_on": "2020-01-01",
+   "origin_id": "TST_2020-01-01",
+   "run_id": "TST_2020-01-01_1",
+   "n_origins": 1,
+   "basis_change": false,
+   "items": {
+    "revenue": {
+     "forecast": 100.0,
+     "actual": 96.07894391523232,
+     "filed_at": "2020-06-01",
+     "miss": 0.04081077419238829,
+     "signed_miss": 0.04081077419238829,
+     "miss_unit": "fraction_of_actual",
+     "benchmark_forecast": null,
+     "benchmark_miss": null,
+     "benchmark_signed_miss": null,
+     "closer": null,
+     "ranges": {
+      "pooled": {
+       "made_on": null,
+       "p10": null,
+       "p90": null,
+       "held": null,
+       "missing": {
+        "code": "warm_up",
+        "params": {
+         "made_on": "2020-01-01",
+         "origins_from": "2021-01-01"
+        },
+        "text": "ranges are scored for forecasts made from 2021-01-01; earlier ones build the history"
+       },
+       "fallback": null
+      },
+      "own": {
+       "made_on": null,
+       "p10": null,
+       "p90": null,
+       "held": null,
+       "missing": {
+        "code": "warm_up",
+        "params": {
+         "made_on": "2020-01-01",
+         "origins_from": "2021-01-01"
+        },
+        "text": "ranges are scored for forecasts made from 2021-01-01; earlier ones build the history"
+       },
+       "fallback": null
+      }
+     },
+     "benchmark_missing": {
+      "code": "no_benchmark",
+      "params": {
+       "period": "FY2017Q1",
+       "prior": "FY2016Q1"
+      },
+      "text": "the forecast's run holds no figure for FY2016Q1, the year before: no benchmark"
+     },
+     "drift": {
+      "forecast": null,
+      "step": null,
+      "n_changes": 0,
+      "miss": null,
+      "signed_miss": null,
+      "closer": null,
+      "missing": {
+       "code": "no_benchmark",
+       "params": {
+        "period": "FY2017Q1",
+        "prior": "FY2016Q1"
+       },
+       "text": "the forecast's run holds no figure for FY2016Q1, the year before: no benchmark"
+      },
+      "left_out": [],
+      "basis_checked": true
+     }
+    },
+    "ebit": {
+     "forecast": 10.0,
+     "actual": 10.0,
+     "filed_at": "2020-06-01",
+     "miss": 0.0,
+     "signed_miss": 0.0,
+     "miss_unit": "fraction_of_actual_revenue",
+     "benchmark_forecast": null,
+     "benchmark_miss": null,
+     "benchmark_signed_miss": null,
+     "closer": null,
+     "ranges": {
+      "pooled": {
+       "made_on": null,
+       "p10": null,
+       "p90": null,
+       "held": null,
+       "missing": {
+        "code": "warm_up",
+        "params": {
+         "made_on": "2020-01-01",
+         "origins_from": "2021-01-01"
+        },
+        "text": "ranges are scored for forecasts made from 2021-01-01; earlier ones build the history"
+       },
+       "fallback": null
+      },
+      "own": {
+       "made_on": null,
+       "p10": null,
+       "p90": null,
+       "held": null,
+       "missing": {
+        "code": "warm_up",
+        "params": {
+         "made_on": "2020-01-01",
+         "origins_from": "2021-01-01"
+        },
+        "text": "ranges are scored for forecasts made from 2021-01-01; earlier ones build the history"
+       },
+       "fallback": null
+      }
+     },
+     "benchmark_missing": {
+      "code": "no_benchmark",
+      "params": {
+       "period": "FY2017Q1",
+       "prior": "FY2016Q1"
+      },
+      "text": "the forecast's run holds no figure for FY2016Q1, the year before: no benchmark"
+     },
+     "drift": {
+      "forecast": null,
+      "step": null,
+      "n_changes": 0,
+      "miss": null,
+      "signed_miss": null,
+      "closer": null,
+      "missing": {
+       "code": "no_benchmark",
+       "params": {
+        "period": "FY2017Q1",
+        "prior": "FY2016Q1"
+       },
+       "text": "the forecast's run holds no figure for FY2016Q1, the year before: no benchmark"
+      },
+      "left_out": [],
+      "basis_checked": true
+     }
+    }
+   }
+  },
+  {
+   "period": "FY2017Q2",
+   "period_end": "2017-06-28",
+   "horizon": 1,
+   "made_on": "2020-01-02",
+   "origin_id": "TST_2020-01-02",
+   "run_id": "TST_2020-01-02_1",
+   "n_origins": 1,
+   "basis_change": false,
+   "items": {
+    "revenue": {
+     "forecast": 100.0,
+     "actual": 98.01986733067552,
+     "filed_at": "2020-06-01",
+     "miss": 0.020201340026755877,
+     "signed_miss": 0.020201340026755877,
+     "miss_unit": "fraction_of_actual",
+     "benchmark_forecast": null,
+     "benchmark_miss": null,
+     "benchmark_signed_miss": null,
+     "closer": null,
+     "ranges": {
+      "pooled": {
+       "made_on": null,
+       "p10": null,
+       "p90": null,
+       "held": null,
+       "missing": {
+        "code": "warm_up",
+        "params": {
+         "made_on": "2020-01-02",
+         "origins_from": "2021-01-01"
+        },
+        "text": "ranges are scored for forecasts made from 2021-01-01; earlier ones build the history"
+       },
+       "fallback": null
+      },
+      "own": {
+       "made_on": null,
+       "p10": null,
+       "p90": null,
+       "held": null,
+       "missing": {
+        "code": "warm_up",
+        "params": {
+         "made_on": "2020-01-02",
+         "origins_from": "2021-01-01"
+        },
+        "text": "ranges are scored for forecasts made from 2021-01-01; earlier ones build the history"
+       },
+       "fallback": null
+      }
+     },
+     "benchmark_missing": {
+      "code": "no_benchmark",
+      "params": {
+       "period": "FY2017Q2",
+       "prior": "FY2016Q2"
+      },
+      "text": "the forecast's run holds no figure for FY2016Q2, the year before: no benchmark"
+     },
+     "drift": {
+      "forecast": null,
+      "step": null,
+      "n_changes": 0,
+      "miss": null,
+      "signed_miss": null,
+      "closer": null,
+      "missing": {
+       "code": "no_benchmark",
+       "params": {
+        "period": "FY2017Q2",
+        "prior": "FY2016Q2"
+       },
+       "text": "the forecast's run holds no figure for FY2016Q2, the year before: no benchmark"
+      },
+      "left_out": [],
+      "basis_checked": true
+     }
+    },
+    "ebit": {
+     "forecast": 10.0,
+     "actual": 10.0,
+     "filed_at": "2020-06-01",
+     "miss": 0.0,
+     "signed_miss": 0.0,
+     "miss_unit": "fraction_of_actual_revenue",
+     "benchmark_forecast": null,
+     "benchmark_miss": null,
+     "benchmark_signed_miss": null,
+     "closer": null,
+     "ranges": {
+      "pooled": {
+       "made_on": null,
+       "p10": null,
+       "p90": null,
+       "held": null,
+       "missing": {
+        "code": "warm_up",
+        "params": {
+         "made_on": "2020-01-02",
+         "origins_from": "2021-01-01"
+        },
+        "text": "ranges are scored for forecasts made from 2021-01-01; earlier ones build the history"
+       },
+       "fallback": null
+      },
+      "own": {
+       "made_on": null,
+       "p10": null,
+       "p90": null,
+       "held": null,
+       "missing": {
+        "code": "warm_up",
+        "params": {
+         "made_on": "2020-01-02",
+         "origins_from": "2021-01-01"
+        },
+        "text": "ranges are scored for forecasts made from 2021-01-01; earlier ones build the history"
+       },
+       "fallback": null
+      }
+     },
+     "benchmark_missing": {
+      "code": "no_benchmark",
+      "params": {
+       "period": "FY2017Q2",
+       "prior": "FY2016Q2"
+      },
+      "text": "the forecast's run holds no figure for FY2016Q2, the year before: no benchmark"
+     },
+     "drift": {
+      "forecast": null,
+      "step": null,
+      "n_changes": 0,
+      "miss": null,
+      "signed_miss": null,
+      "closer": null,
+      "missing": {
+       "code": "no_benchmark",
+       "params": {
+        "period": "FY2017Q2",
+        "prior": "FY2016Q2"
+       },
+       "text": "the forecast's run holds no figure for FY2016Q2, the year before: no benchmark"
+      },
+      "left_out": [],
+      "basis_checked": true
+     }
+    }
+   }
+  },
+  {
+   "period": "FY2017Q3",
+   "period_end": "2017-09-28",
+   "horizon": 1,
+   "made_on": "2020-01-03",
+   "origin_id": "TST_2020-01-03",
+   "run_id": "TST_2020-01-03_1",
+   "n_origins": 1,
+   "basis_change": false,
+   "items": {
+    "revenue": {
+     "forecast": 100.0,
+     "actual": 100.0,
+     "filed_at": "2020-06-01",
+     "miss": 0.0,
+     "signed_miss": 0.0,
+     "miss_unit": "fraction_of_actual",
+     "benchmark_forecast": null,
+     "benchmark_miss": null,
+     "benchmark_signed_miss": null,
+     "closer": null,
+     "ranges": {
+      "pooled": {
+       "made_on": null,
+       "p10": null,
+       "p90": null,
+       "held": null,
+       "missing": {
+        "code": "warm_up",
+        "params": {
+         "made_on": "2020-01-03",
+         "origins_from": "2021-01-01"
+        },
+        "text": "ranges are scored for forecasts made from 2021-01-01; earlier ones build the history"
+       },
+       "fallback": null
+      },
+      "own": {
+       "made_on": null,
+       "p10": null,
+       "p90": null,
+       "held": null,
+       "missing": {
+        "code": "warm_up",
+        "params": {
+         "made_on": "2020-01-03",
+         "origins_from": "2021-01-01"
+        },
+        "text": "ranges are scored for forecasts made from 2021-01-01; earlier ones build the history"
+       },
+       "fallback": null
+      }
+     },
+     "benchmark_missing": {
+      "code": "no_benchmark",
+      "params": {
+       "period": "FY2017Q3",
+       "prior": "FY2016Q3"
+      },
+      "text": "the forecast's run holds no figure for FY2016Q3, the year before: no benchmark"
+     },
+     "drift": {
+      "forecast": null,
+      "step": null,
+      "n_changes": 0,
+      "miss": null,
+      "signed_miss": null,
+      "closer": null,
+      "missing": {
+       "code": "no_benchmark",
+       "params": {
+        "period": "FY2017Q3",
+        "prior": "FY2016Q3"
+       },
+       "text": "the forecast's run holds no figure for FY2016Q3, the year before: no benchmark"
+      },
+      "left_out": [],
+      "basis_checked": true
+     }
+    },
+    "ebit": {
+     "forecast": 10.0,
+     "actual": 10.0,
+     "filed_at": "2020-06-01",
+     "miss": 0.0,
+     "signed_miss": 0.0,
+     "miss_unit": "fraction_of_actual_revenue",
+     "benchmark_forecast": null,
+     "benchmark_miss": null,
+     "benchmark_signed_miss": null,
+     "closer": null,
+     "ranges": {
+      "pooled": {
+       "made_on": null,
+       "p10": null,
+       "p90": null,
+       "held": null,
+       "missing": {
+        "code": "warm_up",
+        "params": {
+         "made_on": "2020-01-03",
+         "origins_from": "2021-01-01"
+        },
+        "text": "ranges are scored for forecasts made from 2021-01-01; earlier ones build the history"
+       },
+       "fallback": null
+      },
+      "own": {
+       "made_on": null,
+       "p10": null,
+       "p90": null,
+       "held": null,
+       "missing": {
+        "code": "warm_up",
+        "params": {
+         "made_on": "2020-01-03",
+         "origins_from": "2021-01-01"
+        },
+        "text": "ranges are scored for forecasts made from 2021-01-01; earlier ones build the history"
+       },
+       "fallback": null
+      }
+     },
+     "benchmark_missing": {
+      "code": "no_benchmark",
+      "params": {
+       "period": "FY2017Q3",
+       "prior": "FY2016Q3"
+      },
+      "text": "the forecast's run holds no figure for FY2016Q3, the year before: no benchmark"
+     },
+     "drift": {
+      "forecast": null,
+      "step": null,
+      "n_changes": 0,
+      "miss": null,
+      "signed_miss": null,
+      "closer": null,
+      "missing": {
+       "code": "no_benchmark",
+       "params": {
+        "period": "FY2017Q3",
+        "prior": "FY2016Q3"
+       },
+       "text": "the forecast's run holds no figure for FY2016Q3, the year before: no benchmark"
+      },
+      "left_out": [],
+      "basis_checked": true
+     }
+    }
+   }
+  },
+  {
+   "period": "FY2017Q4",
+   "period_end": "2017-12-28",
+   "horizon": 1,
+   "made_on": "2020-01-04",
+   "origin_id": "TST_2020-01-04",
+   "run_id": "TST_2020-01-04_1",
+   "n_origins": 1,
+   "basis_change": false,
+   "items": {
+    "revenue": {
+     "forecast": 100.0,
+     "actual": 102.02013400267558,
+     "filed_at": "2020-06-01",
+     "miss": 0.019801326693244647,
+     "signed_miss": -0.019801326693244647,
+     "miss_unit": "fraction_of_actual",
+     "benchmark_forecast": null,
+     "benchmark_miss": null,
+     "benchmark_signed_miss": null,
+     "closer": null,
+     "ranges": {
+      "pooled": {
+       "made_on": null,
+       "p10": null,
+       "p90": null,
+       "held": null,
+       "missing": {
+        "code": "warm_up",
+        "params": {
+         "made_on": "2020-01-04",
+         "origins_from": "2021-01-01"
+        },
+        "text": "ranges are scored for forecasts made from 2021-01-01; earlier ones build the history"
+       },
+       "fallback": null
+      },
+      "own": {
+       "made_on": null,
+       "p10": null,
+       "p90": null,
+       "held": null,
+       "missing": {
+        "code": "warm_up",
+        "params": {
+         "made_on": "2020-01-04",
+         "origins_from": "2021-01-01"
+        },
+        "text": "ranges are scored for forecasts made from 2021-01-01; earlier ones build the history"
+       },
+       "fallback": null
+      }
+     },
+     "benchmark_missing": {
+      "code": "no_benchmark",
+      "params": {
+       "period": "FY2017Q4",
+       "prior": "FY2016Q4"
+      },
+      "text": "the forecast's run holds no figure for FY2016Q4, the year before: no benchmark"
+     },
+     "drift": {
+      "forecast": null,
+      "step": null,
+      "n_changes": 0,
+      "miss": null,
+      "signed_miss": null,
+      "closer": null,
+      "missing": {
+       "code": "no_benchmark",
+       "params": {
+        "period": "FY2017Q4",
+        "prior": "FY2016Q4"
+       },
+       "text": "the forecast's run holds no figure for FY2016Q4, the year before: no benchmark"
+      },
+      "left_out": [],
+      "basis_checked": true
+     }
+    },
+    "ebit": {
+     "forecast": 10.0,
+     "actual": 10.0,
+     "filed_at": "2020-06-01",
+     "miss": 0.0,
+     "signed_miss": 0.0,
+     "miss_unit": "fraction_of_actual_revenue",
+     "benchmark_forecast": null,
+     "benchmark_miss": null,
+     "benchmark_signed_miss": null,
+     "closer": null,
+     "ranges": {
+      "pooled": {
+       "made_on": null,
+       "p10": null,
+       "p90": null,
+       "held": null,
+       "missing": {
+        "code": "warm_up",
+        "params": {
+         "made_on": "2020-01-04",
+         "origins_from": "2021-01-01"
+        },
+        "text": "ranges are scored for forecasts made from 2021-01-01; earlier ones build the history"
+       },
+       "fallback": null
+      },
+      "own": {
+       "made_on": null,
+       "p10": null,
+       "p90": null,
+       "held": null,
+       "missing": {
+        "code": "warm_up",
+        "params": {
+         "made_on": "2020-01-04",
+         "origins_from": "2021-01-01"
+        },
+        "text": "ranges are scored for forecasts made from 2021-01-01; earlier ones build the history"
+       },
+       "fallback": null
+      }
+     },
+     "benchmark_missing": {
+      "code": "no_benchmark",
+      "params": {
+       "period": "FY2017Q4",
+       "prior": "FY2016Q4"
+      },
+      "text": "the forecast's run holds no figure for FY2016Q4, the year before: no benchmark"
+     },
+     "drift": {
+      "forecast": null,
+      "step": null,
+      "n_changes": 0,
+      "miss": null,
+      "signed_miss": null,
+      "closer": null,
+      "missing": {
+       "code": "no_benchmark",
+       "params": {
+        "period": "FY2017Q4",
+        "prior": "FY2016Q4"
+       },
+       "text": "the forecast's run holds no figure for FY2016Q4, the year before: no benchmark"
+      },
+      "left_out": [],
+      "basis_checked": true
+     }
+    }
+   }
+  },
+  {
+   "period": "FY2018Q1",
+   "period_end": "2018-03-28",
+   "horizon": 1,
+   "made_on": "2020-01-05",
+   "origin_id": "TST_2020-01-05",
+   "run_id": "TST_2020-01-05_1",
+   "n_origins": 1,
+   "basis_change": false,
+   "items": {
+    "revenue": {
+     "forecast": 100.0,
+     "actual": 104.08107741923882,
+     "filed_at": "2020-06-01",
+     "miss": 0.0392105608476768,
+     "signed_miss": -0.0392105608476768,
+     "miss_unit": "fraction_of_actual",
+     "benchmark_forecast": null,
+     "benchmark_miss": null,
+     "benchmark_signed_miss": null,
+     "closer": null,
+     "ranges": {
+      "pooled": {
+       "made_on": null,
+       "p10": null,
+       "p90": null,
+       "held": null,
+       "missing": {
+        "code": "warm_up",
+        "params": {
+         "made_on": "2020-01-05",
+         "origins_from": "2021-01-01"
+        },
+        "text": "ranges are scored for forecasts made from 2021-01-01; earlier ones build the history"
+       },
+       "fallback": null
+      },
+      "own": {
+       "made_on": null,
+       "p10": null,
+       "p90": null,
+       "held": null,
+       "missing": {
+        "code": "warm_up",
+        "params": {
+         "made_on": "2020-01-05",
+         "origins_from": "2021-01-01"
+        },
+        "text": "ranges are scored for forecasts made from 2021-01-01; earlier ones build the history"
+       },
+       "fallback": null
+      }
+     },
+     "benchmark_missing": {
+      "code": "no_benchmark",
+      "params": {
+       "period": "FY2018Q1",
+       "prior": "FY2017Q1"
+      },
+      "text": "the forecast's run holds no figure for FY2017Q1, the year before: no benchmark"
+     },
+     "drift": {
+      "forecast": null,
+      "step": null,
+      "n_changes": 0,
+      "miss": null,
+      "signed_miss": null,
+      "closer": null,
+      "missing": {
+       "code": "no_benchmark",
+       "params": {
+        "period": "FY2018Q1",
+        "prior": "FY2017Q1"
+       },
+       "text": "the forecast's run holds no figure for FY2017Q1, the year before: no benchmark"
+      },
+      "left_out": [],
+      "basis_checked": true
+     }
+    },
+    "ebit": {
+     "forecast": 10.0,
+     "actual": 10.0,
+     "filed_at": "2020-06-01",
+     "miss": 0.0,
+     "signed_miss": 0.0,
+     "miss_unit": "fraction_of_actual_revenue",
+     "benchmark_forecast": null,
+     "benchmark_miss": null,
+     "benchmark_signed_miss": null,
+     "closer": null,
+     "ranges": {
+      "pooled": {
+       "made_on": null,
+       "p10": null,
+       "p90": null,
+       "held": null,
+       "missing": {
+        "code": "warm_up",
+        "params": {
+         "made_on": "2020-01-05",
+         "origins_from": "2021-01-01"
+        },
+        "text": "ranges are scored for forecasts made from 2021-01-01; earlier ones build the history"
+       },
+       "fallback": null
+      },
+      "own": {
+       "made_on": null,
+       "p10": null,
+       "p90": null,
+       "held": null,
+       "missing": {
+        "code": "warm_up",
+        "params": {
+         "made_on": "2020-01-05",
+         "origins_from": "2021-01-01"
+        },
+        "text": "ranges are scored for forecasts made from 2021-01-01; earlier ones build the history"
+       },
+       "fallback": null
+      }
+     },
+     "benchmark_missing": {
+      "code": "no_benchmark",
+      "params": {
+       "period": "FY2018Q1",
+       "prior": "FY2017Q1"
+      },
+      "text": "the forecast's run holds no figure for FY2017Q1, the year before: no benchmark"
+     },
+     "drift": {
+      "forecast": null,
+      "step": null,
+      "n_changes": 0,
+      "miss": null,
+      "signed_miss": null,
+      "closer": null,
+      "missing": {
+       "code": "no_benchmark",
+       "params": {
+        "period": "FY2018Q1",
+        "prior": "FY2017Q1"
+       },
+       "text": "the forecast's run holds no figure for FY2017Q1, the year before: no benchmark"
+      },
+      "left_out": [],
+      "basis_checked": true
+     }
+    }
+   }
+  },
+  {
+   "period": "FY2018Q2",
+   "period_end": "2018-06-28",
+   "horizon": 1,
+   "made_on": "2020-01-06",
+   "origin_id": "TST_2020-01-06",
+   "run_id": "TST_2020-01-06_1",
+   "n_origins": 1,
+   "basis_change": false,
+   "items": {
+    "revenue": {
+     "forecast": 100.0,
+     "actual": 96.07894391523232,
+     "filed_at": "2020-06-01",
+     "miss": 0.04081077419238829,
+     "signed_miss": 0.04081077419238829,
+     "miss_unit": "fraction_of_actual",
+     "benchmark_forecast": null,
+     "benchmark_miss": null,
+     "benchmark_signed_miss": null,
+     "closer": null,
+     "ranges": {
+      "pooled": {
+       "made_on": null,
+       "p10": null,
+       "p90": null,
+       "held": null,
+       "missing": {
+        "code": "warm_up",
+        "params": {
+         "made_on": "2020-01-06",
+         "origins_from": "2021-01-01"
+        },
+        "text": "ranges are scored for forecasts made from 2021-01-01; earlier ones build the history"
+       },
+       "fallback": null
+      },
+      "own": {
+       "made_on": null,
+       "p10": null,
+       "p90": null,
+       "held": null,
+       "missing": {
+        "code": "warm_up",
+        "params": {
+         "made_on": "2020-01-06",
+         "origins_from": "2021-01-01"
+        },
+        "text": "ranges are scored for forecasts made from 2021-01-01; earlier ones build the history"
+       },
+       "fallback": null
+      }
+     },
+     "benchmark_missing": {
+      "code": "no_benchmark",
+      "params": {
+       "period": "FY2018Q2",
+       "prior": "FY2017Q2"
+      },
+      "text": "the forecast's run holds no figure for FY2017Q2, the year before: no benchmark"
+     },
+     "drift": {
+      "forecast": null,
+      "step": null,
+      "n_changes": 0,
+      "miss": null,
+      "signed_miss": null,
+      "closer": null,
+      "missing": {
+       "code": "no_benchmark",
+       "params": {
+        "period": "FY2018Q2",
+        "prior": "FY2017Q2"
+       },
+       "text": "the forecast's run holds no figure for FY2017Q2, the year before: no benchmark"
+      },
+      "left_out": [],
+      "basis_checked": true
+     }
+    },
+    "ebit": {
+     "forecast": 10.0,
+     "actual": 10.0,
+     "filed_at": "2020-06-01",
+     "miss": 0.0,
+     "signed_miss": 0.0,
+     "miss_unit": "fraction_of_actual_revenue",
+     "benchmark_forecast": null,
+     "benchmark_miss": null,
+     "benchmark_signed_miss": null,
+     "closer": null,
+     "ranges": {
+      "pooled": {
+       "made_on": null,
+       "p10": null,
+       "p90": null,
+       "held": null,
+       "missing": {
+        "code": "warm_up",
+        "params": {
+         "made_on": "2020-01-06",
+         "origins_from": "2021-01-01"
+        },
+        "text": "ranges are scored for forecasts made from 2021-01-01; earlier ones build the history"
+       },
+       "fallback": null
+      },
+      "own": {
+       "made_on": null,
+       "p10": null,
+       "p90": null,
+       "held": null,
+       "missing": {
+        "code": "warm_up",
+        "params": {
+         "made_on": "2020-01-06",
+         "origins_from": "2021-01-01"
+        },
+        "text": "ranges are scored for forecasts made from 2021-01-01; earlier ones build the history"
+       },
+       "fallback": null
+      }
+     },
+     "benchmark_missing": {
+      "code": "no_benchmark",
+      "params": {
+       "period": "FY2018Q2",
+       "prior": "FY2017Q2"
+      },
+      "text": "the forecast's run holds no figure for FY2017Q2, the year before: no benchmark"
+     },
+     "drift": {
+      "forecast": null,
+      "step": null,
+      "n_changes": 0,
+      "miss": null,
+      "signed_miss": null,
+      "closer": null,
+      "missing": {
+       "code": "no_benchmark",
+       "params": {
+        "period": "FY2018Q2",
+        "prior": "FY2017Q2"
+       },
+       "text": "the forecast's run holds no figure for FY2017Q2, the year before: no benchmark"
+      },
+      "left_out": [],
+      "basis_checked": true
+     }
+    }
+   }
+  },
+  {
+   "period": "FY2018Q3",
+   "period_end": "2018-09-28",
+   "horizon": 1,
+   "made_on": "2020-01-07",
+   "origin_id": "TST_2020-01-07",
+   "run_id": "TST_2020-01-07_1",
+   "n_origins": 1,
+   "basis_change": false,
+   "items": {
+    "revenue": {
+     "forecast": 100.0,
+     "actual": 98.01986733067552,
+     "filed_at": "2020-06-01",
+     "miss": 0.020201340026755877,
+     "signed_miss": 0.020201340026755877,
+     "miss_unit": "fraction_of_actual",
+     "benchmark_forecast": null,
+     "benchmark_miss": null,
+     "benchmark_signed_miss": null,
+     "closer": null,
+     "ranges": {
+      "pooled": {
+       "made_on": null,
+       "p10": null,
+       "p90": null,
+       "held": null,
+       "missing": {
+        "code": "warm_up",
+        "params": {
+         "made_on": "2020-01-07",
+         "origins_from": "2021-01-01"
+        },
+        "text": "ranges are scored for forecasts made from 2021-01-01; earlier ones build the history"
+       },
+       "fallback": null
+      },
+      "own": {
+       "made_on": null,
+       "p10": null,
+       "p90": null,
+       "held": null,
+       "missing": {
+        "code": "warm_up",
+        "params": {
+         "made_on": "2020-01-07",
+         "origins_from": "2021-01-01"
+        },
+        "text": "ranges are scored for forecasts made from 2021-01-01; earlier ones build the history"
+       },
+       "fallback": null
+      }
+     },
+     "benchmark_missing": {
+      "code": "no_benchmark",
+      "params": {
+       "period": "FY2018Q3",
+       "prior": "FY2017Q3"
+      },
+      "text": "the forecast's run holds no figure for FY2017Q3, the year before: no benchmark"
+     },
+     "drift": {
+      "forecast": null,
+      "step": null,
+      "n_changes": 0,
+      "miss": null,
+      "signed_miss": null,
+      "closer": null,
+      "missing": {
+       "code": "no_benchmark",
+       "params": {
+        "period": "FY2018Q3",
+        "prior": "FY2017Q3"
+       },
+       "text": "the forecast's run holds no figure for FY2017Q3, the year before: no benchmark"
+      },
+      "left_out": [],
+      "basis_checked": true
+     }
+    },
+    "ebit": {
+     "forecast": 10.0,
+     "actual": 10.0,
+     "filed_at": "2020-06-01",
+     "miss": 0.0,
+     "signed_miss": 0.0,
+     "miss_unit": "fraction_of_actual_revenue",
+     "benchmark_forecast": null,
+     "benchmark_miss": null,
+     "benchmark_signed_miss": null,
+     "closer": null,
+     "ranges": {
+      "pooled": {
+       "made_on": null,
+       "p10": null,
+       "p90": null,
+       "held": null,
+       "missing": {
+        "code": "warm_up",
+        "params": {
+         "made_on": "2020-01-07",
+         "origins_from": "2021-01-01"
+        },
+        "text": "ranges are scored for forecasts made from 2021-01-01; earlier ones build the history"
+       },
+       "fallback": null
+      },
+      "own": {
+       "made_on": null,
+       "p10": null,
+       "p90": null,
+       "held": null,
+       "missing": {
+        "code": "warm_up",
+        "params": {
+         "made_on": "2020-01-07",
+         "origins_from": "2021-01-01"
+        },
+        "text": "ranges are scored for forecasts made from 2021-01-01; earlier ones build the history"
+       },
+       "fallback": null
+      }
+     },
+     "benchmark_missing": {
+      "code": "no_benchmark",
+      "params": {
+       "period": "FY2018Q3",
+       "prior": "FY2017Q3"
+      },
+      "text": "the forecast's run holds no figure for FY2017Q3, the year before: no benchmark"
+     },
+     "drift": {
+      "forecast": null,
+      "step": null,
+      "n_changes": 0,
+      "miss": null,
+      "signed_miss": null,
+      "closer": null,
+      "missing": {
+       "code": "no_benchmark",
+       "params": {
+        "period": "FY2018Q3",
+        "prior": "FY2017Q3"
+       },
+       "text": "the forecast's run holds no figure for FY2017Q3, the year before: no benchmark"
+      },
+      "left_out": [],
+      "basis_checked": true
+     }
+    }
+   }
+  },
+  {
+   "period": "FY2018Q4",
+   "period_end": "2018-12-28",
+   "horizon": 1,
+   "made_on": "2020-01-08",
+   "origin_id": "TST_2020-01-08",
+   "run_id": "TST_2020-01-08_1",
+   "n_origins": 1,
+   "basis_change": false,
+   "items": {
+    "revenue": {
+     "forecast": 100.0,
+     "actual": 100.0,
+     "filed_at": "2020-06-01",
+     "miss": 0.0,
+     "signed_miss": 0.0,
+     "miss_unit": "fraction_of_actual",
+     "benchmark_forecast": null,
+     "benchmark_miss": null,
+     "benchmark_signed_miss": null,
+     "closer": null,
+     "ranges": {
+      "pooled": {
+       "made_on": null,
+       "p10": null,
+       "p90": null,
+       "held": null,
+       "missing": {
+        "code": "warm_up",
+        "params": {
+         "made_on": "2020-01-08",
+         "origins_from": "2021-01-01"
+        },
+        "text": "ranges are scored for forecasts made from 2021-01-01; earlier ones build the history"
+       },
+       "fallback": null
+      },
+      "own": {
+       "made_on": null,
+       "p10": null,
+       "p90": null,
+       "held": null,
+       "missing": {
+        "code": "warm_up",
+        "params": {
+         "made_on": "2020-01-08",
+         "origins_from": "2021-01-01"
+        },
+        "text": "ranges are scored for forecasts made from 2021-01-01; earlier ones build the history"
+       },
+       "fallback": null
+      }
+     },
+     "benchmark_missing": {
+      "code": "no_benchmark",
+      "params": {
+       "period": "FY2018Q4",
+       "prior": "FY2017Q4"
+      },
+      "text": "the forecast's run holds no figure for FY2017Q4, the year before: no benchmark"
+     },
+     "drift": {
+      "forecast": null,
+      "step": null,
+      "n_changes": 0,
+      "miss": null,
+      "signed_miss": null,
+      "closer": null,
+      "missing": {
+       "code": "no_benchmark",
+       "params": {
+        "period": "FY2018Q4",
+        "prior": "FY2017Q4"
+       },
+       "text": "the forecast's run holds no figure for FY2017Q4, the year before: no benchmark"
+      },
+      "left_out": [],
+      "basis_checked": true
+     }
+    },
+    "ebit": {
+     "forecast": 10.0,
+     "actual": 10.0,
+     "filed_at": "2020-06-01",
+     "miss": 0.0,
+     "signed_miss": 0.0,
+     "miss_unit": "fraction_of_actual_revenue",
+     "benchmark_forecast": null,
+     "benchmark_miss": null,
+     "benchmark_signed_miss": null,
+     "closer": null,
+     "ranges": {
+      "pooled": {
+       "made_on": null,
+       "p10": null,
+       "p90": null,
+       "held": null,
+       "missing": {
+        "code": "warm_up",
+        "params": {
+         "made_on": "2020-01-08",
+         "origins_from": "2021-01-01"
+        },
+        "text": "ranges are scored for forecasts made from 2021-01-01; earlier ones build the history"
+       },
+       "fallback": null
+      },
+      "own": {
+       "made_on": null,
+       "p10": null,
+       "p90": null,
+       "held": null,
+       "missing": {
+        "code": "warm_up",
+        "params": {
+         "made_on": "2020-01-08",
+         "origins_from": "2021-01-01"
+        },
+        "text": "ranges are scored for forecasts made from 2021-01-01; earlier ones build the history"
+       },
+       "fallback": null
+      }
+     },
+     "benchmark_missing": {
+      "code": "no_benchmark",
+      "params": {
+       "period": "FY2018Q4",
+       "prior": "FY2017Q4"
+      },
+      "text": "the forecast's run holds no figure for FY2017Q4, the year before: no benchmark"
+     },
+     "drift": {
+      "forecast": null,
+      "step": null,
+      "n_changes": 0,
+      "miss": null,
+      "signed_miss": null,
+      "closer": null,
+      "missing": {
+       "code": "no_benchmark",
+       "params": {
+        "period": "FY2018Q4",
+        "prior": "FY2017Q4"
+       },
+       "text": "the forecast's run holds no figure for FY2017Q4, the year before: no benchmark"
+      },
+      "left_out": [],
+      "basis_checked": true
+     }
+    }
+   }
+  },
+  {
+   "period": "FY2019Q1",
+   "period_end": "2019-03-28",
+   "horizon": 1,
+   "made_on": "2020-01-09",
+   "origin_id": "TST_2020-01-09",
+   "run_id": "TST_2020-01-09_1",
+   "n_origins": 1,
+   "basis_change": false,
+   "items": {
+    "revenue": {
+     "forecast": 100.0,
+     "actual": 102.02013400267558,
+     "filed_at": "2020-06-01",
+     "miss": 0.019801326693244647,
+     "signed_miss": -0.019801326693244647,
+     "miss_unit": "fraction_of_actual",
+     "benchmark_forecast": null,
+     "benchmark_miss": null,
+     "benchmark_signed_miss": null,
+     "closer": null,
+     "ranges": {
+      "pooled": {
+       "made_on": null,
+       "p10": null,
+       "p90": null,
+       "held": null,
+       "missing": {
+        "code": "warm_up",
+        "params": {
+         "made_on": "2020-01-09",
+         "origins_from": "2021-01-01"
+        },
+        "text": "ranges are scored for forecasts made from 2021-01-01; earlier ones build the history"
+       },
+       "fallback": null
+      },
+      "own": {
+       "made_on": null,
+       "p10": null,
+       "p90": null,
+       "held": null,
+       "missing": {
+        "code": "warm_up",
+        "params": {
+         "made_on": "2020-01-09",
+         "origins_from": "2021-01-01"
+        },
+        "text": "ranges are scored for forecasts made from 2021-01-01; earlier ones build the history"
+       },
+       "fallback": null
+      }
+     },
+     "benchmark_missing": {
+      "code": "no_benchmark",
+      "params": {
+       "period": "FY2019Q1",
+       "prior": "FY2018Q1"
+      },
+      "text": "the forecast's run holds no figure for FY2018Q1, the year before: no benchmark"
+     },
+     "drift": {
+      "forecast": null,
+      "step": null,
+      "n_changes": 0,
+      "miss": null,
+      "signed_miss": null,
+      "closer": null,
+      "missing": {
+       "code": "no_benchmark",
+       "params": {
+        "period": "FY2019Q1",
+        "prior": "FY2018Q1"
+       },
+       "text": "the forecast's run holds no figure for FY2018Q1, the year before: no benchmark"
+      },
+      "left_out": [],
+      "basis_checked": true
+     }
+    },
+    "ebit": {
+     "forecast": 10.0,
+     "actual": 10.0,
+     "filed_at": "2020-06-01",
+     "miss": 0.0,
+     "signed_miss": 0.0,
+     "miss_unit": "fraction_of_actual_revenue",
+     "benchmark_forecast": null,
+     "benchmark_miss": null,
+     "benchmark_signed_miss": null,
+     "closer": null,
+     "ranges": {
+      "pooled": {
+       "made_on": null,
+       "p10": null,
+       "p90": null,
+       "held": null,
+       "missing": {
+        "code": "warm_up",
+        "params": {
+         "made_on": "2020-01-09",
+         "origins_from": "2021-01-01"
+        },
+        "text": "ranges are scored for forecasts made from 2021-01-01; earlier ones build the history"
+       },
+       "fallback": null
+      },
+      "own": {
+       "made_on": null,
+       "p10": null,
+       "p90": null,
+       "held": null,
+       "missing": {
+        "code": "warm_up",
+        "params": {
+         "made_on": "2020-01-09",
+         "origins_from": "2021-01-01"
+        },
+        "text": "ranges are scored for forecasts made from 2021-01-01; earlier ones build the history"
+       },
+       "fallback": null
+      }
+     },
+     "benchmark_missing": {
+      "code": "no_benchmark",
+      "params": {
+       "period": "FY2019Q1",
+       "prior": "FY2018Q1"
+      },
+      "text": "the forecast's run holds no figure for FY2018Q1, the year before: no benchmark"
+     },
+     "drift": {
+      "forecast": null,
+      "step": null,
+      "n_changes": 0,
+      "miss": null,
+      "signed_miss": null,
+      "closer": null,
+      "missing": {
+       "code": "no_benchmark",
+       "params": {
+        "period": "FY2019Q1",
+        "prior": "FY2018Q1"
+       },
+       "text": "the forecast's run holds no figure for FY2018Q1, the year before: no benchmark"
+      },
+      "left_out": [],
+      "basis_checked": true
+     }
+    }
+   }
+  },
+  {
+   "period": "FY2019Q2",
+   "period_end": "2019-06-28",
+   "horizon": 1,
+   "made_on": "2020-01-10",
+   "origin_id": "TST_2020-01-10",
+   "run_id": "TST_2020-01-10_1",
+   "n_origins": 1,
+   "basis_change": false,
+   "items": {
+    "revenue": {
+     "forecast": 100.0,
+     "actual": 104.08107741923882,
+     "filed_at": "2020-06-01",
+     "miss": 0.0392105608476768,
+     "signed_miss": -0.0392105608476768,
+     "miss_unit": "fraction_of_actual",
+     "benchmark_forecast": null,
+     "benchmark_miss": null,
+     "benchmark_signed_miss": null,
+     "closer": null,
+     "ranges": {
+      "pooled": {
+       "made_on": null,
+       "p10": null,
+       "p90": null,
+       "held": null,
+       "missing": {
+        "code": "warm_up",
+        "params": {
+         "made_on": "2020-01-10",
+         "origins_from": "2021-01-01"
+        },
+        "text": "ranges are scored for forecasts made from 2021-01-01; earlier ones build the history"
+       },
+       "fallback": null
+      },
+      "own": {
+       "made_on": null,
+       "p10": null,
+       "p90": null,
+       "held": null,
+       "missing": {
+        "code": "warm_up",
+        "params": {
+         "made_on": "2020-01-10",
+         "origins_from": "2021-01-01"
+        },
+        "text": "ranges are scored for forecasts made from 2021-01-01; earlier ones build the history"
+       },
+       "fallback": null
+      }
+     },
+     "benchmark_missing": {
+      "code": "no_benchmark",
+      "params": {
+       "period": "FY2019Q2",
+       "prior": "FY2018Q2"
+      },
+      "text": "the forecast's run holds no figure for FY2018Q2, the year before: no benchmark"
+     },
+     "drift": {
+      "forecast": null,
+      "step": null,
+      "n_changes": 0,
+      "miss": null,
+      "signed_miss": null,
+      "closer": null,
+      "missing": {
+       "code": "no_benchmark",
+       "params": {
+        "period": "FY2019Q2",
+        "prior": "FY2018Q2"
+       },
+       "text": "the forecast's run holds no figure for FY2018Q2, the year before: no benchmark"
+      },
+      "left_out": [],
+      "basis_checked": true
+     }
+    },
+    "ebit": {
+     "forecast": 10.0,
+     "actual": 10.0,
+     "filed_at": "2020-06-01",
+     "miss": 0.0,
+     "signed_miss": 0.0,
+     "miss_unit": "fraction_of_actual_revenue",
+     "benchmark_forecast": null,
+     "benchmark_miss": null,
+     "benchmark_signed_miss": null,
+     "closer": null,
+     "ranges": {
+      "pooled": {
+       "made_on": null,
+       "p10": null,
+       "p90": null,
+       "held": null,
+       "missing": {
+        "code": "warm_up",
+        "params": {
+         "made_on": "2020-01-10",
+         "origins_from": "2021-01-01"
+        },
+        "text": "ranges are scored for forecasts made from 2021-01-01; earlier ones build the history"
+       },
+       "fallback": null
+      },
+      "own": {
+       "made_on": null,
+       "p10": null,
+       "p90": null,
+       "held": null,
+       "missing": {
+        "code": "warm_up",
+        "params": {
+         "made_on": "2020-01-10",
+         "origins_from": "2021-01-01"
+        },
+        "text": "ranges are scored for forecasts made from 2021-01-01; earlier ones build the history"
+       },
+       "fallback": null
+      }
+     },
+     "benchmark_missing": {
+      "code": "no_benchmark",
+      "params": {
+       "period": "FY2019Q2",
+       "prior": "FY2018Q2"
+      },
+      "text": "the forecast's run holds no figure for FY2018Q2, the year before: no benchmark"
+     },
+     "drift": {
+      "forecast": null,
+      "step": null,
+      "n_changes": 0,
+      "miss": null,
+      "signed_miss": null,
+      "closer": null,
+      "missing": {
+       "code": "no_benchmark",
+       "params": {
+        "period": "FY2019Q2",
+        "prior": "FY2018Q2"
+       },
+       "text": "the forecast's run holds no figure for FY2018Q2, the year before: no benchmark"
+      },
+      "left_out": [],
+      "basis_checked": true
+     }
+    }
+   }
+  },
+  {
+   "period": "FY2019Q3",
+   "period_end": "2019-09-28",
+   "horizon": 1,
+   "made_on": "2020-01-11",
+   "origin_id": "TST_2020-01-11",
+   "run_id": "TST_2020-01-11_1",
+   "n_origins": 1,
+   "basis_change": false,
+   "items": {
+    "revenue": {
+     "forecast": 100.0,
+     "actual": 96.07894391523232,
+     "filed_at": "2020-06-01",
+     "miss": 0.04081077419238829,
+     "signed_miss": 0.04081077419238829,
+     "miss_unit": "fraction_of_actual",
+     "benchmark_forecast": null,
+     "benchmark_miss": null,
+     "benchmark_signed_miss": null,
+     "closer": null,
+     "ranges": {
+      "pooled": {
+       "made_on": null,
+       "p10": null,
+       "p90": null,
+       "held": null,
+       "missing": {
+        "code": "warm_up",
+        "params": {
+         "made_on": "2020-01-11",
+         "origins_from": "2021-01-01"
+        },
+        "text": "ranges are scored for forecasts made from 2021-01-01; earlier ones build the history"
+       },
+       "fallback": null
+      },
+      "own": {
+       "made_on": null,
+       "p10": null,
+       "p90": null,
+       "held": null,
+       "missing": {
+        "code": "warm_up",
+        "params": {
+         "made_on": "2020-01-11",
+         "origins_from": "2021-01-01"
+        },
+        "text": "ranges are scored for forecasts made from 2021-01-01; earlier ones build the history"
+       },
+       "fallback": null
+      }
+     },
+     "benchmark_missing": {
+      "code": "no_benchmark",
+      "params": {
+       "period": "FY2019Q3",
+       "prior": "FY2018Q3"
+      },
+      "text": "the forecast's run holds no figure for FY2018Q3, the year before: no benchmark"
+     },
+     "drift": {
+      "forecast": null,
+      "step": null,
+      "n_changes": 0,
+      "miss": null,
+      "signed_miss": null,
+      "closer": null,
+      "missing": {
+       "code": "no_benchmark",
+       "params": {
+        "period": "FY2019Q3",
+        "prior": "FY2018Q3"
+       },
+       "text": "the forecast's run holds no figure for FY2018Q3, the year before: no benchmark"
+      },
+      "left_out": [],
+      "basis_checked": true
+     }
+    },
+    "ebit": {
+     "forecast": 10.0,
+     "actual": 10.0,
+     "filed_at": "2020-06-01",
+     "miss": 0.0,
+     "signed_miss": 0.0,
+     "miss_unit": "fraction_of_actual_revenue",
+     "benchmark_forecast": null,
+     "benchmark_miss": null,
+     "benchmark_signed_miss": null,
+     "closer": null,
+     "ranges": {
+      "pooled": {
+       "made_on": null,
+       "p10": null,
+       "p90": null,
+       "held": null,
+       "missing": {
+        "code": "warm_up",
+        "params": {
+         "made_on": "2020-01-11",
+         "origins_from": "2021-01-01"
+        },
+        "text": "ranges are scored for forecasts made from 2021-01-01; earlier ones build the history"
+       },
+       "fallback": null
+      },
+      "own": {
+       "made_on": null,
+       "p10": null,
+       "p90": null,
+       "held": null,
+       "missing": {
+        "code": "warm_up",
+        "params": {
+         "made_on": "2020-01-11",
+         "origins_from": "2021-01-01"
+        },
+        "text": "ranges are scored for forecasts made from 2021-01-01; earlier ones build the history"
+       },
+       "fallback": null
+      }
+     },
+     "benchmark_missing": {
+      "code": "no_benchmark",
+      "params": {
+       "period": "FY2019Q3",
+       "prior": "FY2018Q3"
+      },
+      "text": "the forecast's run holds no figure for FY2018Q3, the year before: no benchmark"
+     },
+     "drift": {
+      "forecast": null,
+      "step": null,
+      "n_changes": 0,
+      "miss": null,
+      "signed_miss": null,
+      "closer": null,
+      "missing": {
+       "code": "no_benchmark",
+       "params": {
+        "period": "FY2019Q3",
+        "prior": "FY2018Q3"
+       },
+       "text": "the forecast's run holds no figure for FY2018Q3, the year before: no benchmark"
+      },
+      "left_out": [],
+      "basis_checked": true
+     }
+    }
+   }
+  },
+  {
+   "period": "FY2019Q4",
+   "period_end": "2019-12-28",
+   "horizon": 1,
+   "made_on": "2020-01-12",
+   "origin_id": "TST_2020-01-12",
+   "run_id": "TST_2020-01-12_1",
+   "n_origins": 1,
+   "basis_change": false,
+   "items": {
+    "revenue": {
+     "forecast": 100.0,
+     "actual": 98.01986733067552,
+     "filed_at": "2020-06-01",
+     "miss": 0.020201340026755877,
+     "signed_miss": 0.020201340026755877,
+     "miss_unit": "fraction_of_actual",
+     "benchmark_forecast": null,
+     "benchmark_miss": null,
+     "benchmark_signed_miss": null,
+     "closer": null,
+     "ranges": {
+      "pooled": {
+       "made_on": null,
+       "p10": null,
+       "p90": null,
+       "held": null,
+       "missing": {
+        "code": "warm_up",
+        "params": {
+         "made_on": "2020-01-12",
+         "origins_from": "2021-01-01"
+        },
+        "text": "ranges are scored for forecasts made from 2021-01-01; earlier ones build the history"
+       },
+       "fallback": null
+      },
+      "own": {
+       "made_on": null,
+       "p10": null,
+       "p90": null,
+       "held": null,
+       "missing": {
+        "code": "warm_up",
+        "params": {
+         "made_on": "2020-01-12",
+         "origins_from": "2021-01-01"
+        },
+        "text": "ranges are scored for forecasts made from 2021-01-01; earlier ones build the history"
+       },
+       "fallback": null
+      }
+     },
+     "benchmark_missing": {
+      "code": "no_benchmark",
+      "params": {
+       "period": "FY2019Q4",
+       "prior": "FY2018Q4"
+      },
+      "text": "the forecast's run holds no figure for FY2018Q4, the year before: no benchmark"
+     },
+     "drift": {
+      "forecast": null,
+      "step": null,
+      "n_changes": 0,
+      "miss": null,
+      "signed_miss": null,
+      "closer": null,
+      "missing": {
+       "code": "no_benchmark",
+       "params": {
+        "period": "FY2019Q4",
+        "prior": "FY2018Q4"
+       },
+       "text": "the forecast's run holds no figure for FY2018Q4, the year before: no benchmark"
+      },
+      "left_out": [],
+      "basis_checked": true
+     }
+    },
+    "ebit": {
+     "forecast": 10.0,
+     "actual": 10.0,
+     "filed_at": "2020-06-01",
+     "miss": 0.0,
+     "signed_miss": 0.0,
+     "miss_unit": "fraction_of_actual_revenue",
+     "benchmark_forecast": null,
+     "benchmark_miss": null,
+     "benchmark_signed_miss": null,
+     "closer": null,
+     "ranges": {
+      "pooled": {
+       "made_on": null,
+       "p10": null,
+       "p90": null,
+       "held": null,
+       "missing": {
+        "code": "warm_up",
+        "params": {
+         "made_on": "2020-01-12",
+         "origins_from": "2021-01-01"
+        },
+        "text": "ranges are scored for forecasts made from 2021-01-01; earlier ones build the history"
+       },
+       "fallback": null
+      },
+      "own": {
+       "made_on": null,
+       "p10": null,
+       "p90": null,
+       "held": null,
+       "missing": {
+        "code": "warm_up",
+        "params": {
+         "made_on": "2020-01-12",
+         "origins_from": "2021-01-01"
+        },
+        "text": "ranges are scored for forecasts made from 2021-01-01; earlier ones build the history"
+       },
+       "fallback": null
+      }
+     },
+     "benchmark_missing": {
+      "code": "no_benchmark",
+      "params": {
+       "period": "FY2019Q4",
+       "prior": "FY2018Q4"
+      },
+      "text": "the forecast's run holds no figure for FY2018Q4, the year before: no benchmark"
+     },
+     "drift": {
+      "forecast": null,
+      "step": null,
+      "n_changes": 0,
+      "miss": null,
+      "signed_miss": null,
+      "closer": null,
+      "missing": {
+       "code": "no_benchmark",
+       "params": {
+        "period": "FY2019Q4",
+        "prior": "FY2018Q4"
+       },
+       "text": "the forecast's run holds no figure for FY2018Q4, the year before: no benchmark"
+      },
+      "left_out": [],
+      "basis_checked": true
+     }
+    }
+   }
+  },
+  {
+   "period": "FY2020Q1",
+   "period_end": "2020-03-28",
+   "horizon": 1,
+   "made_on": "2020-01-13",
+   "origin_id": "TST_2020-01-13",
+   "run_id": "TST_2020-01-13_1",
+   "n_origins": 1,
+   "basis_change": false,
+   "items": {
+    "revenue": {
+     "forecast": 100.0,
+     "actual": 100.0,
+     "filed_at": "2020-06-01",
+     "miss": 0.0,
+     "signed_miss": 0.0,
+     "miss_unit": "fraction_of_actual",
+     "benchmark_forecast": null,
+     "benchmark_miss": null,
+     "benchmark_signed_miss": null,
+     "closer": null,
+     "ranges": {
+      "pooled": {
+       "made_on": null,
+       "p10": null,
+       "p90": null,
+       "held": null,
+       "missing": {
+        "code": "warm_up",
+        "params": {
+         "made_on": "2020-01-13",
+         "origins_from": "2021-01-01"
+        },
+        "text": "ranges are scored for forecasts made from 2021-01-01; earlier ones build the history"
+       },
+       "fallback": null
+      },
+      "own": {
+       "made_on": null,
+       "p10": null,
+       "p90": null,
+       "held": null,
+       "missing": {
+        "code": "warm_up",
+        "params": {
+         "made_on": "2020-01-13",
+         "origins_from": "2021-01-01"
+        },
+        "text": "ranges are scored for forecasts made from 2021-01-01; earlier ones build the history"
+       },
+       "fallback": null
+      }
+     },
+     "benchmark_missing": {
+      "code": "no_benchmark",
+      "params": {
+       "period": "FY2020Q1",
+       "prior": "FY2019Q1"
+      },
+      "text": "the forecast's run holds no figure for FY2019Q1, the year before: no benchmark"
+     },
+     "drift": {
+      "forecast": null,
+      "step": null,
+      "n_changes": 0,
+      "miss": null,
+      "signed_miss": null,
+      "closer": null,
+      "missing": {
+       "code": "no_benchmark",
+       "params": {
+        "period": "FY2020Q1",
+        "prior": "FY2019Q1"
+       },
+       "text": "the forecast's run holds no figure for FY2019Q1, the year before: no benchmark"
+      },
+      "left_out": [],
+      "basis_checked": true
+     }
+    },
+    "ebit": {
+     "forecast": 10.0,
+     "actual": 10.0,
+     "filed_at": "2020-06-01",
+     "miss": 0.0,
+     "signed_miss": 0.0,
+     "miss_unit": "fraction_of_actual_revenue",
+     "benchmark_forecast": null,
+     "benchmark_miss": null,
+     "benchmark_signed_miss": null,
+     "closer": null,
+     "ranges": {
+      "pooled": {
+       "made_on": null,
+       "p10": null,
+       "p90": null,
+       "held": null,
+       "missing": {
+        "code": "warm_up",
+        "params": {
+         "made_on": "2020-01-13",
+         "origins_from": "2021-01-01"
+        },
+        "text": "ranges are scored for forecasts made from 2021-01-01; earlier ones build the history"
+       },
+       "fallback": null
+      },
+      "own": {
+       "made_on": null,
+       "p10": null,
+       "p90": null,
+       "held": null,
+       "missing": {
+        "code": "warm_up",
+        "params": {
+         "made_on": "2020-01-13",
+         "origins_from": "2021-01-01"
+        },
+        "text": "ranges are scored for forecasts made from 2021-01-01; earlier ones build the history"
+       },
+       "fallback": null
+      }
+     },
+     "benchmark_missing": {
+      "code": "no_benchmark",
+      "params": {
+       "period": "FY2020Q1",
+       "prior": "FY2019Q1"
+      },
+      "text": "the forecast's run holds no figure for FY2019Q1, the year before: no benchmark"
+     },
+     "drift": {
+      "forecast": null,
+      "step": null,
+      "n_changes": 0,
+      "miss": null,
+      "signed_miss": null,
+      "closer": null,
+      "missing": {
+       "code": "no_benchmark",
+       "params": {
+        "period": "FY2020Q1",
+        "prior": "FY2019Q1"
+       },
+       "text": "the forecast's run holds no figure for FY2019Q1, the year before: no benchmark"
+      },
+      "left_out": [],
+      "basis_checked": true
+     }
+    }
+   }
+  },
+  {
+   "period": "FY2020Q4",
+   "period_end": "2020-12-31",
+   "horizon": 1,
+   "made_on": "2021-01-04",
+   "origin_id": "TST_2021-01-04",
+   "run_id": "TST_2021-01-04_1",
+   "n_origins": 1,
+   "basis_change": false,
+   "items": {
+    "revenue": {
+     "forecast": 100.0,
+     "actual": 80.0,
+     "filed_at": "2021-05-15",
+     "miss": 0.25,
+     "signed_miss": 0.25,
+     "miss_unit": "fraction_of_actual",
+     "benchmark_forecast": null,
+     "benchmark_miss": null,
+     "benchmark_signed_miss": null,
+     "closer": null,
+     "ranges": {
+      "pooled": {
+       "made_on": "2021-01-04",
+       "p10": 98.01986733067552,
+       "p90": 102.02013400267558,
+       "held": "below",
+       "missing": null,
+       "fallback": null
+      },
+      "own": {
+       "made_on": "2021-01-04",
+       "p10": 96.07894391523232,
+       "p90": 104.08107741923882,
+       "held": "below",
+       "missing": null,
+       "fallback": null
+      }
+     },
+     "benchmark_missing": {
+      "code": "no_benchmark",
+      "params": {
+       "period": "FY2020Q4",
+       "prior": "FY2019Q4"
+      },
+      "text": "the forecast's run holds no figure for FY2019Q4, the year before: no benchmark"
+     },
+     "drift": {
+      "forecast": null,
+      "step": null,
+      "n_changes": 0,
+      "miss": null,
+      "signed_miss": null,
+      "closer": null,
+      "missing": {
+       "code": "no_benchmark",
+       "params": {
+        "period": "FY2020Q4",
+        "prior": "FY2019Q4"
+       },
+       "text": "the forecast's run holds no figure for FY2019Q4, the year before: no benchmark"
+      },
+      "left_out": [],
+      "basis_checked": true
+     }
+    },
+    "ebit": {
+     "forecast": 10.0,
+     "actual": 7.0,
+     "filed_at": "2021-05-15",
+     "miss": 0.0375,
+     "signed_miss": 0.0375,
+     "miss_unit": "fraction_of_actual_revenue",
+     "benchmark_forecast": null,
+     "benchmark_miss": null,
+     "benchmark_signed_miss": null,
+     "closer": null,
+     "ranges": {
+      "pooled": {
+       "made_on": "2021-01-04",
+       "p10": 10.0,
+       "p90": 10.0,
+       "held": "below",
+       "missing": null,
+       "fallback": null
+      },
+      "own": {
+       "made_on": "2021-01-04",
+       "p10": 10.0,
+       "p90": 10.0,
+       "held": "below",
+       "missing": null,
+       "fallback": null
+      }
+     },
+     "benchmark_missing": {
+      "code": "no_benchmark",
+      "params": {
+       "period": "FY2020Q4",
+       "prior": "FY2019Q4"
+      },
+      "text": "the forecast's run holds no figure for FY2019Q4, the year before: no benchmark"
+     },
+     "drift": {
+      "forecast": null,
+      "step": null,
+      "n_changes": 0,
+      "miss": null,
+      "signed_miss": null,
+      "closer": null,
+      "missing": {
+       "code": "no_benchmark",
+       "params": {
+        "period": "FY2020Q4",
+        "prior": "FY2019Q4"
+       },
+       "text": "the forecast's run holds no figure for FY2019Q4, the year before: no benchmark"
+      },
+      "left_out": [],
+      "basis_checked": true
+     }
+    }
+   }
+  },
+  {
+   "period": "FY2021Q1",
+   "period_end": "2021-03-31",
+   "horizon": 1,
+   "made_on": "2021-02-01",
+   "origin_id": "TST_2021-02-01",
+   "run_id": "TST_2021-02-01_1",
+   "n_origins": 2,
+   "basis_change": false,
+   "items": {
+    "revenue": {
+     "forecast": 100.0,
+     "actual": 101.0,
+     "filed_at": "2021-05-15",
+     "miss": 0.009900990099009901,
+     "signed_miss": -0.009900990099009901,
+     "miss_unit": "fraction_of_actual",
+     "benchmark_forecast": null,
+     "benchmark_miss": null,
+     "benchmark_signed_miss": null,
+     "closer": null,
+     "ranges": {
+      "pooled": {
+       "made_on": "2021-02-01",
+       "p10": 97.8257749891312,
+       "p90": 102.02013400267558,
+       "held": "inside",
+       "missing": null,
+       "fallback": null
+      },
+      "own": {
+       "made_on": "2021-02-01",
+       "p10": 96.07894391523232,
+       "p90": 104.08107741923882,
+       "held": "inside",
+       "missing": null,
+       "fallback": null
+      }
+     },
+     "benchmark_missing": {
+      "code": "no_benchmark",
+      "params": {
+       "period": "FY2021Q1",
+       "prior": "FY2020Q1"
+      },
+      "text": "the forecast's run holds no figure for FY2020Q1, the year before: no benchmark"
+     },
+     "drift": {
+      "forecast": null,
+      "step": null,
+      "n_changes": 0,
+      "miss": null,
+      "signed_miss": null,
+      "closer": null,
+      "missing": {
+       "code": "no_benchmark",
+       "params": {
+        "period": "FY2021Q1",
+        "prior": "FY2020Q1"
+       },
+       "text": "the forecast's run holds no figure for FY2020Q1, the year before: no benchmark"
+      },
+      "left_out": [],
+      "basis_checked": true
+     }
+    },
+    "ebit": {
+     "forecast": 10.0,
+     "actual": 10.0,
+     "filed_at": "2021-05-15",
+     "miss": 0.0,
+     "signed_miss": 0.0,
+     "miss_unit": "fraction_of_actual_revenue",
+     "benchmark_forecast": null,
+     "benchmark_miss": null,
+     "benchmark_signed_miss": null,
+     "closer": null,
+     "ranges": {
+      "pooled": {
+       "made_on": "2021-02-01",
+       "p10": 10.0,
+       "p90": 10.0,
+       "held": "inside",
+       "missing": null,
+       "fallback": null
+      },
+      "own": {
+       "made_on": "2021-02-01",
+       "p10": 10.0,
+       "p90": 10.0,
+       "held": "inside",
+       "missing": null,
+       "fallback": null
+      }
+     },
+     "benchmark_missing": {
+      "code": "no_benchmark",
+      "params": {
+       "period": "FY2021Q1",
+       "prior": "FY2020Q1"
+      },
+      "text": "the forecast's run holds no figure for FY2020Q1, the year before: no benchmark"
+     },
+     "drift": {
+      "forecast": null,
+      "step": null,
+      "n_changes": 0,
+      "miss": null,
+      "signed_miss": null,
+      "closer": null,
+      "missing": {
+       "code": "no_benchmark",
+       "params": {
+        "period": "FY2021Q1",
+        "prior": "FY2020Q1"
+       },
+       "text": "the forecast's run holds no figure for FY2020Q1, the year before: no benchmark"
+      },
+      "left_out": [],
+      "basis_checked": true
+     }
+    }
+   }
+  },
+  {
+   "period": "FY2021Q2",
+   "period_end": "2021-03-31",
+   "horizon": 2,
+   "made_on": "2021-03-15",
+   "origin_id": "TST_2021-03-15",
+   "run_id": "TST_2021-03-15_1",
+   "n_origins": 1,
+   "basis_change": false,
+   "items": {
+    "revenue": {
+     "forecast": 100.0,
+     "actual": 104.0,
+     "filed_at": "2021-05-15",
+     "miss": 0.038461538461538464,
+     "signed_miss": -0.038461538461538464,
+     "miss_unit": "fraction_of_actual",
+     "benchmark_forecast": 99.0,
+     "benchmark_miss": 0.04807692307692308,
+     "benchmark_signed_miss": -0.04807692307692308,
+     "closer": "warren",
+     "ranges": {
+      "pooled": {
+       "made_on": "2021-03-15",
+       "p10": 98.01986733067552,
+       "p90": 102.02013400267558,
+       "held": "above",
+       "missing": null,
+       "fallback": null
+      },
+      "own": {
+       "made_on": null,
+       "p10": null,
+       "p90": null,
+       "held": null,
+       "missing": {
+        "code": "no_history",
+        "params": {
+         "pool": "own",
+         "min_errors": 12
+        },
+        "text": "too few past misses in the own pool on that date for a range"
+       },
+       "fallback": null
+      }
+     },
+     "benchmark_missing": null,
+     "drift": {
+      "forecast": null,
+      "step": null,
+      "n_changes": 0,
+      "miss": null,
+      "signed_miss": null,
+      "closer": null,
+      "missing": {
+       "code": "no_drift",
+       "params": {
+        "period": "FY2021Q2",
+        "n_changes": 0,
+        "min_changes": 4
+       },
+       "text": "the forecast's run holds 0 year-on-year changes, fewer than 4: no benchmark with drift for FY2021Q2"
+      },
+      "left_out": [],
+      "basis_checked": true
+     }
+    },
+    "ebit": {
+     "forecast": 10.0,
+     "actual": 10.0,
+     "filed_at": "2021-05-15",
+     "miss": 0.0,
+     "signed_miss": 0.0,
+     "miss_unit": "fraction_of_actual_revenue",
+     "benchmark_forecast": null,
+     "benchmark_miss": null,
+     "benchmark_signed_miss": null,
+     "closer": null,
+     "ranges": {
+      "pooled": {
+       "made_on": "2021-03-15",
+       "p10": 10.0,
+       "p90": 10.0,
+       "held": "inside",
+       "missing": null,
+       "fallback": null
+      },
+      "own": {
+       "made_on": null,
+       "p10": null,
+       "p90": null,
+       "held": null,
+       "missing": {
+        "code": "no_history",
+        "params": {
+         "pool": "own",
+         "min_errors": 12
+        },
+        "text": "too few past misses in the own pool on that date for a range"
+       },
+       "fallback": null
+      }
+     },
+     "benchmark_missing": {
+      "code": "no_benchmark",
+      "params": {
+       "period": "FY2021Q2",
+       "prior": "FY2020Q2"
+      },
+      "text": "the forecast's run holds no figure for FY2020Q2, the year before: no benchmark"
+     },
+     "drift": {
+      "forecast": null,
+      "step": null,
+      "n_changes": 0,
+      "miss": null,
+      "signed_miss": null,
+      "closer": null,
+      "missing": {
+       "code": "no_benchmark",
+       "params": {
+        "period": "FY2021Q2",
+        "prior": "FY2020Q2"
+       },
+       "text": "the forecast's run holds no figure for FY2020Q2, the year before: no benchmark"
+      },
+      "left_out": [],
+      "basis_checked": true
+     }
+    }
+   }
+  }
+ ],
+ "summaries": [
+  {
+   "item": "revenue",
+   "horizon": null,
+   "miss_unit": "fraction_of_actual",
+   "n_rows": 16,
+   "n_quarters": 16,
+   "median_miss": 0.020201340026755877,
+   "mean_miss": 0.037463915393738986,
+   "benchmark_median_miss": 0.04807692307692308,
+   "benchmark_mean_miss": 0.04807692307692308,
+   "skill": 0.22075055981022917,
+   "wins": 1,
+   "losses": 0,
+   "ties": 0,
+   "sign_p": 1.0,
+   "verdict": "not_shown",
+   "basis_changes": 0,
+   "ranges": {
+    "pooled": {
+     "inside": 1,
+     "below": 1,
+     "above": 1,
+     "n_rows": 3,
+     "n_quarters": 3,
+     "n_clusters": 2,
+     "share": 0.3333333333333333,
+     "interval": [
+      0.0,
+      0.5
+     ],
+     "target": 0.8,
+     "acceptable": [
+      0.65,
+      0.95
+     ],
+     "verdict": null,
+     "target_in_interval": null,
+     "width": 0.04000266672000052,
+     "others_share": null,
+     "differs_from_others": null,
+     "share_by_origin": 0.5,
+     "basis_changes": 0,
+     "basis_changes_outside": 0,
+     "missing": {
+      "code": "few_scored",
+      "params": {
+       "n_quarters": 3,
+       "min_quarters": 12
+      },
+      "text": "only 3 past quarters, fewer than 12: the figure means little"
+     },
+     "notes": [],
+     "wilson_interval": [
+      0.05908856453942457,
+      0.7992345657917934
+     ],
+     "wilson_n": 2,
+     "n_fallback": null,
+     "n_fallback_by_origin": null,
+     "without_fallback": null,
+     "others_n_fallback": null
+    },
+    "own": {
+     "inside": 1,
+     "below": 1,
+     "above": 0,
+     "n_rows": 2,
+     "n_quarters": 2,
+     "n_clusters": 2,
+     "share": 0.5,
+     "interval": [
+      0.0,
+      1.0
+     ],
+     "target": 0.8,
+     "acceptable": [
+      0.65,
+      0.95
+     ],
+     "verdict": null,
+     "target_in_interval": null,
+     "width": 0.08002133504006509,
+     "others_share": null,
+     "differs_from_others": null,
+     "share_by_origin": 0.6666666666666666,
+     "basis_changes": 0,
+     "basis_changes_outside": 0,
+     "missing": {
+      "code": "few_scored",
+      "params": {
+       "n_quarters": 2,
+       "min_quarters": 12
+      },
+      "text": "only 2 past quarters, fewer than 12: the figure means little"
+     },
+     "notes": [],
+     "wilson_interval": [
+      0.12086631942227366,
+      0.8791336805777263
+     ],
+     "wilson_n": 2,
+     "n_fallback": null,
+     "n_fallback_by_origin": null,
+     "without_fallback": null,
+     "others_n_fallback": null
+    }
+   },
+   "missing": null,
+   "notes": [
+    {
+     "code": "horizons_pooled",
+     "params": {
+      "horizons": [
+       1,
+       2,
+       3,
+       4
+      ]
+     },
+     "text": "the track record counts quarters 1 to 4 together; M9 found it about the same at each"
+    },
+    {
+     "code": "tested_per_quarter",
+     "params": {},
+     "text": "all horizons together: each target quarter counts once in the test, as the mean of its horizons' differences"
+    }
+   ],
+   "drift": {
+    "n_rows": 0,
+    "median_miss": null,
+    "mean_miss": null,
+    "skill": null,
+    "wins": 0,
+    "losses": 0,
+    "ties": 0,
+    "sign_p": null,
+    "verdict": null,
+    "missing": {
+     "code": "few_quarters",
+     "params": {
+      "n_quarters": 0,
+      "min_quarters": 12
+     },
+     "text": "only 0 past quarters, fewer than 12: the figure means little"
+    }
+   }
+  },
+  {
+   "item": "revenue",
+   "horizon": 1,
+   "miss_unit": "fraction_of_actual",
+   "n_rows": 15,
+   "n_quarters": 15,
+   "median_miss": 0.020201340026755877,
+   "mean_miss": 0.03739740718921902,
+   "benchmark_median_miss": null,
+   "benchmark_mean_miss": null,
+   "skill": null,
+   "wins": 0,
+   "losses": 0,
+   "ties": 0,
+   "sign_p": null,
+   "verdict": null,
+   "basis_changes": 0,
+   "ranges": {
+    "pooled": {
+     "inside": 1,
+     "below": 1,
+     "above": 0,
+     "n_rows": 2,
+     "n_quarters": 2,
+     "n_clusters": 2,
+     "share": 0.5,
+     "interval": [
+      0.0,
+      1.0
+     ],
+     "target": 0.8,
+     "acceptable": [
+      0.65,
+      0.95
+     ],
+     "verdict": null,
+     "target_in_interval": null,
+     "width": 0.04097312842772212,
+     "others_share": null,
+     "differs_from_others": null,
+     "share_by_origin": 0.6666666666666666,
+     "basis_changes": 0,
+     "basis_changes_outside": 0,
+     "missing": {
+      "code": "few_scored",
+      "params": {
+       "n_quarters": 2,
+       "min_quarters": 12
+      },
+      "text": "only 2 past quarters, fewer than 12: the figure means little"
+     },
+     "notes": [],
+     "wilson_interval": [
+      0.12086631942227366,
+      0.8791336805777263
+     ],
+     "wilson_n": 2,
+     "n_fallback": null,
+     "n_fallback_by_origin": null,
+     "without_fallback": null,
+     "others_n_fallback": null
+    },
+    "own": {
+     "inside": 1,
+     "below": 1,
+     "above": 0,
+     "n_rows": 2,
+     "n_quarters": 2,
+     "n_clusters": 2,
+     "share": 0.5,
+     "interval": [
+      0.0,
+      1.0
+     ],
+     "target": 0.8,
+     "acceptable": [
+      0.65,
+      0.95
+     ],
+     "verdict": null,
+     "target_in_interval": null,
+     "width": 0.08002133504006509,
+     "others_share": null,
+     "differs_from_others": null,
+     "share_by_origin": 0.6666666666666666,
+     "basis_changes": 0,
+     "basis_changes_outside": 0,
+     "missing": {
+      "code": "few_scored",
+      "params": {
+       "n_quarters": 2,
+       "min_quarters": 12
+      },
+      "text": "only 2 past quarters, fewer than 12: the figure means little"
+     },
+     "notes": [],
+     "wilson_interval": [
+      0.12086631942227366,
+      0.8791336805777263
+     ],
+     "wilson_n": 2,
+     "n_fallback": null,
+     "n_fallback_by_origin": null,
+     "without_fallback": null,
+     "others_n_fallback": null
+    }
+   },
+   "missing": null,
+   "notes": [],
+   "drift": {
+    "n_rows": 0,
+    "median_miss": null,
+    "mean_miss": null,
+    "skill": null,
+    "wins": 0,
+    "losses": 0,
+    "ties": 0,
+    "sign_p": null,
+    "verdict": null,
+    "missing": {
+     "code": "few_quarters",
+     "params": {
+      "n_quarters": 0,
+      "min_quarters": 12
+     },
+     "text": "only 0 past quarters, fewer than 12: the figure means little"
+    }
+   }
+  },
+  {
+   "item": "revenue",
+   "horizon": 2,
+   "miss_unit": "fraction_of_actual",
+   "n_rows": 1,
+   "n_quarters": 1,
+   "median_miss": 0.038461538461538464,
+   "mean_miss": 0.038461538461538464,
+   "benchmark_median_miss": 0.04807692307692308,
+   "benchmark_mean_miss": 0.04807692307692308,
+   "skill": 0.19999999999999996,
+   "wins": 1,
+   "losses": 0,
+   "ties": 0,
+   "sign_p": 1.0,
+   "verdict": null,
+   "basis_changes": 0,
+   "ranges": {
+    "pooled": {
+     "inside": 0,
+     "below": 0,
+     "above": 1,
+     "n_rows": 1,
+     "n_quarters": 1,
+     "n_clusters": 1,
+     "share": 0.0,
+     "interval": [
+      0.0,
+      0.0
+     ],
+     "target": 0.8,
+     "acceptable": [
+      0.65,
+      0.95
+     ],
+     "verdict": null,
+     "target_in_interval": null,
+     "width": 0.04000266672000052,
+     "others_share": null,
+     "differs_from_others": null,
+     "share_by_origin": 0.0,
+     "basis_changes": 0,
+     "basis_changes_outside": 0,
+     "missing": {
+      "code": "few_scored",
+      "params": {
+       "n_quarters": 1,
+       "min_quarters": 12
+      },
+      "text": "only 1 past quarters, fewer than 12: the figure means little"
+     },
+     "notes": [],
+     "wilson_interval": [
+      0.0,
+      0.7301340512159458
+     ],
+     "wilson_n": 1,
+     "n_fallback": null,
+     "n_fallback_by_origin": null,
+     "without_fallback": null,
+     "others_n_fallback": null
+    },
+    "own": {
+     "inside": 0,
+     "below": 0,
+     "above": 0,
+     "n_rows": 0,
+     "n_quarters": 0,
+     "n_clusters": 0,
+     "share": null,
+     "interval": null,
+     "target": 0.8,
+     "acceptable": [
+      0.65,
+      0.95
+     ],
+     "verdict": null,
+     "target_in_interval": null,
+     "width": null,
+     "others_share": null,
+     "differs_from_others": null,
+     "share_by_origin": null,
+     "basis_changes": 0,
+     "basis_changes_outside": 0,
+     "missing": {
+      "code": "few_scored",
+      "params": {
+       "n_quarters": 0,
+       "min_quarters": 12
+      },
+      "text": "only 0 past quarters, fewer than 12: the figure means little"
+     },
+     "notes": [],
+     "wilson_interval": null,
+     "wilson_n": null,
+     "n_fallback": null,
+     "n_fallback_by_origin": null,
+     "without_fallback": null,
+     "others_n_fallback": null
+    }
+   },
+   "missing": {
+    "code": "few_quarters",
+    "params": {
+     "n_quarters": 1,
+     "min_quarters": 12
+    },
+    "text": "only 1 past quarters, fewer than 12: the figure means little"
+   },
+   "notes": [
+    {
+     "code": "overlapping_horizon",
+     "params": {},
+     "text": "forecasts two or more quarters ahead overlap from one quarter to the next, so their misses are not independent: no verdict is given at this horizon"
+    }
+   ],
+   "drift": {
+    "n_rows": 0,
+    "median_miss": null,
+    "mean_miss": null,
+    "skill": null,
+    "wins": 0,
+    "losses": 0,
+    "ties": 0,
+    "sign_p": null,
+    "verdict": null,
+    "missing": {
+     "code": "few_quarters",
+     "params": {
+      "n_quarters": 0,
+      "min_quarters": 12
+     },
+     "text": "only 0 past quarters, fewer than 12: the figure means little"
+    }
+   }
+  },
+  {
+   "item": "revenue",
+   "horizon": 3,
+   "miss_unit": "fraction_of_actual",
+   "n_rows": 0,
+   "n_quarters": 0,
+   "median_miss": null,
+   "mean_miss": null,
+   "benchmark_median_miss": null,
+   "benchmark_mean_miss": null,
+   "skill": null,
+   "wins": 0,
+   "losses": 0,
+   "ties": 0,
+   "sign_p": null,
+   "verdict": null,
+   "basis_changes": 0,
+   "ranges": {
+    "pooled": {
+     "inside": 0,
+     "below": 0,
+     "above": 0,
+     "n_rows": 0,
+     "n_quarters": 0,
+     "n_clusters": 0,
+     "share": null,
+     "interval": null,
+     "target": 0.8,
+     "acceptable": [
+      0.65,
+      0.95
+     ],
+     "verdict": null,
+     "target_in_interval": null,
+     "width": null,
+     "others_share": null,
+     "differs_from_others": null,
+     "share_by_origin": null,
+     "basis_changes": 0,
+     "basis_changes_outside": 0,
+     "missing": {
+      "code": "few_scored",
+      "params": {
+       "n_quarters": 0,
+       "min_quarters": 12
+      },
+      "text": "only 0 past quarters, fewer than 12: the figure means little"
+     },
+     "notes": [],
+     "wilson_interval": null,
+     "wilson_n": null,
+     "n_fallback": null,
+     "n_fallback_by_origin": null,
+     "without_fallback": null,
+     "others_n_fallback": null
+    },
+    "own": {
+     "inside": 0,
+     "below": 0,
+     "above": 0,
+     "n_rows": 0,
+     "n_quarters": 0,
+     "n_clusters": 0,
+     "share": null,
+     "interval": null,
+     "target": 0.8,
+     "acceptable": [
+      0.65,
+      0.95
+     ],
+     "verdict": null,
+     "target_in_interval": null,
+     "width": null,
+     "others_share": null,
+     "differs_from_others": null,
+     "share_by_origin": null,
+     "basis_changes": 0,
+     "basis_changes_outside": 0,
+     "missing": {
+      "code": "few_scored",
+      "params": {
+       "n_quarters": 0,
+       "min_quarters": 12
+      },
+      "text": "only 0 past quarters, fewer than 12: the figure means little"
+     },
+     "notes": [],
+     "wilson_interval": null,
+     "wilson_n": null,
+     "n_fallback": null,
+     "n_fallback_by_origin": null,
+     "without_fallback": null,
+     "others_n_fallback": null
+    }
+   },
+   "missing": {
+    "code": "few_quarters",
+    "params": {
+     "n_quarters": 0,
+     "min_quarters": 12
+    },
+    "text": "only 0 past quarters, fewer than 12: the figure means little"
+   },
+   "notes": [
+    {
+     "code": "overlapping_horizon",
+     "params": {},
+     "text": "forecasts two or more quarters ahead overlap from one quarter to the next, so their misses are not independent: no verdict is given at this horizon"
+    }
+   ],
+   "drift": {
+    "n_rows": 0,
+    "median_miss": null,
+    "mean_miss": null,
+    "skill": null,
+    "wins": 0,
+    "losses": 0,
+    "ties": 0,
+    "sign_p": null,
+    "verdict": null,
+    "missing": {
+     "code": "few_quarters",
+     "params": {
+      "n_quarters": 0,
+      "min_quarters": 12
+     },
+     "text": "only 0 past quarters, fewer than 12: the figure means little"
+    }
+   }
+  },
+  {
+   "item": "revenue",
+   "horizon": 4,
+   "miss_unit": "fraction_of_actual",
+   "n_rows": 0,
+   "n_quarters": 0,
+   "median_miss": null,
+   "mean_miss": null,
+   "benchmark_median_miss": null,
+   "benchmark_mean_miss": null,
+   "skill": null,
+   "wins": 0,
+   "losses": 0,
+   "ties": 0,
+   "sign_p": null,
+   "verdict": null,
+   "basis_changes": 0,
+   "ranges": {
+    "pooled": {
+     "inside": 0,
+     "below": 0,
+     "above": 0,
+     "n_rows": 0,
+     "n_quarters": 0,
+     "n_clusters": 0,
+     "share": null,
+     "interval": null,
+     "target": 0.8,
+     "acceptable": [
+      0.65,
+      0.95
+     ],
+     "verdict": null,
+     "target_in_interval": null,
+     "width": null,
+     "others_share": null,
+     "differs_from_others": null,
+     "share_by_origin": null,
+     "basis_changes": 0,
+     "basis_changes_outside": 0,
+     "missing": {
+      "code": "few_scored",
+      "params": {
+       "n_quarters": 0,
+       "min_quarters": 12
+      },
+      "text": "only 0 past quarters, fewer than 12: the figure means little"
+     },
+     "notes": [],
+     "wilson_interval": null,
+     "wilson_n": null,
+     "n_fallback": null,
+     "n_fallback_by_origin": null,
+     "without_fallback": null,
+     "others_n_fallback": null
+    },
+    "own": {
+     "inside": 0,
+     "below": 0,
+     "above": 0,
+     "n_rows": 0,
+     "n_quarters": 0,
+     "n_clusters": 0,
+     "share": null,
+     "interval": null,
+     "target": 0.8,
+     "acceptable": [
+      0.65,
+      0.95
+     ],
+     "verdict": null,
+     "target_in_interval": null,
+     "width": null,
+     "others_share": null,
+     "differs_from_others": null,
+     "share_by_origin": null,
+     "basis_changes": 0,
+     "basis_changes_outside": 0,
+     "missing": {
+      "code": "few_scored",
+      "params": {
+       "n_quarters": 0,
+       "min_quarters": 12
+      },
+      "text": "only 0 past quarters, fewer than 12: the figure means little"
+     },
+     "notes": [],
+     "wilson_interval": null,
+     "wilson_n": null,
+     "n_fallback": null,
+     "n_fallback_by_origin": null,
+     "without_fallback": null,
+     "others_n_fallback": null
+    }
+   },
+   "missing": {
+    "code": "few_quarters",
+    "params": {
+     "n_quarters": 0,
+     "min_quarters": 12
+    },
+    "text": "only 0 past quarters, fewer than 12: the figure means little"
+   },
+   "notes": [
+    {
+     "code": "overlapping_horizon",
+     "params": {},
+     "text": "forecasts two or more quarters ahead overlap from one quarter to the next, so their misses are not independent: no verdict is given at this horizon"
+    }
+   ],
+   "drift": {
+    "n_rows": 0,
+    "median_miss": null,
+    "mean_miss": null,
+    "skill": null,
+    "wins": 0,
+    "losses": 0,
+    "ties": 0,
+    "sign_p": null,
+    "verdict": null,
+    "missing": {
+     "code": "few_quarters",
+     "params": {
+      "n_quarters": 0,
+      "min_quarters": 12
+     },
+     "text": "only 0 past quarters, fewer than 12: the figure means little"
+    }
+   }
+  },
+  {
+   "item": "ebit",
+   "horizon": null,
+   "miss_unit": "fraction_of_actual_revenue",
+   "n_rows": 16,
+   "n_quarters": 16,
+   "median_miss": 0.0,
+   "mean_miss": 0.00234375,
+   "benchmark_median_miss": null,
+   "benchmark_mean_miss": null,
+   "skill": null,
+   "wins": 0,
+   "losses": 0,
+   "ties": 0,
+   "sign_p": null,
+   "verdict": null,
+   "basis_changes": 0,
+   "ranges": {
+    "pooled": {
+     "inside": 2,
+     "below": 1,
+     "above": 0,
+     "n_rows": 3,
+     "n_quarters": 3,
+     "n_clusters": 2,
+     "share": 0.6666666666666666,
+     "interval": [
+      0.0,
+      1.0
+     ],
+     "target": 0.8,
+     "acceptable": [
+      0.65,
+      0.95
+     ],
+     "verdict": null,
+     "target_in_interval": null,
+     "width": 0.0,
+     "others_share": null,
+     "differs_from_others": null,
+     "share_by_origin": 0.75,
+     "basis_changes": 0,
+     "basis_changes_outside": 0,
+     "missing": {
+      "code": "few_scored",
+      "params": {
+       "n_quarters": 3,
+       "min_quarters": 12
+      },
+      "text": "only 3 past quarters, fewer than 12: the figure means little"
+     },
+     "notes": [],
+     "wilson_interval": [
+      0.2007654342082067,
+      0.9409114354605755
+     ],
+     "wilson_n": 2,
+     "n_fallback": null,
+     "n_fallback_by_origin": null,
+     "without_fallback": null,
+     "others_n_fallback": null
+    },
+    "own": {
+     "inside": 1,
+     "below": 1,
+     "above": 0,
+     "n_rows": 2,
+     "n_quarters": 2,
+     "n_clusters": 2,
+     "share": 0.5,
+     "interval": [
+      0.0,
+      1.0
+     ],
+     "target": 0.8,
+     "acceptable": [
+      0.65,
+      0.95
+     ],
+     "verdict": null,
+     "target_in_interval": null,
+     "width": 0.0,
+     "others_share": null,
+     "differs_from_others": null,
+     "share_by_origin": 0.6666666666666666,
+     "basis_changes": 0,
+     "basis_changes_outside": 0,
+     "missing": {
+      "code": "few_scored",
+      "params": {
+       "n_quarters": 2,
+       "min_quarters": 12
+      },
+      "text": "only 2 past quarters, fewer than 12: the figure means little"
+     },
+     "notes": [],
+     "wilson_interval": [
+      0.12086631942227366,
+      0.8791336805777263
+     ],
+     "wilson_n": 2,
+     "n_fallback": null,
+     "n_fallback_by_origin": null,
+     "without_fallback": null,
+     "others_n_fallback": null
+    }
+   },
+   "missing": null,
+   "notes": [
+    {
+     "code": "horizons_pooled",
+     "params": {
+      "horizons": [
+       1,
+       2,
+       3,
+       4
+      ]
+     },
+     "text": "the track record counts quarters 1 to 4 together; M9 found it about the same at each"
+    },
+    {
+     "code": "tested_per_quarter",
+     "params": {},
+     "text": "all horizons together: each target quarter counts once in the test, as the mean of its horizons' differences"
+    }
+   ],
+   "drift": {
+    "n_rows": 0,
+    "median_miss": null,
+    "mean_miss": null,
+    "skill": null,
+    "wins": 0,
+    "losses": 0,
+    "ties": 0,
+    "sign_p": null,
+    "verdict": null,
+    "missing": {
+     "code": "few_quarters",
+     "params": {
+      "n_quarters": 0,
+      "min_quarters": 12
+     },
+     "text": "only 0 past quarters, fewer than 12: the figure means little"
+    }
+   }
+  },
+  {
+   "item": "ebit",
+   "horizon": 1,
+   "miss_unit": "fraction_of_actual_revenue",
+   "n_rows": 15,
+   "n_quarters": 15,
+   "median_miss": 0.0,
+   "mean_miss": 0.0025,
+   "benchmark_median_miss": null,
+   "benchmark_mean_miss": null,
+   "skill": null,
+   "wins": 0,
+   "losses": 0,
+   "ties": 0,
+   "sign_p": null,
+   "verdict": null,
+   "basis_changes": 0,
+   "ranges": {
+    "pooled": {
+     "inside": 1,
+     "below": 1,
+     "above": 0,
+     "n_rows": 2,
+     "n_quarters": 2,
+     "n_clusters": 2,
+     "share": 0.5,
+     "interval": [
+      0.0,
+      1.0
+     ],
+     "target": 0.8,
+     "acceptable": [
+      0.65,
+      0.95
+     ],
+     "verdict": null,
+     "target_in_interval": null,
+     "width": 0.0,
+     "others_share": null,
+     "differs_from_others": null,
+     "share_by_origin": 0.6666666666666666,
+     "basis_changes": 0,
+     "basis_changes_outside": 0,
+     "missing": {
+      "code": "few_scored",
+      "params": {
+       "n_quarters": 2,
+       "min_quarters": 12
+      },
+      "text": "only 2 past quarters, fewer than 12: the figure means little"
+     },
+     "notes": [],
+     "wilson_interval": [
+      0.12086631942227366,
+      0.8791336805777263
+     ],
+     "wilson_n": 2,
+     "n_fallback": null,
+     "n_fallback_by_origin": null,
+     "without_fallback": null,
+     "others_n_fallback": null
+    },
+    "own": {
+     "inside": 1,
+     "below": 1,
+     "above": 0,
+     "n_rows": 2,
+     "n_quarters": 2,
+     "n_clusters": 2,
+     "share": 0.5,
+     "interval": [
+      0.0,
+      1.0
+     ],
+     "target": 0.8,
+     "acceptable": [
+      0.65,
+      0.95
+     ],
+     "verdict": null,
+     "target_in_interval": null,
+     "width": 0.0,
+     "others_share": null,
+     "differs_from_others": null,
+     "share_by_origin": 0.6666666666666666,
+     "basis_changes": 0,
+     "basis_changes_outside": 0,
+     "missing": {
+      "code": "few_scored",
+      "params": {
+       "n_quarters": 2,
+       "min_quarters": 12
+      },
+      "text": "only 2 past quarters, fewer than 12: the figure means little"
+     },
+     "notes": [],
+     "wilson_interval": [
+      0.12086631942227366,
+      0.8791336805777263
+     ],
+     "wilson_n": 2,
+     "n_fallback": null,
+     "n_fallback_by_origin": null,
+     "without_fallback": null,
+     "others_n_fallback": null
+    }
+   },
+   "missing": null,
+   "notes": [],
+   "drift": {
+    "n_rows": 0,
+    "median_miss": null,
+    "mean_miss": null,
+    "skill": null,
+    "wins": 0,
+    "losses": 0,
+    "ties": 0,
+    "sign_p": null,
+    "verdict": null,
+    "missing": {
+     "code": "few_quarters",
+     "params": {
+      "n_quarters": 0,
+      "min_quarters": 12
+     },
+     "text": "only 0 past quarters, fewer than 12: the figure means little"
+    }
+   }
+  },
+  {
+   "item": "ebit",
+   "horizon": 2,
+   "miss_unit": "fraction_of_actual_revenue",
+   "n_rows": 1,
+   "n_quarters": 1,
+   "median_miss": 0.0,
+   "mean_miss": 0.0,
+   "benchmark_median_miss": null,
+   "benchmark_mean_miss": null,
+   "skill": null,
+   "wins": 0,
+   "losses": 0,
+   "ties": 0,
+   "sign_p": null,
+   "verdict": null,
+   "basis_changes": 0,
+   "ranges": {
+    "pooled": {
+     "inside": 1,
+     "below": 0,
+     "above": 0,
+     "n_rows": 1,
+     "n_quarters": 1,
+     "n_clusters": 1,
+     "share": 1.0,
+     "interval": [
+      1.0,
+      1.0
+     ],
+     "target": 0.8,
+     "acceptable": [
+      0.65,
+      0.95
+     ],
+     "verdict": null,
+     "target_in_interval": null,
+     "width": 0.0,
+     "others_share": null,
+     "differs_from_others": null,
+     "share_by_origin": 1.0,
+     "basis_changes": 0,
+     "basis_changes_outside": 0,
+     "missing": {
+      "code": "few_scored",
+      "params": {
+       "n_quarters": 1,
+       "min_quarters": 12
+      },
+      "text": "only 1 past quarters, fewer than 12: the figure means little"
+     },
+     "notes": [
+      {
+       "code": "all_inside",
+       "params": {
+        "n_rows": 1
+       },
+       "text": "every actual fell inside the range, so there is no miss to measure how sure that is: the interval says nothing; read the width"
+      }
+     ],
+     "wilson_interval": [
+      0.2698659487840541,
+      0.9999999999999999
+     ],
+     "wilson_n": 1,
+     "n_fallback": null,
+     "n_fallback_by_origin": null,
+     "without_fallback": null,
+     "others_n_fallback": null
+    },
+    "own": {
+     "inside": 0,
+     "below": 0,
+     "above": 0,
+     "n_rows": 0,
+     "n_quarters": 0,
+     "n_clusters": 0,
+     "share": null,
+     "interval": null,
+     "target": 0.8,
+     "acceptable": [
+      0.65,
+      0.95
+     ],
+     "verdict": null,
+     "target_in_interval": null,
+     "width": null,
+     "others_share": null,
+     "differs_from_others": null,
+     "share_by_origin": null,
+     "basis_changes": 0,
+     "basis_changes_outside": 0,
+     "missing": {
+      "code": "few_scored",
+      "params": {
+       "n_quarters": 0,
+       "min_quarters": 12
+      },
+      "text": "only 0 past quarters, fewer than 12: the figure means little"
+     },
+     "notes": [],
+     "wilson_interval": null,
+     "wilson_n": null,
+     "n_fallback": null,
+     "n_fallback_by_origin": null,
+     "without_fallback": null,
+     "others_n_fallback": null
+    }
+   },
+   "missing": {
+    "code": "few_quarters",
+    "params": {
+     "n_quarters": 1,
+     "min_quarters": 12
+    },
+    "text": "only 1 past quarters, fewer than 12: the figure means little"
+   },
+   "notes": [
+    {
+     "code": "overlapping_horizon",
+     "params": {},
+     "text": "forecasts two or more quarters ahead overlap from one quarter to the next, so their misses are not independent: no verdict is given at this horizon"
+    }
+   ],
+   "drift": {
+    "n_rows": 0,
+    "median_miss": null,
+    "mean_miss": null,
+    "skill": null,
+    "wins": 0,
+    "losses": 0,
+    "ties": 0,
+    "sign_p": null,
+    "verdict": null,
+    "missing": {
+     "code": "few_quarters",
+     "params": {
+      "n_quarters": 0,
+      "min_quarters": 12
+     },
+     "text": "only 0 past quarters, fewer than 12: the figure means little"
+    }
+   }
+  },
+  {
+   "item": "ebit",
+   "horizon": 3,
+   "miss_unit": "fraction_of_actual_revenue",
+   "n_rows": 0,
+   "n_quarters": 0,
+   "median_miss": null,
+   "mean_miss": null,
+   "benchmark_median_miss": null,
+   "benchmark_mean_miss": null,
+   "skill": null,
+   "wins": 0,
+   "losses": 0,
+   "ties": 0,
+   "sign_p": null,
+   "verdict": null,
+   "basis_changes": 0,
+   "ranges": {
+    "pooled": {
+     "inside": 0,
+     "below": 0,
+     "above": 0,
+     "n_rows": 0,
+     "n_quarters": 0,
+     "n_clusters": 0,
+     "share": null,
+     "interval": null,
+     "target": 0.8,
+     "acceptable": [
+      0.65,
+      0.95
+     ],
+     "verdict": null,
+     "target_in_interval": null,
+     "width": null,
+     "others_share": null,
+     "differs_from_others": null,
+     "share_by_origin": null,
+     "basis_changes": 0,
+     "basis_changes_outside": 0,
+     "missing": {
+      "code": "few_scored",
+      "params": {
+       "n_quarters": 0,
+       "min_quarters": 12
+      },
+      "text": "only 0 past quarters, fewer than 12: the figure means little"
+     },
+     "notes": [],
+     "wilson_interval": null,
+     "wilson_n": null,
+     "n_fallback": null,
+     "n_fallback_by_origin": null,
+     "without_fallback": null,
+     "others_n_fallback": null
+    },
+    "own": {
+     "inside": 0,
+     "below": 0,
+     "above": 0,
+     "n_rows": 0,
+     "n_quarters": 0,
+     "n_clusters": 0,
+     "share": null,
+     "interval": null,
+     "target": 0.8,
+     "acceptable": [
+      0.65,
+      0.95
+     ],
+     "verdict": null,
+     "target_in_interval": null,
+     "width": null,
+     "others_share": null,
+     "differs_from_others": null,
+     "share_by_origin": null,
+     "basis_changes": 0,
+     "basis_changes_outside": 0,
+     "missing": {
+      "code": "few_scored",
+      "params": {
+       "n_quarters": 0,
+       "min_quarters": 12
+      },
+      "text": "only 0 past quarters, fewer than 12: the figure means little"
+     },
+     "notes": [],
+     "wilson_interval": null,
+     "wilson_n": null,
+     "n_fallback": null,
+     "n_fallback_by_origin": null,
+     "without_fallback": null,
+     "others_n_fallback": null
+    }
+   },
+   "missing": {
+    "code": "few_quarters",
+    "params": {
+     "n_quarters": 0,
+     "min_quarters": 12
+    },
+    "text": "only 0 past quarters, fewer than 12: the figure means little"
+   },
+   "notes": [
+    {
+     "code": "overlapping_horizon",
+     "params": {},
+     "text": "forecasts two or more quarters ahead overlap from one quarter to the next, so their misses are not independent: no verdict is given at this horizon"
+    }
+   ],
+   "drift": {
+    "n_rows": 0,
+    "median_miss": null,
+    "mean_miss": null,
+    "skill": null,
+    "wins": 0,
+    "losses": 0,
+    "ties": 0,
+    "sign_p": null,
+    "verdict": null,
+    "missing": {
+     "code": "few_quarters",
+     "params": {
+      "n_quarters": 0,
+      "min_quarters": 12
+     },
+     "text": "only 0 past quarters, fewer than 12: the figure means little"
+    }
+   }
+  },
+  {
+   "item": "ebit",
+   "horizon": 4,
+   "miss_unit": "fraction_of_actual_revenue",
+   "n_rows": 0,
+   "n_quarters": 0,
+   "median_miss": null,
+   "mean_miss": null,
+   "benchmark_median_miss": null,
+   "benchmark_mean_miss": null,
+   "skill": null,
+   "wins": 0,
+   "losses": 0,
+   "ties": 0,
+   "sign_p": null,
+   "verdict": null,
+   "basis_changes": 0,
+   "ranges": {
+    "pooled": {
+     "inside": 0,
+     "below": 0,
+     "above": 0,
+     "n_rows": 0,
+     "n_quarters": 0,
+     "n_clusters": 0,
+     "share": null,
+     "interval": null,
+     "target": 0.8,
+     "acceptable": [
+      0.65,
+      0.95
+     ],
+     "verdict": null,
+     "target_in_interval": null,
+     "width": null,
+     "others_share": null,
+     "differs_from_others": null,
+     "share_by_origin": null,
+     "basis_changes": 0,
+     "basis_changes_outside": 0,
+     "missing": {
+      "code": "few_scored",
+      "params": {
+       "n_quarters": 0,
+       "min_quarters": 12
+      },
+      "text": "only 0 past quarters, fewer than 12: the figure means little"
+     },
+     "notes": [],
+     "wilson_interval": null,
+     "wilson_n": null,
+     "n_fallback": null,
+     "n_fallback_by_origin": null,
+     "without_fallback": null,
+     "others_n_fallback": null
+    },
+    "own": {
+     "inside": 0,
+     "below": 0,
+     "above": 0,
+     "n_rows": 0,
+     "n_quarters": 0,
+     "n_clusters": 0,
+     "share": null,
+     "interval": null,
+     "target": 0.8,
+     "acceptable": [
+      0.65,
+      0.95
+     ],
+     "verdict": null,
+     "target_in_interval": null,
+     "width": null,
+     "others_share": null,
+     "differs_from_others": null,
+     "share_by_origin": null,
+     "basis_changes": 0,
+     "basis_changes_outside": 0,
+     "missing": {
+      "code": "few_scored",
+      "params": {
+       "n_quarters": 0,
+       "min_quarters": 12
+      },
+      "text": "only 0 past quarters, fewer than 12: the figure means little"
+     },
+     "notes": [],
+     "wilson_interval": null,
+     "wilson_n": null,
+     "n_fallback": null,
+     "n_fallback_by_origin": null,
+     "without_fallback": null,
+     "others_n_fallback": null
+    }
+   },
+   "missing": {
+    "code": "few_quarters",
+    "params": {
+     "n_quarters": 0,
+     "min_quarters": 12
+    },
+    "text": "only 0 past quarters, fewer than 12: the figure means little"
+   },
+   "notes": [
+    {
+     "code": "overlapping_horizon",
+     "params": {},
+     "text": "forecasts two or more quarters ahead overlap from one quarter to the next, so their misses are not independent: no verdict is given at this horizon"
+    }
+   ],
+   "drift": {
+    "n_rows": 0,
+    "median_miss": null,
+    "mean_miss": null,
+    "skill": null,
+    "wins": 0,
+    "losses": 0,
+    "ties": 0,
+    "sign_p": null,
+    "verdict": null,
+    "missing": {
+     "code": "few_quarters",
+     "params": {
+      "n_quarters": 0,
+      "min_quarters": 12
+     },
+     "text": "only 0 past quarters, fewer than 12: the figure means little"
+    }
+   }
+  }
+ ],
+ "notes": [
+  {
+   "code": "deduplicated",
+   "params": {
+    "rows": 16,
+    "origins": 17
+   },
+   "text": "one row per target quarter and horizon, from the first monthly forecast that made it; later months repeated the same forecast. The range's share per origin (share_by_origin) is the count the forecast's own range screen uses"
+  },
+  {
+   "code": "benchmark_is_srw",
+   "params": {},
+   "text": "the benchmark is the same quarter a year earlier, as known when the forecast was made"
+  },
+  {
+   "code": "baseline_only",
+   "params": {},
+   "text": "these are the baseline's own forecasts and ranges, without news shocks"
+  },
+  {
+   "code": "cases_not_included",
+   "params": {},
+   "text": "the event case library is not included: its dates were chosen around events, so they are not a fair sample of the company; the grid dates are, in their own section"
+  },
+  {
+   "code": "headline",
+   "params": {
+    "horizon": null,
+    "pool": "pooled"
+   },
+   "text": "the headline is all horizons together and the pooled range, the range the forecast screen shows; the other cells are detail"
+  },
+  {
+   "code": "benchmark_with_drift",
+   "params": {
+    "min_changes": 4
+   },
+   "text": "a second benchmark adds growth: the same quarter a year earlier plus the average year-on-year change of the quarters known when the forecast was made"
+  }
+ ],
+ "missing": null,
+ "grid": null
+}

@@ -1,0 +1,35 @@
+TST run TST_2021-06-15_1 as of 2021-06-15: p10–p90 range of the baseline forecast from past misses filed by 2021-06-15 (newest 2021-05-15); USD millions
+
+pooled pool (past misses of every company)
+| Quarter | Revenue | p10 | p50 | p90 | EBIT | p10 | p50 | p90 | Misses |
+|---|---|---|---|---|---|---|---|---|---|
+| FY2021Q2 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 41 |
+| FY2021Q3 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 26 |
+| FY2021Q4 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 25 |
+| FY2022Q1 | 0 | – | – | – | 0 | – | – | – | no_history |
+| FY2022Q2 | 0 | – | – | – | 0 | – | – | – | beyond_horizon |
+
+own pool (past misses of TST only)
+| Quarter | Revenue | p10 | p50 | p90 | EBIT | p10 | p50 | p90 | Misses |
+|---|---|---|---|---|---|---|---|---|---|
+| FY2021Q2 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 16 |
+| FY2021Q3 | 0 | – | – | – | 0 | – | – | – | no_history |
+| FY2021Q4 | 0 | – | – | – | 0 | – | – | – | no_history |
+| FY2022Q1 | 0 | – | – | – | 0 | – | – | – | no_history |
+| FY2022Q2 | 0 | – | – | – | 0 | – | – | – | beyond_horizon |
+
+Track record: share of past quarters inside their p10–p90 (target 80%, acceptable 65%–95%), forecasts made from 2021-01-01 to before 2021-06-15
+- pooled range, revenue, all companies: 50% inside (2 of 4 rows, 3 quarters; 1 below, 1 above), 90% interval 0%–67%, few_scored
+- pooled range, ebit, all companies: 75% inside (3 of 4 rows, 3 quarters; 1 below, 0 above), 90% interval 0%–100%, few_scored
+- pooled range, revenue, TST: 50% inside (2 of 4 rows, 3 quarters; 1 below, 1 above), 90% interval 0%–67%, few_scored
+- pooled range, ebit, TST: 75% inside (3 of 4 rows, 3 quarters; 1 below, 0 above), 90% interval 0%–100%, few_scored
+- own range, revenue, all companies: 67% inside (2 of 3 rows, 2 quarters; 1 below, 0 above), 90% interval 0%–100%, few_scored
+- own range, ebit, all companies: 67% inside (2 of 3 rows, 2 quarters; 1 below, 0 above), 90% interval 0%–100%, few_scored
+- own range, revenue, TST: 67% inside (2 of 3 rows, 2 quarters; 1 below, 0 above), 90% interval 0%–100%, few_scored
+- own range, ebit, TST: 67% inside (2 of 3 rows, 2 quarters; 1 below, 0 above), 90% interval 0%–100%, few_scored
+
+Note: the range shows how far the baseline forecast has missed before; it does not include news or other shocks, so it is not the whole uncertainty
+Note: the track record counts quarters 1 to 4 together; M9 found it about the same at each
+Note: the stored misses end with actuals filed on 2021-05-15; any filed after that and by 2021-06-15 are not in the range yet (they come with the next rebuild of the misses)
+Note: changes of reporting basis are counted for TST only; other companies' misses may include some, scored as misses (backlog #162)
+
