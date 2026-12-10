@@ -1,6 +1,6 @@
 # Backlog #811: the relative-width property test and float cancellation
 
-Status: in progress (dec.10.2026). Branch `backlog-811-relative-width-test`. Found while building #785 part 2c.
+Status: merged (dec.10.2026) as v0.10.124, PR #814, merge `10f6b59`. Branch `backlog-811-relative-width-test`. Found while building #785 part 2c.
 
 ## Problem
 
@@ -46,3 +46,7 @@ dec.10.2026. *Analyst*: GO. Confirmed the only caller (`run_ranges.py:369`, call
 ## Results
 
 dec.10.2026. The test passed 60 of 60 runs, each with a random `--hypothesis-seed` (100 cases per run, so about 6,000 draws), plus the five pinned inputs every run. Patching `relative_width` to return its result times (1 + 1e-14) fails it; the old test let that pass. Full suite: 3,980 passed, 10 skipped; `ruff check .` and `ruff format --check .` clean. No code under `domains/` changes, so no stored number can change.
+
+## PR review
+
+Gatekeeper GO on PR #814 (3,980 passed, 10 skipped; ruff clean; the test on five more seeds; nothing under `domains/` changed; the bound checked against Higham's model). CI green. No blockers.
