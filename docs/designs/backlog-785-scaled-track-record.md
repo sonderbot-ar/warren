@@ -74,4 +74,24 @@ Design review, dec.10.2026 (explainer, analyst on the dec.08 snapshot, professor
 
 ## Results
 
-(Step 2.)
+Step 2, dec.10.2026, on the dec.08 snapshot (`warren-20261208T103214Z`), `track_record(T, 2026-11-30)` with and without `scaled=True`, all eight companies.
+
+- **Pooled and own unchanged:** every row's and every summary's `pooled` and `own` entries are equal with and without the flag, for all eight companies.
+- **The two screens agree:** for each company's latest stored run (dated 2026-10-30), `run_ranges(run, scaled=True)`'s `scaled` company coverage cell has the same share as the track record's all-horizons `scaled` `share_by_origin` on that date, and the same fallback count (`n_fallback_by_origin`), for revenue and EBIT, 8 of 8.
+- **Speed:** 3.7–6.2 s without the flag; 6.8–9.4 s with it on a cold process; 2.6–4.8 s warm (the scaled rows are kept per process). The Q6 screen already needs a loading state; this adds about 3 s cold.
+
+All horizons together, deduplicated rows (one per target quarter and horizon), as of 2026-11-30. Each company has 10 fallback rows per item, all from 2021 origins (dedup keeps the earliest origin, so fallback is 11–12% of these rows against 8–11% counted per origin, analyst 6).
+
+| Company | Revenue: pooled | Scaled as shown | Scaled rows alone | EBIT: pooled | Scaled as shown | Scaled rows alone |
+|---|---|---|---|---|---|---|
+| Apple | 79% held | 59% too narrow | 62% too narrow | 90% held | 81% held | 84% held |
+| Caterpillar | 71% held | 91% held | 99% too wide | 100% too wide | 91% held | 89% held |
+| J&J | 89% held | 76% held | 75% held | 82% held | 78% held | 75% held |
+| Coca-Cola | 88% held | 90% held | 99% too wide | 74% held | 83% held | 85% held |
+| Microsoft | 100% too wide | 82% held | 80% held | 92% held | 94% held | 100% too wide |
+| P&G | 100% too wide | 86% held | 84% held | 93% held | 83% held | 85% held |
+| Walmart | 100% too wide | 83% held | 80% held | 100% too wide | 94% held | 93% held |
+| Exxon | 27% too narrow | 84% held | 94% held | 34% too narrow | 84% held | 94% held |
+
+Read: on the scaled range, 15 of 16 company-items hold as shown (only Apple's revenue is too narrow, as #785 item 1 found); on the pooled range, 9 of 16. On the scaled rows alone, three verdicts change (Caterpillar and Coca-Cola revenue and Microsoft EBIT become too wide), because the 2021 fallback rows were the pooled range's misses. That is why both are given: the shown figure for the screen, the rows alone to judge the method.
+
