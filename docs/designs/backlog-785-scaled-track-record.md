@@ -33,7 +33,7 @@ Nothing new is measured or tuned. `track_record(conn, ticker, as_of, ..., scaled
 **Step 0. This doc and its review.** Explainer, analyst, professor, and the front-end lead on *Product impact*. Exit: review recorded below.
 
 **Step 1. The scaled pool in the track record.** `track_record(..., scaled=False)`, `RangeHeld.fallback`, `RangeCell.n_fallback`, `_no_history` for `scaled`, the note, the pools passed through `rows_for` and `summaries`, the render and `--scaled`. Tests (`tests/evaluation/test_track_record_scaled.py`):
-- without the flag, `to_dict()` equals the call before this change except the two `null` keys, and the text is byte for byte the same;
+- without the flag, `to_dict()` equals the call before this change except the five `null` keys (`fallback`, `n_fallback`, `n_fallback_by_origin`, `without_fallback`, `others_n_fallback`), and the text is byte for byte the same;
 - with it, the `pooled` and `own` entries and cells are unchanged;
 - a company with a scale gets `fallback: false` rows whose p10 and p90 are the scaled rows' (`scaled_ranges.subject_rows`); one with too few own misses gets `fallback: true` rows equal to its pooled rows, and the cell's `n_fallback` counts them;
 - the two screens agree: the scaled company cell of `run_ranges` equals the track record's `share_by_origin` and `n_fallback`, on a fixture with both scaled and fallback rows;
@@ -71,6 +71,8 @@ Design review, dec.10.2026 (explainer, analyst on the dec.08 snapshot, professor
 - **Professor** (NO-GO, 1 blocker, taken): the fallback rows' own counts are needed to judge the scaled rule apart (Christoffersen 1998 assumes one hit process): `without_fallback`. Suggestion 2 taken (the note says method and period are confounded). Suggestion 3 (Wilson under overlapping horizons, Diebold & Mariano 1995) is M9's inherited caveat, already a note on h ≥ 2 cells; not repeated. Ideas (credibility weighting, Bühlmann 1967; shading fallback quarters; coverage with width) left for the lessons.
 - **Front-end lead** (no blocker): conditions on its side recorded in *Product impact*; ideas: send the note only when fallback rows exist (declined, the count is in the params), a `headline_scaled` (declined, which cell leads is the app's call with the owner), timing in Results (taken).
 - **Explainer**: 16 gaps, mostly terms defined in the linked docs (#125, part 1). Taken: whether `scaled` appears without the flag (it doesn't, said), `no_history` for a scaled row (said), which count the agreement compares (said).
+
+PR review (#806): **gatekeeper GO**, no blockers. It compared the branch with `main` on the real database for Walmart and Apple without the flag: text byte for byte the same, JSON equal less the five `null` keys; it found the doc said two keys (fixed here). Backlog idea: a frozen golden file of the call without the flag (filed).
 
 ## Results
 
