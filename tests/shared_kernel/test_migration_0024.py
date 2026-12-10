@@ -16,7 +16,7 @@ def test_0024_applies_to_a_version_23_database(tmp_path):
             (older / path.name).write_text(path.read_text())
     apply_migrations(conn, older)
     assert current_schema_version(conn) == 23
-    assert apply_migrations(conn) == [24, 25, 26]
+    assert apply_migrations(conn) == [24, 25, 26, 27]
     conn.execute("INSERT INTO revenue_part_files VALUES ('f', 'u', 's', 1, 't', 0)")
     row = ("0000320193", "a", "10-K", "2019-10-31", "us-gaap:Revenues", "2019-09-30", 4)
     conn.execute("INSERT INTO revenue_part_facts VALUES (?,?,?,?,?,?,?,'',0,1.0,-6,'f')", row)

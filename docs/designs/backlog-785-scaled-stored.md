@@ -19,7 +19,7 @@ Nothing new is measured, tuned or shown. The method is v0.10.113's (`scaled_rang
 5. **Old builds stay as they were.** `range_builds.notes` gains `"pools": ["pooled", "own", "scaled"]` on new builds. A new tuple `ranges.STORED_POOLS = ("pooled", "own", "scaled")`; `ranges.POOLS` stays the two M9 pools, so the M9 report, `known()` and the screens' pool lists do not change. A build whose notes have no `pools` key is an M9 build of two pools; notes naming a pool outside `STORED_POOLS` are refused as a mismatch; `reproduce_build` rebuilds only the pools its notes name, so every build stored before this change reproduces exactly as today (no "range rows differ" for missing scaled rows).
 6. **Reproduce.** `ranges reproduce --build B` rebuilds the scaled rows with the build's misses and seed and compares every column, the five new ones included: money to the cent as today, `scale` and `scale_raw` to 1e-9 (`RATIO`; the default `MONEY` tolerance of 0.005 would check almost nothing on a scale near 0.01), `scale_pairs`, `scale_quarters` and `left_out` exactly. Each difference is a `MISMATCH <key> <column>: stored …, now …` line as today, and the command exits 1 on any.
 7. **The reports.** The M9 report (`ranges_report.render`) keeps its two-pool tables exactly: the analyst checked every reader filters by pool (`ranges_report.py` `rolling` :167, warm-up :300, cases :319; `widths` keyed by pool :142), and a test pins the M9 report text of a three-pool build to the two-pool build's. `ranges scaled-test` keeps computing in memory, and gains one line: when the build stores the scaled pool, "stored scaled rows: N, equal to these: yes/no", comparing the same subset the report uses (origins dated 2021-01-01 or later, `scaled_rolling_rows`, plain `scaled` only), every key, p10/p50/p90 to the cent, so the report says whether the numbers it prints are the stored ones.
-8. **Opt-out for speed only.** `ranges build --no-scaled` builds M9's two pools alone (notes `pools` names two), for a quick rebuild; the default stores all three.
+8. **Opt-out for speed only.** `ranges test --no-scaled` (the command that makes a build) builds M9's two pools alone (notes `pools` names two), for a quick rebuild; the default stores all three.
 
 ## Plan
 
@@ -40,7 +40,7 @@ Nothing new is measured, tuned or shown. The method is v0.10.113's (`scaled_rang
 - Exit: both by test.
 
 **Step 4. Real data.**
-- Restore the newest snapshot in `/mnt/project-files/warren-data/` (dec.08.2026); `ranges build` (as of the snapshot's actuals date) with all three pools; `ranges reproduce` on it; `ranges reproduce` on the newest stored two-pool build (must pass unchanged); `ranges scaled-test --build` on the new build says the stored rows equal the computed ones, and its coverage table is the same as on the build it replaces when the misses are the same (`errors_sha256` equal). Save a snapshot.
+- Restore the newest snapshot in `/mnt/project-files/warren-data/` (dec.08.2026); `ranges test` (as of the snapshot's actuals date) with all three pools; `ranges reproduce` on it; `ranges reproduce` on the newest stored two-pool build (must pass unchanged); `ranges scaled-test --build` on the new build says the stored rows equal the computed ones, and its coverage table is the same as on the build it replaces when the misses are the same (`errors_sha256` equal). Save a snapshot.
 - Exit: both reproduce checks print OK; build and reproduce times recorded in *Results* here.
 
 ## Alternatives considered

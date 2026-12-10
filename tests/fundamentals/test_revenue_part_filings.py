@@ -68,7 +68,7 @@ def test_0026_applies_to_a_version_25_database(tmp_path):
             (older / path.name).write_text(path.read_text())
     apply_migrations(conn, older)
     assert current_schema_version(conn) == 25
-    assert apply_migrations(conn) == [26]
+    assert apply_migrations(conn) == [26, 27]
     conn.execute("INSERT INTO revenue_part_files VALUES ('f', 'u', 's', 1, 't', 0)")
     row = ("a", CIK, "10-K", "2019-10-31", "2019-09-30", 2019, "FY", "f")
     conn.execute("INSERT INTO revenue_part_filings VALUES (?,?,?,?,?,?,?,?)", row)

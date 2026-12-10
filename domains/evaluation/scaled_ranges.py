@@ -169,6 +169,26 @@ def subject_rows(
     return rows
 
 
+def stored_rows(subject: R.Subject, pairs: list[R.ErrorPair], n: int = DEFAULT_SAMPLES):
+    """The subject's scaled rows as `range_results` stores them (backlog #785 part 2c): the rows
+    of `subject_rows` with the plain `scaled` pool, unchanged, plus `run_id` and `seed`, and the
+    target's `Scale` flattened into the columns of `ranges.SCALE_COLUMNS` (no `tail`)."""
+    seed = R.range_seed(f"{subject.subject_id}:baseline", POOL)
+    out = []
+    for r in subject_rows(subject, pairs, n, POOL):
+        sc = r["scale"]
+        row = {k: v for k, v in r.items() if k not in ("scale", "tail", "origin_ticker")}
+        row |= {
+            "run_id": subject.run_id, "seed": seed,
+            "scale": sc.value if sc else None, "scale_raw": sc.raw if sc else None,
+            "scale_pairs": sc.n_pairs if sc else None,
+            "scale_quarters": sc.n_quarters if sc else None,
+            "left_out": r["left_out"],
+        }  # fmt: skip
+        out.append(row)
+    return out
+
+
 # -- the comparison ---------------------------------------------------------------------------
 
 

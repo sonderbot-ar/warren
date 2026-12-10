@@ -211,8 +211,9 @@ def cmd_ranges_test(args: argparse.Namespace) -> int:
     with get_db_connection() as conn:
         apply_migrations(conn)
         build_id = ranges.run_build(
-            conn, last_ended_day(datetime.now(UTC)), args.batch, guides, sha
-        )
+            conn, last_ended_day(datetime.now(UTC)), args.batch, guides, sha,
+            scaled=not args.no_scaled,
+        )  # fmt: skip
         text = ranges_report.render(conn, build_id)
     path = PROJECT_ROOT / "data" / "reports" / "eval" / f"{build_id}_ranges.md"
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -505,6 +506,8 @@ def build_parser() -> argparse.ArgumentParser:
     rt = rcmd.add_parser("test", help="build every range and write the report")
     rt.add_argument("--batch", help="an M8 backtest batch whose cases to range")
     rt.add_argument("--guidance", help="the guidance file the batch ran with, if any")
+    rt.add_argument("--no-scaled", action="store_true",
+                    help="store M9's two pools only, not the scaled pool (#785)")  # fmt: skip
     rt.set_defaults(func=cmd_ranges_test)
     rr = rcmd.add_parser("reproduce", help="check a stored build to the cent")
     rr.add_argument("--build", required=True)
