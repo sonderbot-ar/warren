@@ -423,6 +423,14 @@ RESULT_COLUMNS = (
     "subject_kind subject_id run_id as_of variant pool item period period_end horizon forecast "
     "n_errors n_quarters p10 p50 p90 actual actual_revenue seed status"
 ).split()
+# The scaled pool's own columns (backlog #785 part 2c, migration 0027); NULL on M9's pools.
+SCALE_COLUMNS = ("scale", "scale_raw", "scale_pairs", "scale_quarters", "left_out")
+RESULT_COLUMNS += list(SCALE_COLUMNS)
+SCALED_POOL = "scaled"
+STORED_POOLS = (*POOLS, SCALED_POOL)  # the pools a build may store; POOLS stays M9's two
+EXACT_COLUMNS = ("n_errors", "n_quarters", "horizon", "seed", "scale_pairs", "scale_quarters",
+                 "left_out")  # fmt: skip
+RATIO_COLUMNS = ("scale", "scale_raw")
 MONEY = 0.005  # currency units: to the cent
 RATIO = 1e-9
 
@@ -577,17 +585,37 @@ def build_rows(
     batch_id: str | None,
     guides=None,
     n: int = DEFAULT_SAMPLES,
+    pools: tuple[str, ...] = POOLS,
 ) -> list[dict]:
-    """Every range row: origins (baseline only), then the batch's cases (baseline and shocked)."""
+    """Every range row: origins (baseline only), then the batch's cases (baseline and shocked).
+    With `scaled` in `pools`, each subject's baseline also gets the scaled pool (#785 part 2c)."""
+    from domains.evaluation import scaled_ranges  # it imports this module
+
+    scaled = SCALED_POOL in pools
     rows = []
     for s in origin_subjects(conn):
         rows += subject_rows(s, pairs, {"baseline": baseline_samples(s, n)}, n)
+        if scaled:
+            rows += scaled_ranges.stored_rows(s, pairs, n)
     if batch_id:
         for s in case_subjects(conn, batch_id):
             samples = {"baseline": baseline_samples(s, n)}
             samples |= shocked_samples(conn, batch_id, s, guides, n)
             rows += subject_rows(s, pairs, samples, n)
+            if scaled:
+                rows += scaled_ranges.stored_rows(s, pairs, n)
     return rows
+
+
+def build_pools(notes: str | None) -> tuple[str, ...]:
+    """The pools a stored build holds: its notes' `pools`, or M9's two for a build made before
+    the scaled pool was stored. Raises RangeError on a pool no build can store."""
+    import json
+
+    pools = tuple(json.loads(notes or "{}").get("pools", POOLS))
+    if not pools or any(p not in STORED_POOLS for p in pools):
+        raise RangeError(f"the build's notes name pools {list(pools)}; known: {list(STORED_POOLS)}")
+    return pools
 
 
 def pairs_as_of(conn: sqlite3.Connection, actuals_as_of: date) -> list[ErrorPair]:
@@ -603,18 +631,23 @@ def run_build(
     guidance_sha256: str | None = None,
     n: int = DEFAULT_SAMPLES,
     today: date | None = None,
+    scaled: bool = True,
 ) -> str:
-    """Build and store every range; the build id, `ranges_<date>_<n>`."""
+    """Build and store every range; the build id, `ranges_<date>_<n>`. `scaled=False` stores
+    M9's two pools alone."""
     import json
 
+    pools = STORED_POOLS if scaled else POOLS
     pairs = pairs_as_of(conn, actuals_as_of)
-    rows = build_rows(conn, pairs, batch_id, guides, n)
+    rows = build_rows(conn, pairs, batch_id, guides, n, pools)
     prefix = f"ranges_{(today or case_today(datetime.now(UTC))).isoformat()}_"
     count = conn.execute(
         "SELECT COUNT(*) FROM range_builds WHERE build_id LIKE ?", (prefix + "%",)
     ).fetchone()[0]
     build_id = f"{prefix}{count + 1}"
-    notes = json.dumps({"n_samples": n, "guidance_sha256": guidance_sha256}, sort_keys=True)
+    notes = json.dumps(
+        {"n_samples": n, "guidance_sha256": guidance_sha256, "pools": list(pools)}, sort_keys=True
+    )
     with conn:
         conn.execute(
             "INSERT INTO range_builds (build_id, code_version, actuals_as_of, errors_sha256, "
@@ -625,7 +658,7 @@ def run_build(
         conn.executemany(
             f"INSERT INTO range_results (build_id, {', '.join(RESULT_COLUMNS)}) "
             f"VALUES (?, {', '.join('?' * len(RESULT_COLUMNS))})",
-            [(build_id, *(r[c] for c in RESULT_COLUMNS)) for r in rows],
+            [(build_id, *(r.get(c) for c in RESULT_COLUMNS)) for r in rows],
         )
     return build_id
 
@@ -658,14 +691,11 @@ def _differs(a, b, tolerance: float) -> bool:
 def reproduce_build(conn: sqlite3.Connection, build_id: str, guides=None) -> BuildReproduction:
     """Score every stored origin again on its stored run, as of the build's actuals date, and
     build every range again from those errors and its seed; compare to the cent."""
-    import json
-
     build = conn.execute("SELECT * FROM range_builds WHERE build_id = ?", (build_id,)).fetchone()
     if build is None:
         raise RangeError(f"no build {build_id}")
     out = BuildReproduction(build_id, build["code_version"], code_version(), mismatches=[])
     as_of = date.fromisoformat(build["actuals_as_of"])
-    n = json.loads(build["notes"] or "{}").get("n_samples", DEFAULT_SAMPLES)
     for o in conn.execute(
         "SELECT * FROM forecast_origins WHERE status = 'ok' ORDER BY origin_id"
     ).fetchall():
@@ -701,10 +731,31 @@ def reproduce_build(conn: sqlite3.Connection, build_id: str, guides=None) -> Bui
                         f"now {r[col]}"
                     )
             out.errors_checked += 1
+    return reproduce_rows(conn, build, guides, out)
+
+
+def reproduce_rows(
+    conn: sqlite3.Connection, build, guides=None, out: BuildReproduction | None = None
+) -> BuildReproduction:
+    """The second half of `reproduce_build`: build every range of the stored build again from
+    its stored errors and seeds, in the pools its notes name, and compare every column."""
+    import json
+
+    if out is None:
+        out = BuildReproduction(build["build_id"], build["code_version"], code_version(),
+                                mismatches=[])  # fmt: skip
+    as_of = date.fromisoformat(build["actuals_as_of"])
+    n = json.loads(build["notes"] or "{}").get("n_samples", DEFAULT_SAMPLES)
+    build_id = build["build_id"]
     pairs = pairs_as_of(conn, as_of)
     if pairs_sha256(pairs) != build["errors_sha256"]:
         out.mismatches.append("the errors the build read have changed (errors_sha256)")
-    rows = build_rows(conn, pairs, build["eval_batch_id"], guides, n)
+    try:
+        pools = build_pools(build["notes"])
+    except RangeError as e:
+        out.mismatches.append(str(e))
+        return out
+    rows = build_rows(conn, pairs, build["eval_batch_id"], guides, n, pools)
     now = {(r["subject_kind"], r["subject_id"], r["variant"], r["pool"], r["item"], r["period"]): r
            for r in rows}  # fmt: skip
     stored = {
@@ -717,8 +768,8 @@ def reproduce_build(conn: sqlite3.Connection, build_id: str, guides=None) -> Bui
     for key in sorted(set(now) & set(stored)):
         a, b = stored[key], now[key]
         for col in RESULT_COLUMNS:
-            tol = RATIO if col in ("n_errors", "n_quarters", "horizon", "seed") else MONEY
-            if _differs(a[col], b[col], tol):
+            tol = 0 if col in EXACT_COLUMNS else RATIO if col in RATIO_COLUMNS else MONEY
+            if _differs(a[col], b.get(col), tol):
                 out.mismatches.append(
                     f"{' '.join(map(str, key))} {col}: stored {a[col]}, now {b[col]}"
                 )

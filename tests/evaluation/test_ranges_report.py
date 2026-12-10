@@ -155,6 +155,10 @@ def test_case_ranges_carry_the_m8_shocked_samples(company, monkeypatch):
         )
         assert r["forecast"] == pytest.approx(old["p50"], rel=1e-9)
     assert R.reproduce_build(company, build_id).ok
+    # the scaled pool (#785 part 2c) is baseline-only: no shocked variant gets a scaled row
+    assert {r[0] for r in company.execute(
+        "SELECT DISTINCT variant FROM range_results WHERE build_id = ? AND subject_kind = 'case' "
+        "AND pool = 'scaled'", (build_id,))} == {"baseline"}  # fmt: skip
     # the heading counts the batch's cases (M10: a grid batch is not M8's 26)
     assert "## The 1 cases (pooled), against the M8 bands" in RR.render(company, build_id)
 
@@ -197,8 +201,8 @@ def test_the_ranges_commands_end_to_end(company, monkeypatch, tmp_path, capsys):
     build_origins, run_build = R.build_origins, R.run_build
     monkeypatch.setattr(R, "build_origins", lambda conn, tickers, start, end: build_origins(
         conn, tickers, start, end, TODAY, CHOICES, TODAY))  # fmt: skip
-    monkeypatch.setattr(R, "run_build", lambda conn, _d, batch, guides, sha: run_build(
-        conn, TODAY, batch, guides, sha, n=300, today=TODAY))  # fmt: skip
+    monkeypatch.setattr(R, "run_build", lambda conn, _d, batch, guides, sha, **kw: run_build(
+        conn, TODAY, batch, guides, sha, n=300, today=TODAY, **kw))  # fmt: skip
     args = ["ranges", "origins", "--ticker", "TST", "--from", "2019-04-01", "--to", "2020-03-01"]
     assert cli.main(args) == 0
     assert "12 built" in capsys.readouterr().out
