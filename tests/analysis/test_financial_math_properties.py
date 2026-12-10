@@ -503,9 +503,31 @@ def test_a_negative_or_nan_size_is_refused(s):
         fm.log_ratio_as_shares(s)
 
 
+# Backlog #811: the test used to compare with `extra / centre`, but `high = low + extra` is
+# rounded, so `high - low` is not `extra` when `low` is large and `extra` tiny (32768 + 1e-9 keeps
+# 0.997e-9). The width is now checked against the exact (high - low) / centre in fractions, from
+# the same `high` the function sees. A float subtraction and a division each round once, so a
+# normal result is within (1 + u)^2 - 1 = 2u + u^2 of the exact one, below 4u; below the smallest
+# normal float a division's error is absolute, at most lambda*u = 2**-1075 (Higham 2002, eq. 2.8),
+# and a subtraction there is exact (Hauser 1996). The bound allows 4u and 2**-1074, about twice
+# each on purpose, and no wider absolute slack (the old `pytest.approx` allowed 1e-12).
+_SMALLEST_SUBNORMAL = 2.0**-1074
+
+
 @given(st.floats(-1e6, 1e6), st.floats(0, 1e6), st.floats(1e-3, 1e6))
+@example(32768.0, 1e-09, 1.0)  # the #811 flake: cancellation in the test's own `low + extra`
+@example(0.0, 5e-324, 1e6)  # a width that underflows to zero
+@example(1.0, 0.0, 1.0)  # no width
+@example(-0.1, 0.4, 3.0)  # low below zero, high above: the subtraction itself rounds
+@example(-1e6, 1e6, 1e-3)  # the widest width over the smallest centre
 def test_relative_width_is_width_over_centre(low, extra, centre):
-    assert fm.relative_width(low, low + extra, centre) == pytest.approx(extra / centre)
+    high = low + extra
+    result = fm.relative_width(low, high, centre)
+    exact = (Fraction(high) - Fraction(low)) / Fraction(centre)
+    assert result >= 0
+    assert abs(Fraction(result) - exact) <= 4 * Fraction(_U) * exact + Fraction(_SMALLEST_SUBNORMAL)
+    if high == low:
+        assert result == 0
 
 
 @pytest.mark.parametrize("centre", [0.0, -1.0])
