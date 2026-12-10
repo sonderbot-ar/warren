@@ -23,6 +23,7 @@ from domains.analysis.runs import load_assumptions
 from domains.evaluation import ranges as R
 from domains.evaluation import ranges_report as RR
 from domains.evaluation import run_ranges as RN
+from domains.evaluation import scaled_ranges as S
 from domains.evaluation.backtest import CENT, sign_test
 from domains.evaluation.harness import (
     BASIS_TOLERANCE,
@@ -54,6 +55,7 @@ class RangeHeld:
     p90: float | None
     held: str | None  # inside, below, above; None with a gap
     missing: Coded | None = None
+    fallback: bool | None = None  # scaled only: the pooled band stood in (#785); None elsewhere
 
 
 @dataclass(frozen=True)
@@ -128,6 +130,11 @@ class RangeCell:
     notes: list[Coded] = field(default_factory=list)
     wilson_interval: list[float] | None = None  # 90% Wilson score, n = wilson_n (#188)
     wilson_n: int | None = None  # the calendar-quarter clusters, each taken as one draw
+    # scaled only (backlog #785 part 2b); None on pooled and own
+    n_fallback: int | None = None  # deduplicated rows whose band was the pooled one standing in
+    n_fallback_by_origin: int | None = None  # the same, one row per origin (run_ranges' count)
+    without_fallback: dict | None = None  # the rows the scaled rule itself produced
+    others_n_fallback: int | None = None  # fallback rows behind others_share
 
 
 @dataclass(frozen=True)
@@ -224,9 +231,36 @@ def _warm_up(made_on: date) -> Coded:
     )  # fmt: skip
 
 
+SCALED = RN.SCALED
+
+
+def pools(scaled: bool) -> tuple[str, ...]:
+    return (*R.POOLS, SCALED) if scaled else R.POOLS
+
+
+def _min_errors(pool: str) -> int:
+    return S.MIN_POOL if pool == SCALED else R.MIN_ERRORS[pool]
+
+
+def scaled_included(n_fallback_rows: int) -> Coded:
+    return Coded(
+        "scaled_included",
+        {"fallback_pool": "pooled", "min_own_pairs": S.MIN_OWN_PAIRS,
+         "min_own_quarters": S.MIN_OWN_QUARTERS, "min_pool": S.MIN_POOL,
+         "n_fallback_rows": n_fallback_rows},
+        f"the scaled range resizes every company's past misses to this company's typical miss; "
+        f"where the company had fewer than {S.MIN_OWN_PAIRS} misses of its own on "
+        f"{S.MIN_OWN_QUARTERS} quarters at that horizon, or fewer than {S.MIN_POOL} resized "
+        f"misses, the pooled range stood in and the row says so (fallback, {n_fallback_rows} "
+        f"rows here). Those rows are among the first forecasts scored, so the difference between "
+        f"the scaled and pooled records mixes method and period; without_fallback gives the "
+        f"scaled rows alone",
+    )  # fmt: skip
+
+
 def _no_history(pool: str) -> Coded:
     return Coded(
-        "no_history", {"pool": pool, "min_errors": R.MIN_ERRORS[pool]},
+        "no_history", {"pool": pool, "min_errors": _min_errors(pool)},
         f"too few past misses in the {pool} pool on that date for a range",
     )  # fmt: skip
 
@@ -396,7 +430,8 @@ def _held(r: dict | None, last_made: date, pool: str) -> RangeHeld:
         return RangeHeld(None, None, None, None, _no_history(pool))
     a = r["actual"]
     held = "below" if a < r["p10"] else "above" if a > r["p90"] else "inside"
-    return RangeHeld(date.fromisoformat(r["as_of"]), r["p10"], r["p90"], held)
+    fallback = bool(r.get("fallback")) if pool == SCALED else None
+    return RangeHeld(date.fromisoformat(r["as_of"]), r["p10"], r["p90"], held, None, fallback)
 
 
 def _range_index(scored: list[dict], ticker: str) -> dict[tuple, dict]:
@@ -413,6 +448,7 @@ def rows_for(
     index: dict[tuple, dict],
     flags: set[tuple[str, str, str]] | None,
     reads: FactReads | None = None,
+    pool_names: tuple[str, ...] = R.POOLS,
 ) -> list[Row]:
     """One row per target quarter and horizon, from the earliest origin that made it. With
     `reads` (when the basis is checked), the drift benchmark leaves out changes that span two
@@ -449,7 +485,8 @@ def rows_for(
             b_miss = None if b_signed is None else abs(b_signed)
             filed = first["rfiled"] if item == "revenue" else first["efiled"]
             ranges = {
-                pool: _held(index.get((period, h, pool, item)), last_made, pool) for pool in R.POOLS
+                pool: _held(index.get((period, h, pool, item)), last_made, pool)
+                for pool in pool_names
             }
             items[item] = ItemRow(
                 fc, act, date.fromisoformat(filed), abs(signed), signed, MISS_UNITS[item], b,
@@ -503,6 +540,7 @@ def range_cell(
     by_origin: list[dict],
     flagged: set[tuple[str, int]] | None,
     width: float | None = None,
+    scaled: bool = False,
 ) -> RangeCell:
     """`mine`: the company's deduplicated M9 rows for one pool and item; `others`: the other
     companies' deduplicated rows; `by_origin`: the company's rows before deduplication;
@@ -527,7 +565,28 @@ def range_cell(
         RR.cover(RR.scored(by_origin)).share, changes, outside, missing, _many_inside(c),
         list(w) if (w := wilson(c.share, clusters) if c.share is not None else None) else None,
         clusters if c.share is not None else None,
+        *(_fallback_fields(rows, others, by_origin) if scaled else ()),
     )  # fmt: skip
+
+
+def _fallback_fields(rows: list[dict], others: list[dict], by_origin: list[dict]) -> tuple:
+    """n_fallback, n_fallback_by_origin, without_fallback and others_n_fallback of a scaled
+    cell (backlog #785 part 2b): `rows` are its scored deduplicated rows."""
+    own = [r for r in rows if not r.get("fallback")]
+    c = RR.cover(own)
+    quarters = len({r["period"] for r in own})
+    missing = _few("few_scored", quarters) if quarters < MIN_QUARTERS else None
+    without = {
+        "inside": c.inside, "below": c.below, "above": c.above, "n_rows": c.n,
+        "n_quarters": quarters, "share": c.share,
+        "verdict": None if missing else RN.verdict(c.share), "missing": missing,
+    }  # fmt: skip
+    return (
+        sum(bool(r.get("fallback")) for r in rows),
+        sum(bool(r.get("fallback")) for r in RR.scored(by_origin)),
+        without,
+        sum(bool(r.get("fallback")) for r in RR.scored(others)),
+    )
 
 
 def _diffs(xs: list[tuple[Row, ItemRow]], per_quarter: bool) -> list[float]:
@@ -595,7 +654,11 @@ def drift_summary(xs: list[tuple[Row, ItemRow]], h: int | None) -> DriftSummary:
 
 
 def summaries(
-    rows: list[Row], ticker: str, scored: list[dict], by_origin: list[dict]
+    rows: list[Row],
+    ticker: str,
+    scored: list[dict],
+    by_origin: list[dict],
+    pool_names: tuple[str, ...] = R.POOLS,
 ) -> list[Summary]:
     """Per item and horizon (None: all four). `scored`: every company's deduplicated M9 rows;
     `by_origin`: this company's rows before deduplication."""
@@ -630,7 +693,7 @@ def summaries(
                 return h is None or r["horizon"] == h
 
             cells = {}
-            for pool in R.POOLS:
+            for pool in pool_names:
                 both = [r for r in scored if r["ticker"] == ticker and r["pool"] == pool
                         and in_h(r) and (r["period"], r["horizon"]) in keep]  # fmt: skip
                 mine = [r for r in both if r["item"] == item]
@@ -638,7 +701,8 @@ def summaries(
                           and r["item"] == item and in_h(r)]  # fmt: skip
                 origin = [r for r in by_origin if r["pool"] == pool and r["item"] == item
                           and in_h(r)]  # fmt: skip
-                cells[pool] = range_cell(mine, others, origin, flagged, RR.widths(both)[item])
+                cells[pool] = range_cell(mine, others, origin, flagged, RR.widths(both)[item],
+                                         pool == SCALED)  # fmt: skip
             changes = None if flagged is None else sum((r.period, r.horizon) in flagged for r in rs)
             out.append(Summary(
                 item, h, MISS_UNITS[item], len(rs), quarters,
@@ -660,8 +724,10 @@ def track_record(
     n: int = DEFAULT_SAMPLES,
     check_basis: bool = True,
     now: datetime | None = None,
+    scaled: bool = False,
 ) -> TrackRecord:
-    """The company's track record as of `as_of` (default: the last day ended in New York)."""
+    """The company's track record as of `as_of` (default: the last day ended in New York).
+    `scaled=True` adds the scaled range (backlog #785) beside M9's two pools."""
     ticker = ticker.upper()
     if conn.execute("SELECT 1 FROM companies WHERE ticker = ?", (ticker,)).fetchone() is None:
         raise EvaluationError(f"{ticker} has not been ingested")
@@ -670,11 +736,12 @@ def track_record(
         as_of = last_ended_day(now or datetime.now(UTC))
     pairs = R.load_pairs(conn)
     known = [p for p in pairs if p.filed_at <= as_of]
-    raw = RN.scored_origin_rows(conn, as_of, pairs, n)
+    raw = RN.scored_origin_rows(conn, as_of, pairs, n, scaled)
     scored = dedup_scored(raw)
+    pool_names = pools(scaled)
     flags = RN.basis_flags(conn, ticker, as_of) if check_basis else None
     reads = FactReads(conn) if check_basis else None
-    rows = rows_for(conn, ticker, as_of, _range_index(scored, ticker), flags, reads)
+    rows = rows_for(conn, ticker, as_of, _range_index(scored, ticker), flags, reads, pool_names)
     by_origin = [r for r in raw if r["ticker"] == ticker]
     notes = [
         Coded(
@@ -690,6 +757,10 @@ def track_record(
         HEADLINE,
         BENCHMARK_WITH_DRIFT,
     ]
+    if scaled:
+        notes.append(scaled_included(sum(
+            bool(x.ranges[SCALED].fallback) for r in rows for x in r.items.values()
+        )))  # fmt: skip
     versions = sorted({r[0] for r in conn.execute(
         "SELECT DISTINCT code_version FROM forecast_origins WHERE status = 'ok' AND ticker = ? "
         "AND as_of < ?", (ticker, as_of.isoformat()))})  # fmt: skip
@@ -717,7 +788,7 @@ def track_record(
         )  # fmt: skip
     return TrackRecord(
         ticker, as_of, default, _currency(conn), R.pairs_sha256(known), HEADLINE_CELL, rows,
-        summaries(rows, ticker, scored, by_origin) if rows else [], notes, missing,
+        summaries(rows, ticker, scored, by_origin, pool_names) if rows else [], notes, missing,
         grid_section(conn, ticker, as_of, rows),
     )  # fmt: skip
 
@@ -999,50 +1070,62 @@ def render(t: TrackRecord) -> str:
     if t.missing:
         grid = ["", *render_grid(t.grid)] if t.grid is not None else []
         return "\n".join([*out, "", t.missing.text, *grid]) + "\n"
+    shown = [p for p in pools(True) if t.summaries and p in t.summaries[0].ranges]
+    scaled = SCALED in shown
+    extra = (" Scaled range held | Scaled, without fallback |", "---|---|") if scaled else ("", "")
     out += ["", "| Item | Horizon | Quarters | Warren's median miss | Benchmark's | Skill | "
-            "Warren closer | Verdict | Pooled range held | Own range held |",
-            "|---|---|---|---|---|---|---|---|---|---|"]  # fmt: skip
+            f"Warren closer | Verdict | Pooled range held | Own range held |{extra[0]}",
+            f"|---|---|---|---|---|---|---|---|---|---|{extra[1]}"]  # fmt: skip
     for s in t.summaries:
         cells = []
-        for pool in R.POOLS:
+        for pool in shown:
             c = s.ranges[pool]
             v = c.missing.code if c.missing else c.verdict
             cells.append(f"{_pct(c.share, 0)} of {c.n_rows} ({v})")
+            if pool == SCALED:
+                cells[-1] = cells[-1][:-1] + f", {c.n_fallback} fallback)"
+                w = c.without_fallback
+                v = w["missing"].code if w["missing"] else w["verdict"]
+                cells.append(f"{_pct(w['share'], 0)} of {w['n_rows']} ({v})")
         verdict = s.missing.code if s.missing else (s.verdict or "–")
         out.append(
             f"| {s.item} | {s.horizon or 'all'} | {s.n_quarters} | {_pct(s.median_miss)} | "
             f"{_pct(s.benchmark_median_miss)} | {_pct(s.skill, 0)} | {s.wins} of "
-            f"{s.wins + s.losses + s.ties} | {verdict} | {cells[0]} | {cells[1]} |"
+            f"{s.wins + s.losses + s.ties} | {verdict} | {' | '.join(cells)} |"
         )
     out += ["", "Second benchmark: the same quarter a year earlier plus the average year-on-year "
             "change known then (Foster's seasonal random walk with drift)",
             "| Item | Horizon | Rows | Its median miss | Warren's skill against it | Warren closer "
-            "| Verdict | Pooled range, Wilson 90% | Own range, Wilson 90% |",
-            "|---|---|---|---|---|---|---|---|---|"]  # fmt: skip
+            "| Verdict | Pooled range, Wilson 90% | Own range, Wilson 90% |"
+            + (" Scaled range, Wilson 90% |" if scaled else ""),
+            "|---|---|---|---|---|---|---|---|---|" + ("---|" if scaled else "")]  # fmt: skip
     for s in t.summaries:
         d = s.drift
         verdict = d.missing.code if d.missing else (d.verdict or "–")
         wil = []
-        for pool in R.POOLS:
+        for pool in shown:
             w = s.ranges[pool].wilson_interval
             wil.append(f"{_pct(w[0], 0)}–{_pct(w[1], 0)}" if w else "–")
         out.append(
             f"| {s.item} | {s.horizon or 'all'} | {d.n_rows} | {_pct(d.median_miss)} | "
             f"{_pct(d.skill, 0)} | {d.wins} of {d.wins + d.losses + d.ties} | {verdict} | "
-            f"{wil[0]} | {wil[1]} |"
+            f"{' | '.join(wil)} |"
         )
     for item in ITEMS:
         out += ["", f"{item}: forecast, first-reported actual, miss (+ = forecast too high)",
                 "| Quarter | h | Made on | Forecast | Actual | Miss | Benchmark miss | Closer | "
-                "Pooled | Own |", "|---|---|---|---|---|---|---|---|---|---|"]  # fmt: skip
+                "Pooled | Own |" + (" Scaled |" if scaled else ""),
+                "|---" * (11 if scaled else 10) + "|"]  # fmt: skip
         for r in t.rows:
             x = r.items[item]
-            held = [x.ranges[p].held or x.ranges[p].missing.code for p in R.POOLS]
+            held = [x.ranges[p].held or x.ranges[p].missing.code for p in shown or R.POOLS]
+            if scaled and x.ranges[SCALED].fallback:
+                held[-1] += " (fallback)"
             mark = " *" if r.basis_change else ""
             out.append(
                 f"| {r.period}{mark} | {r.horizon} | {r.made_on} | {x.forecast / 1e6:,.0f} | "
                 f"{x.actual / 1e6:,.0f} | {_pct(x.signed_miss)} | "
-                f"{_pct(x.benchmark_signed_miss)} | {x.closer or '–'} | {held[0]} | {held[1]} |"
+                f"{_pct(x.benchmark_signed_miss)} | {x.closer or '–'} | {' | '.join(held)} |"
             )
     if any(r.basis_change for r in t.rows):
         out += ["", "* the quarter's filing recast the year before (a change of reporting basis)"]

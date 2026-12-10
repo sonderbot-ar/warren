@@ -35,7 +35,7 @@ data/reports/eval/<build_id>_ranges.md; `reproduce` checks a stored build to the
 (backlog #144) gives any stored run its range and the range's track record, as of the run's date;
 `--json` prints it for the app. It writes nothing.
 
-    python -m domains.evaluation track-record --ticker T [--as-of D] [--json]
+    python -m domains.evaluation track-record --ticker T [--as-of D] [--scaled] [--json]
 
 `track-record` (backlog #145) shows how well Warren has forecast one company: every past
 monthly forecast quarter beside its first-reported actual, the benchmark's miss and whether the
@@ -413,7 +413,7 @@ def cmd_track_record(args: argparse.Namespace) -> int:
     with get_db_connection() as conn:
         apply_migrations(conn)
         try:
-            result = track_record.track_record(conn, args.ticker, as_of)
+            result = track_record.track_record(conn, args.ticker, as_of, scaled=args.scaled)
         except EvaluationError as e:
             print(f"FAILED: {e}")
             return 1
@@ -549,6 +549,11 @@ def build_parser() -> argparse.ArgumentParser:
     tr.add_argument("--ticker", required=True)
     tr.add_argument("--as-of", type=day, help="YYYY-MM-DD; default: the last day ended in New York")
     tr.add_argument("--json", action="store_true", help="print JSON for the app")
+    tr.add_argument(
+        "--scaled",
+        action="store_true",
+        help="add the range resized to the company and its record (#785)",
+    )
     tr.set_defaults(func=cmd_track_record)
     pe = commands.add_parser("past-events", help="past cases of an event type, chosen by rule")
     pe.add_argument("--ticker", required=True, help="the company the question is about")
