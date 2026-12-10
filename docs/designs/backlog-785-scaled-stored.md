@@ -2,7 +2,7 @@
 
 Issue: https://github.com/sonderbot-ar/warren/issues/785 · Branch `backlog-785-scaled-stored` · Follows v0.10.121 (`docs/designs/backlog-785-scaled-track-record.md`, part 2b).
 
-Status: In progress (dec.10.2026). Steps 0–4 done; PR open.
+Status: Done (dec.10.2026). Merged as v0.10.123 (PR #812, merge `72d2abd`); gatekeeper GO; CI green.
 
 ## Problem
 
@@ -58,7 +58,7 @@ Nothing new is measured, tuned or shown. The method is v0.10.113's (`scaled_rang
 
 ## Files to change
 
-- New: `shared_kernel/migrations/0027_range_scaled.sql`, `tests/shared_kernel/test_migration_0027.py`, `tests/evaluation/test_ranges_scaled_stored.py`.
+- New: `shared_kernel/migrations/0027_range_scaled.sql`, `tests/evaluation/test_ranges_scaled_stored.py` (the migration's test is in it).
 - `domains/evaluation/ranges.py` (`RESULT_COLUMNS`, `build_rows`, `run_build`, `reproduce_build`), `domains/evaluation/scaled_ranges.py` (`subject_rows` gains `run_id`, `seed` and the scale columns; the stored-rows line), `domains/evaluation/__main__.py` (`--no-scaled`), `domains/evaluation/ranges_report.py` (pool filters, if any reader lacks one).
 - On merge: `docs/versions.md`, `docs/team-sync.md`, #785's comment.
 
@@ -67,6 +67,10 @@ Nothing new is measured, tuned or shown. The method is v0.10.113's (`scaled_rang
 - **Explainer**: seventeen points. Taken: the subjects (4), the seed and `scaled_no_basis` (3), the `missing` status (7), the floor and what `left_out` counts (8), the mismatch lines (9), the flag contradiction (10), the report's subset (11), the readers named (12), malformed notes (13), the status line (14), the snapshot and where times go (15), #807 named (16), tolerances (17), the current head (1). Answered: (2) `subject_rows` keeps its signature; the new `stored_rows` wraps it. (5) `known()` is only called with M9's pools; the scaled pool goes through `scaled_ranges.scaled_ranges`, which calls `known(..., "pooled", ...)`. (6) Not stored; the screens' rule is `run_ranges.merged_scaled_rows`, unchanged.
 - **Analyst: GO with changes.** Blockers taken: (1) `scale` stays the `Scale` object in memory, flattened only by `stored_rows`; (2) no new key reaches the screens' rows; (3) the stored-rows line compares the report's own subset, plain `scaled` only; (4) `RATIO` for the scales, exact counts, and a 1e-6 mutation test. Ideas taken: (5) five columns; (6) `n_quarters` documented as the method computes it, not changed (changing it would move a stored number of v0.10.113's method); (7) `STORED_POOLS`, `POOLS` unchanged; (8) the 0016 pattern and marker; (9) "about half again". (10) Confirmed: `run_id` never NULL, seeds cannot collide, forecasts equal M9's.
 - Professor not run: no method changes; the method was reviewed in #125.
+
+## PR review (dec.10.2026)
+
+- **Gatekeeper: GO.** 884 evaluation and kernel tests, ruff clean; the migration copies all 21 old columns by name and keeps the key; counts and seeds are now compared exactly (stricter than before); on the real database, read-only, the new build's 7,224 scaled rows and its 15,664 pooled and own rows equal to the nov.25 build's (0 differences both ways). Four mutations: three caught; the fourth (the pairs count stored in the quarters column) survived, because the fixture had one pair per quarter: a test with distinct values added in the record PR, and that mutation now fails. Ideas: the doc named a migration test file that lives elsewhere (fixed); the migration test does not reproduce a build after migrating (covered by Step 4 on real data).
 
 ## Product impact
 
@@ -78,4 +82,4 @@ Step 4 needs the stored snapshot (`/mnt/project-files/warren-data/`); no downloa
 
 ## Where the work stopped
 
-dec.10.2026: Steps 0–4 done; PR review next. Found on the way, filed as #811: a property test of `relative_width` fails on a float-cancellation example, on `main` too.
+dec.10.2026: merged. Found on the way, filed as #811: a property test of `relative_width` fails on a float-cancellation example, on `main` too.

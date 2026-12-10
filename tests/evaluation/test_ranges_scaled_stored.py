@@ -318,3 +318,21 @@ def test_the_scaled_report_says_whether_its_rows_are_the_stored_ones(db):
     two = build(db, scaled=False)
     assert S.stored_match(db, two, rows) is None
     assert "Stored scaled rows" not in S.render(db, two, rows)
+
+
+def test_stored_rows_put_each_scale_field_in_its_own_column(db, monkeypatch):
+    """From the #812 gatekeeper: the fixture's pairs are one per quarter, so pairs and quarters
+    were equal there; distinct values show each field lands in its own column."""
+    (s,) = [s for s in R.origin_subjects(db) if s.subject_id == "TST_2021-03-15"]
+    sc = S.Scale(value=0.02, raw=0.015, n_pairs=13, n_quarters=9)
+    real = S.subject_rows
+    monkeypatch.setattr(S, "subject_rows", lambda *a: [
+        r | {"scale": sc, "left_out": 4} for r in real(*a)])  # fmt: skip
+    (row, *_) = S.stored_rows(s, R.pairs_as_of(db, ACTUALS), N)
+    assert {c: row[c] for c in R.SCALE_COLUMNS} == {
+        "scale": 0.02,
+        "scale_raw": 0.015,
+        "scale_pairs": 13,
+        "scale_quarters": 9,
+        "left_out": 4,
+    }
