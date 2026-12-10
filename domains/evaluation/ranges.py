@@ -691,14 +691,11 @@ def _differs(a, b, tolerance: float) -> bool:
 def reproduce_build(conn: sqlite3.Connection, build_id: str, guides=None) -> BuildReproduction:
     """Score every stored origin again on its stored run, as of the build's actuals date, and
     build every range again from those errors and its seed; compare to the cent."""
-    import json
-
     build = conn.execute("SELECT * FROM range_builds WHERE build_id = ?", (build_id,)).fetchone()
     if build is None:
         raise RangeError(f"no build {build_id}")
     out = BuildReproduction(build_id, build["code_version"], code_version(), mismatches=[])
     as_of = date.fromisoformat(build["actuals_as_of"])
-    n = json.loads(build["notes"] or "{}").get("n_samples", DEFAULT_SAMPLES)
     for o in conn.execute(
         "SELECT * FROM forecast_origins WHERE status = 'ok' ORDER BY origin_id"
     ).fetchall():
@@ -734,6 +731,22 @@ def reproduce_build(conn: sqlite3.Connection, build_id: str, guides=None) -> Bui
                         f"now {r[col]}"
                     )
             out.errors_checked += 1
+    return reproduce_rows(conn, build, guides, out)
+
+
+def reproduce_rows(
+    conn: sqlite3.Connection, build, guides=None, out: BuildReproduction | None = None
+) -> BuildReproduction:
+    """The second half of `reproduce_build`: build every range of the stored build again from
+    its stored errors and seeds, in the pools its notes name, and compare every column."""
+    import json
+
+    if out is None:
+        out = BuildReproduction(build["build_id"], build["code_version"], code_version(),
+                                mismatches=[])  # fmt: skip
+    as_of = date.fromisoformat(build["actuals_as_of"])
+    n = json.loads(build["notes"] or "{}").get("n_samples", DEFAULT_SAMPLES)
+    build_id = build["build_id"]
     pairs = pairs_as_of(conn, as_of)
     if pairs_sha256(pairs) != build["errors_sha256"]:
         out.mismatches.append("the errors the build read have changed (errors_sha256)")

@@ -7,6 +7,7 @@ from datetime import date
 
 import pytest
 
+from domains.evaluation import __main__ as cli
 from domains.evaluation import ranges as R
 from domains.evaluation import ranges_report as RR
 from domains.evaluation import run_ranges as RN
@@ -194,3 +195,104 @@ def test_0027_keeps_a_stored_two_pool_build_and_widens_the_pool_check(tmp_path):
         conn.execute(f"INSERT INTO range_results ({cols}) VALUES "
                      f"({', '.join('?' * len(new))})", (*new[:6], "other", *new[7:]))  # fmt: skip
     assert conn.execute("PRAGMA foreign_key_check").fetchall() == []
+
+
+# -- Step 2: reproduce ------------------------------------------------------------------------
+# The hand-made origins have no filings, so `reproduce_build`'s first half (scoring each origin
+# again on its run) cannot run on them; `reproduce_rows` is its second half, the range rows.
+# Test Corp's real builds go through the whole `reproduce_build` in test_ranges_report.py.
+
+
+def rows_check(conn, build_id):
+    row = conn.execute("SELECT * FROM range_builds WHERE build_id = ?", (build_id,)).fetchone()
+    return R.reproduce_rows(conn, row)
+
+
+def _scaled_ok_rowid(conn, build_id):
+    return conn.execute(
+        "SELECT MIN(rowid) FROM range_results WHERE build_id = ? AND pool = 'scaled' "
+        "AND status = 'ok'", (build_id,)).fetchone()[0]  # fmt: skip
+
+
+def test_a_three_pool_build_reproduces(db):
+    b = build(db)
+    check = rows_check(db, b)
+    assert check.ok, check.mismatches[:3]
+    assert check.rows_checked == len(rows_of(db, b))
+
+
+@pytest.mark.parametrize(
+    "change, column",
+    [
+        ("p90 = p90 + 0.01", "p90"),
+        ("scale = scale + 1e-6", "scale"),  # below the money tolerance: the RATIO check
+        ("scale_raw = scale_raw - 1e-6", "scale_raw"),
+        ("left_out = left_out + 1", "left_out"),
+        ("scale_pairs = scale_pairs + 1", "scale_pairs"),
+        ("seed = seed + 1", "seed"),
+    ],
+)
+def test_a_changed_scaled_row_is_a_mismatch(db, change, column):
+    b = build(db)
+    with db:
+        db.execute(f"UPDATE range_results SET {change} WHERE rowid = ?", (_scaled_ok_rowid(db, b),))
+    mismatches = rows_check(db, b).mismatches
+    assert len(mismatches) == 1 and f" {column}: stored" in mismatches[0]
+
+
+def test_a_missing_or_extra_scaled_row_is_a_mismatch(db):
+    b = build(db)
+    with db:
+        db.execute("DELETE FROM range_results WHERE rowid = ?", (_scaled_ok_rowid(db, b),))
+    assert any("range rows differ" in m for m in rows_check(db, b).mismatches)
+    two = build(db, scaled=False)
+    with db:  # a scaled row on a build whose notes name two pools
+        db.execute(
+            "INSERT INTO range_results SELECT ?, subject_kind, subject_id, run_id, as_of, variant, "
+            "'scaled', item, period, period_end, horizon, forecast, n_errors, n_quarters, p10, "
+            "p50, p90, actual, actual_revenue, seed, status, scale, scale_raw, scale_pairs, "
+            "scale_quarters, left_out FROM range_results WHERE build_id = ? AND pool = 'pooled' "
+            "LIMIT 1", (two, two))  # fmt: skip
+    assert any("range rows differ" in m for m in rows_check(db, two).mismatches)
+
+
+def test_a_build_made_before_the_scaled_pool_reproduces_as_before(db):
+    two = build(db, scaled=False)
+    with db:  # an M9 build's notes, as stored before #785 part 2c
+        db.execute("UPDATE range_builds SET notes = ? WHERE build_id = ?",
+                   (json.dumps({"n_samples": N, "guidance_sha256": None}), two))  # fmt: skip
+    assert R.build_pools(db.execute("SELECT notes FROM range_builds WHERE build_id = ?",
+                                    (two,)).fetchone()[0]) == R.POOLS  # fmt: skip
+    check = rows_check(db, two)
+    assert check.ok and check.rows_checked == len(rows_of(db, two))
+
+
+def test_notes_naming_an_unknown_pool_are_a_mismatch(db):
+    b = build(db)
+    with db:
+        db.execute("UPDATE range_builds SET notes = ? WHERE build_id = ?",
+                   (json.dumps({"n_samples": N, "pools": ["pooled", "other"]}), b))  # fmt: skip
+    (m,) = rows_check(db, b).mismatches
+    assert "other" in m
+    with pytest.raises(R.RangeError):
+        R.build_pools(json.dumps({"pools": []}))
+
+
+def test_the_command_builds_two_pools_with_no_scaled(db, monkeypatch, capsys):
+    class Same:
+        def __enter__(self):
+            return db
+
+        def __exit__(self, *a):
+            return False
+
+    monkeypatch.setattr(cli, "get_db_connection", Same)
+    run_build = R.run_build
+    seen = []
+    monkeypatch.setattr(R, "run_build", lambda conn, _d, batch, guides, sha, **kw: (
+        seen.append(kw), run_build(conn, ACTUALS, batch, guides, sha, n=N, today=TODAY, **kw)
+    )[1])  # fmt: skip
+    monkeypatch.setattr(cli, "PROJECT_ROOT", __import__("pathlib").Path("/tmp/warren-cli-test"))
+    assert cli.main(["ranges", "test", "--no-scaled"]) == 0
+    assert cli.main(["ranges", "test"]) == 0
+    assert seen == [{"scaled": False}, {"scaled": True}]
