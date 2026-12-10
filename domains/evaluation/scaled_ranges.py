@@ -94,6 +94,8 @@ def rescaled(
         if not _has_scale(own):
             left_out += 1
             continue
+        # rescale_error refuses a miss below the smallest normal float (#802); unreachable here:
+        # stored misses are 2.7e-5 or more and both scales are floored (FLOOR).
         out.append(tuple(
             fm.rescale_error(getattr(p, i), own[i].value, target[i].value) for i in ITEMS
         ))  # fmt: skip

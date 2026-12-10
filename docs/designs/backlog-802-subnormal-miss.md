@@ -46,4 +46,8 @@ dec.10.2026, on the first draft. *Analyst*: NO-GO, two blockers, both taken: ref
 
 ## Results
 
-dec.10.2026, on snapshot `warren-20261208T103214Z` (schema 26). The rescaling tests passed with 60 random seeds (about 6,000 drawn cases each) and the full suite: 3,945 passed, 10 skipped. **No number changes:** 2,764 of 2,764 runs reproduce to the cent; the scaled-ranges report on build `ranges_2026-11-25_1` is identical byte for byte with `main`'s code and with this branch's (268 lines, 11 s each); the smallest nonzero stored miss is 2.7e-5 (revenue, of 2,748) and 5.5e-5 (EBIT), about 300 orders of magnitude above the line. No stored miss is exactly zero.
+dec.10.2026, on snapshot `warren-20261208T103214Z` (schema 26). The rescaling tests passed with 60 random seeds (Hypothesis default of 100 cases per test per seed, so about 6,000 cases per test in all) and the full suite: 3,945 passed, 10 skipped. **No number changes:** 2,764 of 2,764 runs reproduce to the cent; the scaled-ranges report on build `ranges_2026-11-25_1` is identical byte for byte with `main`'s code and with this branch's (268 lines, 11 s each); the smallest nonzero stored miss is 2.7e-5 (revenue, of 2,748) and 5.5e-5 (EBIT), about 300 orders of magnitude above the line. No stored miss is exactly zero.
+
+## PR review
+
+Gatekeeper GO on PR #804 (3,945 passed, 10 skipped; ruff clean; the rescaling tests on twelve more seeds; reading-rules fingerprint `16a237d4b3b4` matches the new row). Taken: a comment at the only caller (`scaled_ranges.rescaled`) saying the refusal is unreachable there; the Results line now states the Hypothesis setting. No blockers.
