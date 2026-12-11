@@ -1,6 +1,6 @@
 # Backlog #34: a migration test for 0008 that starts from a v7 database
 
-Status: PR #823 open (dec.11.2026). Branch `backlog-34-migration-0008`. From the gatekeeper's review of PR #30 (M4).
+Status: merged (dec.11.2026) as v0.10.128, PR #823, merge `aed392b`. Branch `backlog-34-migration-0008`. From the gatekeeper's review of PR #30 (M4).
 
 ## Problem
 
