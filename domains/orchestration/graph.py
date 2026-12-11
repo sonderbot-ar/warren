@@ -294,10 +294,22 @@ def refresh_range(conn: sqlite3.Connection, folders: Folders, pipeline_id: str):
 
 def state_values(conn: sqlite3.Connection, folders: Folders, pipeline_id: str) -> dict:
     """A pipeline's last checkpointed values, done or not (backlog #201); {} with none."""
+    return states_values(conn, folders, [pipeline_id])[pipeline_id]
+
+
+def states_values(
+    conn: sqlite3.Connection, folders: Folders, pipeline_ids: list[str]
+) -> dict[str, dict]:
+    """pipeline_id → its last checkpointed values, as `state_values` gives them, read through one
+    checkpointer whatever the number of pipelines (backlog #207); no checkpointer for none."""
+    out: dict[str, dict] = {}
+    if not pipeline_ids:
+        return out
     with checkpointer(conn) as saver:
-        app = build(nodes.Deps(conn=conn), folders, saver, pipeline_id)
-        snapshot = app.get_state(_config(pipeline_id))
-    return dict(snapshot.values or {})
+        for pipeline_id in pipeline_ids:
+            app = build(nodes.Deps(conn=conn), folders, saver, pipeline_id)
+            out[pipeline_id] = dict(app.get_state(_config(pipeline_id)).values or {})
+    return out
 
 
 def final_state(conn: sqlite3.Connection, folders: Folders, pipeline_id: str):
