@@ -255,15 +255,15 @@ def run_simulations(
     """Every simulation stored on a run, masked first; see the module docstring. With
     `pipeline_id`, only the simulations that pipeline filed (the app's screen for one pipeline
     run); an unknown pipeline, or one on another run, is an error."""
+    run = conn.execute("SELECT ticker, as_of FROM runs WHERE run_id = ?", (run_id,)).fetchone()
+    if run is None:
+        raise SimulationListError(f"No run {run_id}")
     if pipeline_id is not None:
         p = conn.execute(
             "SELECT run_id FROM pipeline_runs WHERE pipeline_id = ?", (pipeline_id,)
         ).fetchone()
         if p is None or p["run_id"] != run_id:
             raise SimulationListError(f"No pipeline {pipeline_id} on run {run_id}")
-    run = conn.execute("SELECT ticker, as_of FROM runs WHERE run_id = ?", (run_id,)).fetchone()
-    if run is None:
-        raise SimulationListError(f"No run {run_id}")
     by_pipeline = _pipelines(conn, run_id, folders)
     by_backtest = _backtests(conn, run_id)
     out = []

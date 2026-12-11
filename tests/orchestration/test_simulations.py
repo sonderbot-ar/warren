@@ -134,8 +134,15 @@ def test_pipeline_filter_keeps_its_own_and_refuses_another_run(world, folders):
     out = run_simulations(world.conn, state.run_id, pipeline_id=state.pipeline_id, folders=folders)
     assert [s.variant for s in out.simulations] == ["masked", "named"]
     assert {x.set_id for x in out.proposal_sets} == set(state.proposal_set.values())
-    with pytest.raises(SimulationListError):
+    with pytest.raises(SimulationListError, match="No pipeline OTHER_p1 on run"):
         run_simulations(world.conn, state.run_id, pipeline_id="OTHER_p1", folders=folders)
+
+
+def test_an_unknown_run_with_a_pipeline_says_no_run(world, folders):
+    """Backlog #207 item 1: the run is checked first, so the message names the real reason."""
+    state = both(world, folders)
+    with pytest.raises(SimulationListError, match=r"^No run NOPE_1$"):
+        run_simulations(world.conn, "NOPE_1", pipeline_id=state.pipeline_id, folders=folders)
 
 
 def test_backtest_rows_with_the_same_seed_and_variant_are_named(world, folders):
