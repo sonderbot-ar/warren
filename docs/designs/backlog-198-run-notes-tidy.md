@@ -1,6 +1,6 @@
 # Backlog #198: run notes tidy-ups
 
-Status: in progress (dec.11.2026). Branch `backlog-198-run-notes-tidy`. From the gatekeeper's review of PR #195 (backlog #172, v0.9.15, run warnings as codes).
+Status: merged (dec.11.2026) as v0.10.127, PR #821. Branch `backlog-198-run-notes-tidy`. From the gatekeeper's review of PR #195 (backlog #172, v0.9.15, run warnings as codes).
 
 ## Problem
 
@@ -43,6 +43,10 @@ No data step: the backfill already ran on every stored run (`docs/versions.md`, 
 ## Design review
 
 dec.11.2026, explainer (read only). Restated the plan correctly. Gaps, all answered in the plan above: item 1's failure path and message; item 2's rollback (it relies on `write_lock`, `runs.py:70-76`), the backfill write that sat outside its `try` (`runs.py:564`, now caught), and positions counted from 0; item 4's choice of `ok` over `values_ok`, N as rows not fields, the label for a run with no reading rules, what-ifs, and the print rule; the reading-rules reason (`reported.py` is imported inside a function); a source for the 903-run backfill. No objection to the design itself.
+
+## PR review
+
+Gatekeeper GO on PR #821 (4,033 passed, 10 skipped; ruff clean; reading-rules fingerprint test passes; no test removed or skipped; finite params serialise as before). Notes taken: `backfill_notes`'s docstring names the drift detail; the backfill's `failed` on a write now covers only the named non-finite refusal (and a note with an unknown code, checked before the lock), so any other error in the write still raises.
 
 ## Product impact
 

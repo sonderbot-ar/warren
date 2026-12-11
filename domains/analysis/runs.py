@@ -544,7 +544,8 @@ def backfill_notes(
     warnings come from rebuilding it from its pinned data (as `rebuild` does); its post-checks and
     missing bounds, and a what-if's post-checks, from its stored rows. They are stored only when
     their texts, joined, equal `runs.notes` byte for byte. Returns (status, detail), status one of
-    NOTES_BACKFILL; stores nothing otherwise."""
+    NOTES_BACKFILL; stores nothing otherwise. A `filled` baseline whose rows no longer rebuild
+    carries how many differ in its detail (backlog #198); a refused write is `failed`."""
     from domains.market.store import MarketDataError
 
     run = conn.execute(
@@ -576,11 +577,17 @@ def backfill_notes(
         )
         return "text_differs", first
     try:
+        coded = [as_coded(n) for n in notes]
+    except ValueError as e:
+        return "failed", str(e)
+    try:
         with write_lock(conn):
             if conn.execute("SELECT 1 FROM run_notes WHERE run_id = ?", (run_id,)).fetchone():
                 return "already_recorded", ""
-            insert_notes(conn, run_id, [as_coded(n) for n in notes])
+            insert_notes(conn, run_id, coded)
     except ValueError as e:
+        if "is not finite" not in str(e):
+            raise
         return "failed", str(e)
     return "filled", drift
 
