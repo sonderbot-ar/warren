@@ -123,7 +123,8 @@ def _wrong_uses(tree: ast.Module, where: str) -> list[str]:
     """Every place a module takes the day-end rule from anywhere but the kernel.
 
     `where` is the file's path from the repo root; relative imports are read against it. A static
-    scan cannot see `globals()[...]`, `setattr` or `importlib.import_module`."""
+    scan cannot see `globals()[...]`, `vars(m)[...]`, `m.__dict__[...]`, `operator.attrgetter`,
+    `setattr` or `importlib.import_module`."""
     bound = _bindings(tree, where)
     wrong = []
     for node in ast.walk(tree):
