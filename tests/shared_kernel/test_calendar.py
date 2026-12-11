@@ -33,17 +33,68 @@ def _source_files() -> list[Path]:
 KERNEL = "shared_kernel.calendar"
 
 
-def _kernel_names(tree: ast.Module) -> set[str]:
-    """Names the module binds to the kernel's calendar module, and only those (backlog #136)."""
-    names = set()
+def _package(where: str) -> list[str]:
+    """The package a file's relative imports start from (an `__init__.py` is its own folder's)."""
+    return list(Path(where).with_suffix("").parts[:-1])
+
+
+def _module(node: ast.ImportFrom, where: str) -> str | None:
+    """The absolute module a `from` import names; None if a relative one climbs out of reach."""
+    if not node.level:
+        return node.module
+    base = _package(where)
+    if node.level - 1 >= len(base):
+        return None  # above the top package, or a file with no package: never the kernel
+    base = base[: len(base) - (node.level - 1)]
+    return ".".join(base + ([node.module] if node.module else []))
+
+
+# type parameters exist from Python 3.12; CI runs 3.11 (backlog #438)
+_TYPE_PARAMS = tuple(
+    getattr(ast, n) for n in ("TypeVar", "ParamSpec", "TypeVarTuple") if hasattr(ast, n)
+)
+
+
+def _bindings(tree: ast.Module, where: str) -> dict[str, set[str | None]]:
+    """Every name the module binds, anywhere in the file, and what each binding points at.
+
+    An import points at a dotted module or object; any other binding (an assignment, `:=`, a loop,
+    `with` or comprehension target, a `def`, `class`, argument, `except`, match capture or type
+    parameter) points at something unknown, None (backlog #438). Scopes are ignored on purpose:
+    a name bound to the kernel and to anything else is ambiguous everywhere in the file.
+    """
+    bound: dict[str, set[str | None]] = {}
+
+    def bind(name: str | None, target: str | None) -> None:
+        if name:
+            bound.setdefault(name, set()).add(target)
+
     for node in ast.walk(tree):
-        if isinstance(node, ast.ImportFrom) and node.module == "shared_kernel":
-            names |= {a.asname or a.name for a in node.names if a.name == "calendar"}
         if isinstance(node, ast.Import):
             for a in node.names:
-                if a.name == KERNEL and a.asname:
-                    names.add(a.asname)
-    return names
+                if a.asname:
+                    bind(a.asname, a.name)
+                else:
+                    head = a.name.split(".")[0]
+                    bind(head, head)
+        elif isinstance(node, ast.ImportFrom):
+            module = _module(node, where)
+            for a in node.names:
+                if a.name != "*":
+                    bind(a.asname or a.name, f"{module}.{a.name}" if module else None)
+        elif isinstance(node, ast.Name) and isinstance(node.ctx, ast.Store | ast.Del):
+            bind(node.id, None)
+        elif isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef | ast.ClassDef):
+            bind(node.name, None)
+        elif isinstance(node, ast.arg):
+            bind(node.arg, None)
+        elif isinstance(node, ast.ExceptHandler | ast.MatchAs | ast.MatchStar):
+            bind(node.name, None)
+        elif isinstance(node, ast.MatchMapping):
+            bind(node.rest, None)
+        elif isinstance(node, _TYPE_PARAMS):
+            bind(node.name, None)
+    return bound
 
 
 def _dotted(node: ast.expr) -> str | None:
@@ -55,19 +106,46 @@ def _dotted(node: ast.expr) -> str | None:
     return None
 
 
+def _resolved(node: ast.expr, bound: dict[str, set[str | None]]) -> str | None:
+    """What a dotted expression points at: its first name's one distinct target, plus the dots.
+
+    A first name bound to two different things (or to something unknown) resolves to None, so a
+    rule read through it is flagged. A name never bound stays as written (`shared_kernel.calendar`
+    written out in full is the kernel)."""
+    dotted = _dotted(node)
+    if dotted is None:
+        return None
+    head, _, rest = dotted.partition(".")
+    if head not in bound:
+        return dotted
+    targets = bound[head]
+    if len(targets) != 1 or None in targets:
+        return None
+    (target,) = targets
+    return f"{target}.{rest}" if rest else target
+
+
 def _wrong_uses(tree: ast.Module, where: str) -> list[str]:
-    """Every place a module takes the day-end rule from anywhere but the kernel."""
-    kernel = _kernel_names(tree) | {KERNEL}
+    """Every place a module takes the day-end rule from anywhere but the kernel.
+
+    `where` is the file's path from the repo root; relative imports are read against it. A static
+    scan cannot see `globals()[...]`, `vars(m)[...]`, `m.__dict__[...]`, `operator.attrgetter`,
+    `setattr` or `importlib.import_module`."""
+    bound = _bindings(tree, where)
     wrong = []
     for node in ast.walk(tree):
-        if isinstance(node, ast.ImportFrom) and node.module != KERNEL:
-            names = {alias.name for alias in node.names} & RULE_NAMES
-            if names:
-                wrong.append(f"{where}:{node.lineno} from {node.module}")
+        if isinstance(node, ast.ImportFrom):
+            module = _module(node, where)
+            names = {alias.name for alias in node.names}
+            if module != KERNEL and "*" in names:
+                # a star import brings in whatever the module imports (backlog #438)
+                wrong.append(f"{where}:{node.lineno} from {module or node.module} import *")
+            elif module != KERNEL and names & RULE_NAMES:
+                wrong.append(f"{where}:{node.lineno} from {module or node.module}")
         if (
             isinstance(node, ast.Attribute)
             and node.attr in RULE_NAMES
-            and _dotted(node.value) not in kernel
+            and _resolved(node.value, bound) != KERNEL
         ):
             wrong.append(f"{where}:{node.lineno} .{node.attr}")
         if (
@@ -77,19 +155,19 @@ def _wrong_uses(tree: ast.Module, where: str) -> list[str]:
             and len(node.args) >= 2
             and isinstance(node.args[1], ast.Constant)
             and node.args[1].value in RULE_NAMES
-            and _dotted(node.args[0]) not in kernel
+            and _resolved(node.args[0], bound) != KERNEL
         ):
             # a rule name by string; a name built at run time can't be read by a scan
             wrong.append(f"{where}:{node.lineno} getattr")
     return wrong
 
 
-def _kernel_imports(tree: ast.Module) -> int:
+def _kernel_imports(tree: ast.Module, where: str) -> int:
     return sum(
         1
         for node in ast.walk(tree)
         if isinstance(node, ast.ImportFrom)
-        and node.module == KERNEL
+        and _module(node, where) == KERNEL
         and {alias.name for alias in node.names} & RULE_NAMES
     )
 
@@ -99,8 +177,9 @@ def test_every_module_takes_the_day_end_rule_from_the_kernel():
     wrong, kernel_imports = [], 0
     for path in _source_files():
         tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
-        wrong += _wrong_uses(tree, str(path.relative_to(ROOT)))
-        kernel_imports += _kernel_imports(tree)
+        where = path.relative_to(ROOT).as_posix()
+        wrong += _wrong_uses(tree, where)
+        kernel_imports += _kernel_imports(tree, where)
     assert wrong == []
     # the scan must have seen the rule's real users, not just read files (backlog #136)
     assert kernel_imports >= 1
@@ -115,6 +194,21 @@ def test_every_module_takes_the_day_end_rule_from_the_kernel():
         "from domains.news.gdelt import known_by",
         "from domains.news import gdelt\ngetattr(gdelt, 'known_by')(d)",
         "import calendar\ncalendar.known_by(d)",
+        # the #437 gatekeeper's gaps (backlog #438): a star import, a rebound or reassigned name
+        "from domains.news.gdelt import *",
+        "from shared_kernel import *",
+        "from shared_kernel import calendar\nfrom domains.news import gdelt as calendar\n"
+        "calendar.known_by(d)",
+        "from domains.news import gdelt as calendar\nfrom shared_kernel import calendar\n"
+        "calendar.known_by(d)",
+        "from shared_kernel import calendar\ncalendar = gdelt\ncalendar.known_by(d)",
+        "from shared_kernel import calendar\n(calendar := gdelt)\ncalendar.CASE_TZ",
+        "from shared_kernel import calendar\ndef f(calendar):\n    return calendar.known_by(d)",
+        "from shared_kernel import calendar\nfor calendar in x:\n    calendar.known_by(d)",
+        "import shared_kernel.calendar\nimport domains as shared_kernel\n"
+        "shared_kernel.calendar.known_by(d)",
+        "from shared_kernel import calendar as cal\nimport domains.news.gdelt as cal\n"
+        "getattr(cal, 'known_by')(d)",
     ],
 )
 def test_the_scan_catches_a_borrowed_rule(source):
@@ -132,10 +226,40 @@ def test_the_scan_catches_a_borrowed_rule(source):
         "import shared_kernel.calendar as cal\ncal.known_by(d)",
         "from shared_kernel import calendar\ngetattr(calendar, 'known_by')(d)",
         "getattr(obj, 'other')",
+        "from shared_kernel.calendar import *",
+        # the same kernel import twice is one target, not two (#438 analyst)
+        "def f():\n    from shared_kernel import calendar\n    return calendar.known_by(d)\n"
+        "def g():\n    from shared_kernel import calendar\n    return calendar.CASE_TZ",
+        "import shared_kernel.snapshot\nimport shared_kernel.calendar\n"
+        "shared_kernel.calendar.known_by(d)",
+        # a name reused elsewhere in the file without a rule use is not flagged
+        "from shared_kernel import calendar\ncalendar.known_by(d)\ncal = 1",
     ],
 )
 def test_the_scan_passes_the_kernel(source):
     assert _wrong_uses(ast.parse(source), "x.py") == []
+
+
+@pytest.mark.parametrize(
+    "where, source, ok",
+    [
+        # relative imports are read against the file's package (backlog #438)
+        ("shared_kernel/x.py", "from .calendar import known_by, CASE_TZ", True),
+        ("shared_kernel/x.py", "from . import calendar\ncalendar.known_by(d)", True),
+        ("shared_kernel/x.py", "from .calendar import *", True),
+        ("shared_kernel/sub/__init__.py", "from ..calendar import known_by", True),
+        ("shared_kernel/sub/y.py", "from .. import calendar as c\nc.CASE_TZ", True),
+        ("shared_kernel/sub/y.py", "from .calendar import known_by", False),
+        ("domains/news/x.py", "from .calendar import known_by", False),
+        ("domains/news/x.py", "from . import calendar\ncalendar.known_by(d)", False),
+        ("domains/news/x.py", "from .gdelt import *", False),
+        ("shared_kernel/x.py", "from ..calendar import known_by", False),
+        ("main.py", "from .calendar import known_by", False),
+        ("main.py", "from . import calendar\ncalendar.known_by(d)", False),
+    ],
+)
+def test_the_scan_reads_relative_imports(where, source, ok):
+    assert (_wrong_uses(ast.parse(source), where) == []) is ok
 
 
 def test_the_scan_sees_the_kernel_and_its_users():
