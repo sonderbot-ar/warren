@@ -255,7 +255,11 @@ def statements(world, folders, run_id) -> int:
 
 
 def test_the_number_of_queries_does_not_grow_with_the_run(world, folders):
-    """Backlog #207 item 2: the same statements for one more simulation or a hundred shocks."""
+    """Backlog #207 item 2: the same statements for one more simulation or a hundred shocks.
+
+    `statements` calls with `check=False` on purpose: `check=True` reruns every simulation
+    (`reproduce_simulation`), which is per simulation by design and not part of this promise
+    (backlog #826 item 3). Do not turn it on here."""
     state, _ = edge_cases(world, folders)
     before = statements(world, folders, state.run_id)
     shocks = [Shock(shock_id=f"llm:many{i}", driver="operating_margin", low=-1.0, base=0.0,
