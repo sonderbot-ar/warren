@@ -1,6 +1,6 @@
 # Backlog #826: simulations list follow-ups from the #825 gatekeeper
 
-Status: built, PR open (dec.11.2026). Branch `backlog-826-simulations-followups`. From the gatekeeper's GO on PR #825 (backlog #207, v0.10.129). None of the four items blocks, and no number changes.
+Status: merged (dec.11.2026) as v0.10.130, PR #828, merge `543efce`. Branch `backlog-826-simulations-followups`. From the gatekeeper's GO on PR #825 (backlog #207, v0.10.129). None of the four items blocks, and no number changes.
 
 ## Problem
 
@@ -46,3 +46,7 @@ dec.11.2026. *Explainer*: the doc was clear on intent; gaps taken: the connectio
 ## Results
 
 dec.11.2026. *Step 1*: the JSON1 test passes. *Step 2*: the new test fails on `main`'s list (it showed the `2026Q1` row's values) and passes after; the 15 tests in `tests/orchestration/test_simulations.py` pass. *Step 3*: comment only. *Step 4*: on the dec.10 snapshot (`warren-20261210T104556Z`, restored in 2 minutes), `python main.py simulations --run-id R --json` on all 68 runs with simulations (118 simulations) gives byte-identical output and exit 0 on the code before #825 and on this branch.
+
+## PR review
+
+Gatekeeper GO on PR #828 (1,747 analysis, orchestration and shared-kernel tests passed; ruff clean; the new list test fails on `main`'s code, showing the `2026Q1` row; no test weakened; four readers of `simulation_outputs` all take the `SINGLE` row). CI green. No blockers, nothing new filed.
