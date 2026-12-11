@@ -27,6 +27,7 @@ from dataclasses import asdict, dataclass, field, replace
 
 from domains.analysis.coded import SIMULATION_NOTE_CODES, Coded, require_code
 from domains.analysis.montecarlo import reproduce_simulation
+from domains.analysis.schemas import SINGLE
 from domains.orchestration import graph
 from shared_kernel.config import DATA_DIR, REPORTS_DIR
 
@@ -286,13 +287,16 @@ def run_simulations(
     by_pipeline, states = _pipelines(conn, run_id, folders)
     by_backtest = _backtests(conn, run_id)
     traced = _traced(conn, run_id)
+    # the run-wide value per share, period `SINGLE` (`'-'`), as the simulation report reads it
+    # (sim_report); migration 0008's key makes it one row per simulation, and a row for any
+    # other period is never shown (backlog #826 item 2)
     vps_rows = {
         r["sim_id"]: r
         for r in conn.execute(
             "SELECT o.sim_id, o.p10, o.p50, o.p90 FROM simulation_outputs o "
             "JOIN simulations m ON m.sim_id = o.sim_id "
-            "WHERE m.run_id = ? AND o.name = 'value_per_share'",
-            (run_id,),
+            "WHERE m.run_id = ? AND o.name = 'value_per_share' AND o.period = ?",
+            (run_id, SINGLE),
         )
     }
     out = []

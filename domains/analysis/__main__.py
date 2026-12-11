@@ -71,6 +71,7 @@ from domains.analysis.runs import (
     run_baseline,
     run_notes,
 )
+from domains.analysis.schemas import SINGLE
 from domains.analysis.sensitivity import Block, Grid, GridError, grid
 from domains.analysis.sources import SourceError, backfill, run_sources
 from domains.analysis.text import WARNING_GROUPS
@@ -313,8 +314,9 @@ def cmd_simulate(args: argparse.Namespace) -> int:
             return 1
         path = sim_report.write_report(conn, sim_id)
         vps = conn.execute(
-            "SELECT * FROM simulation_outputs WHERE sim_id = ? AND name = 'value_per_share'",
-            (sim_id,),
+            "SELECT * FROM simulation_outputs WHERE sim_id = ? AND name = 'value_per_share' "
+            "AND period = ?",
+            (sim_id, SINGLE),
         ).fetchone()
         notes = conn.execute("SELECT notes FROM simulations WHERE sim_id = ?", (sim_id,)).fetchone()
     print(
