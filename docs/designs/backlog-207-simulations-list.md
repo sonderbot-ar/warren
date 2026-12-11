@@ -1,6 +1,6 @@
 # Backlog #207: the run's simulations list, run check first and batched queries
 
-Status: in progress (dec.11.2026). Branch `backlog-207-simulations-list`. From the gatekeeper review of PR #206 (backlog #201).
+Status: PR open (dec.11.2026). Branch `backlog-207-simulations-list`. From the gatekeeper review of PR #206 (backlog #201).
 
 ## Problem
 
@@ -45,3 +45,7 @@ None for the brief's questions. The one visible change: an unknown run asked wit
 ## Design review
 
 dec.11.2026. *Analyst*: GO, no blockers (no real-data check: no snapshot on the reviewer's machine). Confirmed one `value_per_share` row per simulation (`SINGLE` period, `montecarlo.py`; primary key in migration 0008), so one query gives today's `fetchone()`. Taken: `ORDER BY set_id, status` on the grouped counts (the `proposals` dict order reaches the app's JSON); `ORDER BY ss.sim_id, ss.position` on shock rows (note order); the driver and first-evidence check stays per shock row in Python with `json.loads(...)[0]`, not `json_extract`; the prefix is stripped with each row's own `sim_id`; test (a) runs with `check=False` (`reproduce_simulation` is per simulation by design); the equality check compares `json.dumps` strings, not dicts, and covers a simulation with no value-per-share row, a set with no proposals, a shock stored without the `<sim_id>:` prefix, two `shock_not_traced` notes in one simulation, and a `sized_elsewhere` set. *Explainer*: 14 guesses, answered here: `states_values` returns `{pipeline_id: values}`, the same value `state_values` gives; compiling stays once per pipeline, under one checkpointer; checkpointers are counted by wrapping `graph.checkpointer`; the equality check is run once against the code before Step 2 on the scenario above (a JSON file outside the repo, since `created_at` and ids differ per run) and recorded in Results, while the committed test pins each edge case's value; 1.4 s is one call over all 67 runs; the real-data comparison runs before merge only if a snapshot restores. *Professor*: skipped, no method or number changes.
+
+## Results
+
+dec.11.2026. *Step 1*: the new test fails on the old order and passes after. *Step 2*: on the edge-case run (two pipeline simulations, one with no value-per-share row, one with a shock stored without its prefix, one with two untraced AI ids, a set sized on another run, a set with no proposals), the JSON of three calls (plain, with the pipeline filter, with `check=True`; `created_at` masked) is byte for byte the same before and after the change. A run with six more simulations of three shocks each runs the same number of statements as before them (the old code ran more); one checkpointer per call with two pipelines on the run (the old code opened three). Both new tests fail on the old code. Full suite 4,038 passed, 10 skipped; `ruff check .` and `ruff format --check .` clean. No real-data comparison: no snapshot restored in this run (the output is read-only and nothing stored changes).
