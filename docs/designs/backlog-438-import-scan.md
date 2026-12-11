@@ -1,6 +1,6 @@
 # Backlog #438: the day-end import scan, three gaps
 
-Status: in progress (dec.11.2026). Branch `backlog-438-import-scan`. From the gatekeeper's review of PR #437 (backlog #136, GO).
+Status: merged (dec.11.2026) as v0.10.126, PR #819, merge `a9628fd`. Branch `backlog-438-import-scan`. From the gatekeeper's review of PR #437 (backlog #136, GO).
 
 ## Problem
 
@@ -49,4 +49,4 @@ dec.11.2026. `tests/shared_kernel/test_calendar.py`: `_kernel_names` replaced by
 
 ## PR review
 
-dec.11.2026. Gatekeeper GO on PR #819 (52 passed in the file, 4,025 passed and 10 skipped in the suite; ruff clean; every old row kept; about twenty mutations of its own caught or passed correctly, and a star import appended to a real module failed the real-code test). No blockers. Ideas: reads by string (`vars`, `__dict__`, `attrgetter`) slip past as before, now listed above; the status line is updated on merge; an "ambiguous name" message if the scope-blind rule ever fires (left as is: no real code does it).
+dec.11.2026. Gatekeeper GO on PR #819 (52 passed in the file, 4,025 passed and 10 skipped in the suite; ruff clean; every old row kept; about twenty mutations of its own caught or passed correctly, and a star import appended to a real module failed the real-code test). No blockers. Ideas: reads by string (`vars`, `__dict__`, `attrgetter`) slip past as before, now listed above; the status line is updated on merge; an "ambiguous name" message if the scope-blind rule ever fires (left as is: no real code does it). After the GO, CI on Python 3.11 failed because `ast.TypeVar` exists only from 3.12; the type-parameter binding now reads those classes only where Python has them (checked on 3.11 by hand: the real-code scan clean, a reassigned alias caught), and CI went green.
