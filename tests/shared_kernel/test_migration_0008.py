@@ -11,6 +11,7 @@ from shared_kernel.database import (
     apply_migrations,
     current_schema_version,
     get_db_connection,
+    list_migrations,
 )
 
 RUN = "TST_2020-06-30_1"
@@ -150,6 +151,8 @@ def test_0008_adds_empty_monte_carlo_tables_and_leaves_stored_runs_as_they_were(
         for key, value in old_schema.items():
             if key != ("table", "schema_version"):
                 assert schema[key] == value, key
+        for key in schema.keys() - old_schema.keys():  # no new index or trigger on an old table
+            assert schema[key][0] in NEW_TABLES, key
         for table in old_tables - {"schema_version"}:
             assert _rows(conn, table) == old_rows[table], table
         for table in NEW_TABLES:
@@ -189,5 +192,6 @@ def test_0008_adds_empty_monte_carlo_tables_and_leaves_stored_runs_as_they_were(
 
     with get_db_connection(db_path) as conn:  # on to today's head
         assert apply_migrations(conn)
+        assert current_schema_version(conn) == list_migrations()[-1][0]
         assert _run_rows(conn) == old_run
         assert conn.execute("PRAGMA foreign_key_check").fetchall() == []

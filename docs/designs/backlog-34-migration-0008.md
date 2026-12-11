@@ -1,6 +1,6 @@
 # Backlog #34: a migration test for 0008 that starts from a v7 database
 
-Status: in progress (dec.11.2026). Branch `backlog-34-migration-0008`. From the gatekeeper's review of PR #30 (M4).
+Status: PR #823 open (dec.11.2026). Branch `backlog-34-migration-0008`. From the gatekeeper's review of PR #30 (M4).
 
 ## Problem
 
@@ -47,3 +47,5 @@ dec.11.2026, explainer (read only). Restated the plan correctly. Eleven guesses,
 dec.11.2026. `tests/shared_kernel/test_migration_0008.py`, one test: a v7 database with a run, its assumptions (one a choice with no value), its outputs and an evaluation row upgrades to 8 with every earlier table's text and rows unchanged, the four new tables empty, foreign keys and integrity clean; a shock, a simulation, its shock link and an output on the stored run write and read back; a shock on a missing run and one with p10 above p50 are refused; a second apply does nothing; the run's rows are unchanged at today's head. Three throwaway changes to 0008, run by hand and not committed, each fail the test: a column added to `runs` (schema text differs), the choice row deleted from `assumptions`, and one cent added to every output. Full suite: 4,034 passed, 10 skipped; `ruff check .` and `ruff format --check .` clean. No code under `domains/`, `shared_kernel/` or `webapp/` changes, so no stored number can change.
 
 ## PR review
+
+dec.11.2026. Gatekeeper GO on PR #823 (33 passed in the two migration files, ruff clean; no existing test changed). Its mutations of 0008: a changed output, a cleared run note, a dropped CHECK and a dropped foreign key all failed the test; a new index on an old table passed. Taken in the PR, not filed: every new schema object must belong to one of the four new tables (a new index or trigger on `assumptions` or `runs` now fails the test, both checked by hand), and the upgrade to today's head must reach the highest migration in the folder. Third note (record the version on merge) is the merge step.
