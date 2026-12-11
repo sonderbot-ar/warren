@@ -49,6 +49,12 @@ def _module(node: ast.ImportFrom, where: str) -> str | None:
     return ".".join(base + ([node.module] if node.module else []))
 
 
+# type parameters exist from Python 3.12; CI runs 3.11 (backlog #438)
+_TYPE_PARAMS = tuple(
+    getattr(ast, n) for n in ("TypeVar", "ParamSpec", "TypeVarTuple") if hasattr(ast, n)
+)
+
+
 def _bindings(tree: ast.Module, where: str) -> dict[str, set[str | None]]:
     """Every name the module binds, anywhere in the file, and what each binding points at.
 
@@ -86,7 +92,7 @@ def _bindings(tree: ast.Module, where: str) -> dict[str, set[str | None]]:
             bind(node.name, None)
         elif isinstance(node, ast.MatchMapping):
             bind(node.rest, None)
-        elif isinstance(node, ast.TypeVar | ast.ParamSpec | ast.TypeVarTuple):
+        elif isinstance(node, _TYPE_PARAMS):
             bind(node.name, None)
     return bound
 
