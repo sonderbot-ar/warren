@@ -144,6 +144,8 @@ def _traced(
 ) -> dict[str, tuple[list, list[ProposalSet], list[Coded]]]:
     """sim_id → (shock rows, the proposal sets they trace to, notes) for every simulation on the
     run, in two queries whatever the number of shocks (backlog #207)."""
+    # `json_each` needs SQLite's JSON1 functions, as migrations 0020 and 0021 already do
+    # (`json_valid`); tests/shared_kernel/test_sqlite_json1.py checks the build has them
     rows = conn.execute(
         "SELECT ss.sim_id, s.shock_id, s.source, s.driver, s.event_id "
         "FROM simulation_shocks ss JOIN shocks s USING (shock_id) "
