@@ -6,6 +6,7 @@ import pytest
 
 from domains.analysis import montecarlo
 from domains.analysis.coded import SIMULATION_NOTE_CODES
+from domains.analysis.schemas import SINGLE
 from domains.analysis.shocks import Shock
 from domains.orchestration import __main__ as cli
 from domains.orchestration import graph
@@ -254,7 +255,11 @@ def statements(world, folders, run_id) -> int:
 
 
 def test_the_number_of_queries_does_not_grow_with_the_run(world, folders):
-    """Backlog #207 item 2: the same statements for one more simulation or a hundred shocks."""
+    """Backlog #207 item 2: the same statements for one more simulation or a hundred shocks.
+
+    `statements` calls with `check=False` on purpose: `check=True` reruns every simulation
+    (`reproduce_simulation`), which is per simulation by design and not part of this promise
+    (backlog #826 item 3). Do not turn it on here."""
     state, _ = edge_cases(world, folders)
     before = statements(world, folders, state.run_id)
     shocks = [Shock(shock_id=f"llm:many{i}", driver="operating_margin", low=-1.0, base=0.0,
@@ -283,3 +288,44 @@ def test_one_checkpointer_for_every_pipeline_on_the_run(world, folders, monkeypa
     assert {p.pipeline_id for s in out.simulations for p in s.pipelines} == {state.pipeline_id}
     run_simulations(world.conn, state.run_id, folders=folders)
     assert len(opened) == 2
+
+
+def test_only_the_run_wide_value_per_share_row_is_shown(world, folders):
+    """Backlog #826 item 2: the list shows the period `SINGLE` row, as the simulation report
+    does; with migration 0008's key relaxed, a row for another period is never shown, whether
+    it sorts or is stored before or after it."""
+    state = both(world, folders)
+    sim_id = manual(world, state.run_id)
+    conn = world.conn
+    cols = [r["name"] for r in conn.execute("PRAGMA table_info(simulation_outputs)")]
+    conn.execute("PRAGMA foreign_keys = OFF")
+    conn.executescript(
+        "ALTER TABLE simulation_outputs RENAME TO keyed;"
+        "CREATE TABLE simulation_outputs AS SELECT * FROM keyed;"
+        "DROP TABLE keyed;"
+    )
+    conn.execute("PRAGMA foreign_keys = ON")
+    where = "WHERE sim_id = ? AND name = 'value_per_share'"
+    single = dict(conn.execute(f"SELECT * FROM simulation_outputs {where}", (sim_id,)).fetchone())
+    assert single["period"] == SINGLE
+    insert = (
+        f"INSERT INTO simulation_outputs ({', '.join(cols)}) "
+        f"VALUES ({', '.join('?' for _ in cols)})"
+    )
+    for period, shift in (("!", 1000.0), ("2026Q1", 2000.0)):  # sorts before, then after "-"
+        row = single | {"period": period} | {k: single[k] + shift for k in ("p10", "p50", "p90")}
+        conn.execute(insert, [row[c] for c in cols])
+    conn.commit()
+    want = {k: single[k] for k in ("p10", "p50", "p90")}
+
+    def shown():
+        out = run_simulations(conn, state.run_id, folders=folders)
+        return {s.sim_id: s.value_per_share for s in out.simulations}
+
+    assert shown()[sim_id] == want  # stored first
+    conn.execute(f"DELETE FROM simulation_outputs {where} AND period = ?", (sim_id, SINGLE))
+    conn.execute(insert, [single[c] for c in cols])
+    conn.commit()
+    values = shown()  # stored last
+    assert values[sim_id] == want
+    assert values[state.sim["masked"].sim_id]["p50"] == state.sim["masked"].p50

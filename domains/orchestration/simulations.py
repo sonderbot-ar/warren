@@ -27,6 +27,7 @@ from dataclasses import asdict, dataclass, field, replace
 
 from domains.analysis.coded import SIMULATION_NOTE_CODES, Coded, require_code
 from domains.analysis.montecarlo import reproduce_simulation
+from domains.analysis.schemas import SINGLE
 from domains.orchestration import graph
 from shared_kernel.config import DATA_DIR, REPORTS_DIR
 
@@ -144,6 +145,8 @@ def _traced(
 ) -> dict[str, tuple[list, list[ProposalSet], list[Coded]]]:
     """sim_id → (shock rows, the proposal sets they trace to, notes) for every simulation on the
     run, in two queries whatever the number of shocks (backlog #207)."""
+    # `json_each` needs SQLite's JSON1 functions, as migrations 0020 and 0021 already do
+    # (`json_valid`); tests/shared_kernel/test_sqlite_json1.py checks the build has them
     rows = conn.execute(
         "SELECT ss.sim_id, s.shock_id, s.source, s.driver, s.event_id "
         "FROM simulation_shocks ss JOIN shocks s USING (shock_id) "
@@ -284,13 +287,16 @@ def run_simulations(
     by_pipeline, states = _pipelines(conn, run_id, folders)
     by_backtest = _backtests(conn, run_id)
     traced = _traced(conn, run_id)
+    # the run-wide value per share, period `SINGLE` (`'-'`), as the simulation report reads it
+    # (sim_report); migration 0008's key makes it one row per simulation, and a row for any
+    # other period is never shown (backlog #826 item 2)
     vps_rows = {
         r["sim_id"]: r
         for r in conn.execute(
             "SELECT o.sim_id, o.p10, o.p50, o.p90 FROM simulation_outputs o "
             "JOIN simulations m ON m.sim_id = o.sim_id "
-            "WHERE m.run_id = ? AND o.name = 'value_per_share'",
-            (run_id,),
+            "WHERE m.run_id = ? AND o.name = 'value_per_share' AND o.period = ?",
+            (run_id, SINGLE),
         )
     }
     out = []
