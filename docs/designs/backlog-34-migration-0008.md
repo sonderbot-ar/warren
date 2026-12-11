@@ -44,4 +44,6 @@ dec.11.2026, explainer (read only). Restated the plan correctly. Eleven guesses,
 
 ## Results
 
+dec.11.2026. `tests/shared_kernel/test_migration_0008.py`, one test: a v7 database with a run, its assumptions (one a choice with no value), its outputs and an evaluation row upgrades to 8 with every earlier table's text and rows unchanged, the four new tables empty, foreign keys and integrity clean; a shock, a simulation, its shock link and an output on the stored run write and read back; a shock on a missing run and one with p10 above p50 are refused; a second apply does nothing; the run's rows are unchanged at today's head. Three throwaway changes to 0008, run by hand and not committed, each fail the test: a column added to `runs` (schema text differs), the choice row deleted from `assumptions`, and one cent added to every output. Full suite: 4,034 passed, 10 skipped; `ruff check .` and `ruff format --check .` clean. No code under `domains/`, `shared_kernel/` or `webapp/` changes, so no stored number can change.
+
 ## PR review
