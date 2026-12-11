@@ -1,6 +1,6 @@
 # Backlog #207: the run's simulations list, run check first and batched queries
 
-Status: PR open (dec.11.2026). Branch `backlog-207-simulations-list`. From the gatekeeper review of PR #206 (backlog #201).
+Status: merged (dec.11.2026) as v0.10.129, PR #825, merge `4055bdb`. Branch `backlog-207-simulations-list`. From the gatekeeper review of PR #206 (backlog #201).
 
 ## Problem
 
@@ -49,3 +49,7 @@ dec.11.2026. *Analyst*: GO, no blockers (no real-data check: no snapshot on the 
 ## Results
 
 dec.11.2026. *Step 1*: the new test fails on the old order and passes after. *Step 2*: on the edge-case run (two pipeline simulations, one with no value-per-share row, one with a shock stored without its prefix, one with two untraced AI ids, a set sized on another run, a set with no proposals), the JSON of three calls (plain, with the pipeline filter, with `check=True`; `created_at` masked) is byte for byte the same before and after the change. A run with six more simulations of three shocks each runs the same number of statements as before them (the old code ran more); one checkpointer per call with two pipelines on the run (the old code opened three). Both new tests fail on the old code. Full suite 4,038 passed, 10 skipped; `ruff check .` and `ruff format --check .` clean. No real-data comparison: no snapshot restored in this run (the output is read-only and nothing stored changes).
+
+## PR review
+
+Gatekeeper GO on PR #825 (84 orchestration tests passed; ruff clean; the PR's tests run on the old code: the three behaviour tests fail, the edge-case test passes, so it pins unchanged output). CI green. No blockers; four ideas filed as #826.
