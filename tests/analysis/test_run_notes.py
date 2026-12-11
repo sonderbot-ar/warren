@@ -8,16 +8,19 @@ import pytest
 
 from domains.analysis import __main__ as cli
 from domains.analysis import dcf
+from domains.analysis import runs as runs_module
 from domains.analysis.coded import RUN_NOTE_CODES, Coded
 from domains.analysis.math_engine import UserChoice, build_inputs, post_check_notes
 from domains.analysis.runs import (
     backfill_notes,
+    insert_notes,
     load_assumptions,
     reproduce,
     run_baseline,
     run_notes,
     save_run,
     valuation_notes,
+    write_lock,
 )
 from domains.analysis.whatif import Change, revalue
 from tests.analysis.conftest import AS_OF, CHOICES
@@ -266,3 +269,102 @@ def test_the_notes_command_names_the_group(company, monkeypatch, capsys):
     _forget(company, run_id)
     assert cli.main(["notes", "--run-id", run_id]) == 0
     assert "- [Not coded] [note_text]" in capsys.readouterr().out
+
+
+# -- backlog #198: tidy-ups from the #195 gatekeeper -----------------------------------------
+
+
+def test_a_gap_that_names_no_bound_is_refused(company):
+    rows = load_assumptions(company, _baseline(company))
+    outputs, _ = dcf.outputs_and_gaps(rows)
+    gap = dcf.Gap("growth_not_below_rate", "made up")
+    with pytest.raises(ValueError, match="'value_per_share' names no bound"):
+        valuation_notes(rows, outputs, {("value_per_share", dcf.SINGLE): gap})
+
+
+@pytest.mark.parametrize("bad", [float("nan"), float("inf"), float("-inf")])
+def test_a_param_that_is_not_finite_is_refused_by_name_and_nothing_is_written(company, bad):
+    run_id = _baseline(company)
+    _forget(company, run_id)
+    notes = [
+        Coded("note_text", {}, "fine"),
+        Coded("margin_outside_history", {"period": "FY2020Q2", "margin": bad}, "bad"),
+    ]
+    with pytest.raises(ValueError) as e:
+        with write_lock(company):
+            insert_notes(company, run_id, notes)
+    assert str(e.value) == (
+        f"run {run_id}, note at position 1 (margin_outside_history): a param is not finite "
+        "(NaN or infinity), which JSON cannot hold"
+    )
+    count = company.execute("SELECT COUNT(*) FROM run_notes WHERE run_id = ?", (run_id,))
+    assert count.fetchone()[0] == 0
+
+
+def test_the_backfill_fails_rather_than_raises_on_a_note_it_cannot_store(company, monkeypatch):
+    run_id = _baseline(company)
+    _forget(company, run_id)
+
+    def refuse(conn, rid, notes):
+        raise ValueError(f"run {rid}, note at position 0 (x): a param is not finite")
+
+    monkeypatch.setattr(runs_module, "insert_notes", refuse)
+    status, detail = backfill_notes(company, run_id, today=AS_OF)
+    assert status == "failed" and "not finite" in detail
+    assert not run_notes(company, run_id).recorded
+
+
+def test_the_backfill_says_when_the_rows_no_longer_rebuild(company):
+    run_id = _baseline(company)
+    _forget(company, run_id)
+    # method text only: the notes' text is unchanged, so the codes are still stored
+    company.execute(
+        "UPDATE assumptions SET method = method || ' (edited)' WHERE rowid IN "
+        "(SELECT rowid FROM assumptions WHERE run_id = ? ORDER BY name, period LIMIT 2)",
+        (run_id,),
+    )
+    company.commit()
+    status, detail = backfill_notes(company, run_id, today=AS_OF)
+    assert (status, detail) == ("filled", "rows differ on rebuild: 2")
+    assert run_notes(company, run_id).recorded
+
+
+def test_the_drift_names_the_reading_rules_it_was_made_under(company):
+    run_id = _baseline(company)
+    _forget(company, run_id)
+    company.execute(
+        "UPDATE assumptions SET method = method || ' (edited)' WHERE rowid IN "
+        "(SELECT rowid FROM assumptions WHERE run_id = ? ORDER BY name, period LIMIT 1)",
+        (run_id,),
+    )
+    company.execute("UPDATE runs SET reading_rules_version = NULL WHERE run_id = ?", (run_id,))
+    company.commit()
+    assert backfill_notes(company, run_id, today=AS_OF) == (
+        "filled",
+        "rows differ on rebuild: 1 (reading rules not recorded)",
+    )
+    company.execute("DELETE FROM run_notes WHERE run_id = ?", (run_id,))
+    company.execute("UPDATE runs SET reading_rules_version = 1 WHERE run_id = ?", (run_id,))
+    company.commit()
+    assert backfill_notes(company, run_id, today=AS_OF) == (
+        "filled",
+        "rows differ on rebuild: 1 (older reading rules, v1)",
+    )
+
+
+def test_the_backfill_command_prints_a_filled_run_with_a_detail(company, monkeypatch, capsys):
+    monkeypatch.setattr(
+        cli, "backfill_notes", lambda conn, rid: ("filled", "rows differ on rebuild: 1")
+    )
+    run_id = _baseline(company)
+
+    @contextmanager
+    def same():
+        yield company
+
+    monkeypatch.setattr(cli, "get_db_connection", same)
+    args = cli.argparse.Namespace(backfill=True, run_id=run_id, all=False, json=False)
+    assert cli.cmd_notes(args) == 0
+    out = capsys.readouterr().out
+    assert f"{run_id}: filled rows differ on rebuild: 1" in out
+    assert "Backfill: filled 1" in out
