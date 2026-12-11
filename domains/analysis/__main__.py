@@ -720,7 +720,7 @@ def cmd_notes(args: argparse.Namespace) -> int:
             for run_id in ids:
                 status, detail = backfill_notes(conn, run_id)
                 counts[status] = counts.get(status, 0) + 1
-                if status not in ("filled", "already_recorded", "no_notes"):
+                if detail or status not in ("filled", "already_recorded", "no_notes"):
                     print(f"{run_id}: {status} {detail}".rstrip())
             print("Backfill: " + ", ".join(f"{k} {v}" for k, v in sorted(counts.items())))
             return 0

@@ -928,11 +928,11 @@ def reported_period(
         ratios=_ratios(views, resolved, lines, prior_lines, changes, filings.filed_at),
         disagreements=disagreements,
         as_reported_note=Coded(AS_REPORTED["code"], {}, AS_REPORTED["text"]),
-        warnings=_coded_warnings(caught, universe),
+        warnings=_coded_warnings(caught),
     )
 
 
-def _coded_warnings(caught, universe) -> list[Coded]:
+def _coded_warnings(caught) -> list[Coded]:
     """The caught warnings, coded as a run's are (backlog #172): `beyond_history` carries
     `history_ends` and, since #172, `ticker`, `cik`, `as_of` and `note`; since #196, `reason`,
     `successor_cik` and `successor_name`. A warning that is not Warren's own goes back to the
