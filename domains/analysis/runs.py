@@ -207,12 +207,23 @@ def as_coded(note: Coded | str) -> Coded:
 
 
 def insert_notes(conn: sqlite3.Connection, run_id: str, notes: list[Coded]) -> None:
+    """Store a run's notes as codes. A param that is not finite (NaN or infinity) is refused with
+    the run, the note's position (from 0, as stored) and its code named, before any note row is
+    written; JSON cannot hold it, and the table's `json_valid` check would fail without saying
+    which note (backlog #198). Called inside `write_lock`, so the run's other rows roll back."""
+    rows = []
+    for i, n in enumerate(notes):
+        try:
+            params = json.dumps(n.params, sort_keys=True, allow_nan=False)
+        except ValueError as e:
+            raise ValueError(
+                f"run {run_id}, note at position {i} ({n.code}): a param is not finite "
+                "(NaN or infinity), which JSON cannot hold"
+            ) from e
+        rows.append((run_id, i, n.code, params, n.text))
     conn.executemany(
         "INSERT INTO run_notes (run_id, position, code, params, text) VALUES (?, ?, ?, ?, ?)",
-        [
-            (run_id, i, n.code, json.dumps(n.params, sort_keys=True), n.text)
-            for i, n in enumerate(notes)
-        ],
+        rows,
     )
 
 
@@ -508,8 +519,11 @@ def valuation_notes(
     value per share with no value."""
     notes = post_check_notes(assumptions, outputs)
     for (name, _period), gap in sorted(gaps.items()):
-        bound = name.removeprefix("value_per_share_") if name != "value_per_share" else "base"
-        label = name.removeprefix("value_per_share_").replace("_", " ")
+        # dcf.outputs_and_gaps makes gaps only for the ERP bounds (backlog #198)
+        if not name.startswith("value_per_share_"):
+            raise ValueError(f"a valuation gap on {name!r} names no bound of value per share")
+        bound = name.removeprefix("value_per_share_")
+        label = bound.replace("_", " ")
         notes.append(
             Coded(
                 "no_value_per_share",
@@ -544,9 +558,12 @@ def backfill_notes(
         return "no_notes", ""
     rows = load_assumptions(conn, run_id)
     outputs, gaps = dcf.outputs_and_gaps(rows)
+    drift = ""
     try:
         if run["parent_run_id"] is None:
-            notes = rebuild(conn, run_id, today=today).notes + valuation_notes(rows, outputs, gaps)
+            built = rebuild(conn, run_id, today=today)
+            notes = built.notes + valuation_notes(rows, outputs, gaps)
+            drift = _rebuild_drift(built)
         else:
             notes = post_check_notes(rows, outputs)
     except (ValueError, EngineError, MarketDataError) as e:
@@ -558,8 +575,27 @@ def backfill_notes(
             f"{len(stored)} lines stored, {len(made)} made",
         )
         return "text_differs", first
-    with write_lock(conn):
-        if conn.execute("SELECT 1 FROM run_notes WHERE run_id = ?", (run_id,)).fetchone():
-            return "already_recorded", ""
-        insert_notes(conn, run_id, [as_coded(n) for n in notes])
-    return "filled", ""
+    try:
+        with write_lock(conn):
+            if conn.execute("SELECT 1 FROM run_notes WHERE run_id = ?", (run_id,)).fetchone():
+                return "already_recorded", ""
+            insert_notes(conn, run_id, [as_coded(n) for n in notes])
+    except ValueError as e:
+        return "failed", str(e)
+    return "filled", drift
+
+
+def _rebuild_drift(built: Rebuild) -> str:
+    """'' when a baseline's rows rebuild as stored; otherwise how many of its rows (name and
+    period) differ, and under which reading rules it was made, so a backfill that still matched
+    the notes' text shows drift early (backlog #198). Any field counts, method text included."""
+    if built.ok:
+        return ""
+    n = len({(name, period) for name, period, _what in built.mismatches})
+    if built.rules_version is None:
+        why = " (reading rules not recorded)"
+    elif built.older_rules:
+        why = f" (older reading rules, v{built.rules_version})"
+    else:
+        why = ""
+    return f"rows differ on rebuild: {n}{why}"
