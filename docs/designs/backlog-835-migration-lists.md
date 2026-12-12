@@ -1,6 +1,6 @@
 # Backlog #835: migration tests build the list still to apply from the migrations folder
 
-Status: in progress (dec.12.2026). Branch `backlog-835-migration-lists`. From the gatekeeper's review of PR #833 (backlog #831, `docs/designs/backlog-831-migration-helpers.md`).
+Status: merged (dec.12.2026) as v0.10.133, PR #836, merge `df63ce4`. Branch `backlog-835-migration-lists`. From the gatekeeper's review of PR #833 (backlog #831, `docs/designs/backlog-831-migration-helpers.md`).
 
 ## Problem
 
@@ -60,3 +60,7 @@ dec.12.2026, explainer (read only, from the doc alone). Restated the plan correc
 dec.12.2026. `tests/shared_kernel/migration_helpers.py` gains `versions_after(version)` and `latest_version()`, both read from `list_migrations()`. All 19 assertions in the 15 files listed above now use them, each starting from the version its own folder filter stops at (16 for 0017; 17 for 0018 and 0019; 19 to 24 for 0020 to 0025; 25 and 26 for the revenue-parts and scaled-range tests; 15, 14 and 11 for LLM variants, telemetry and LLM calls; 8 and 10 for the two news tests); a wrong start would change the list and fail. No test file outside `tests/` changes, and no assertion is dropped: each still checks the exact list applied, in order. The literal checks that do not name the head stay (0019's `[18]`, `[2]` on a made-up folder, `== []`, `== 25`).
 
 `tests/shared_kernel/test_migration_helpers.py` (new, 18 tests) holds the helper tests (they landed with the guard in the Step 2 commit rather than Step 1) and the guard, which parses every file under `tests/`. Throwaway edit, run by hand and not committed: `test_migration_0023.py` put back to `[23, 24, 25, 26, 27]` makes the guard fail naming `tests/shared_kernel/test_migration_0023.py:12`. Full suite: 4,061 passed, 10 skipped (4,043 before, plus the 18 new tests); `ruff check .` and `ruff format --check .` clean. No code under `domains/`, `shared_kernel/` or `webapp/` changes.
+
+## PR review
+
+dec.12.2026. Gatekeeper GO on PR #836 (full suite 4,061 passed, 10 skipped; ruff clean; only tests and this doc change). It checked every site's starting version against its folder filter, and its own breaks (a literal put back in 0023, a wrong start in 0020) each failed. Not blocking: the guard misses shapes none of today's tests use (the real folder passed explicitly, a chained `==`, `range()` or a tuple, a result stored in a variable first), filed as #837.
