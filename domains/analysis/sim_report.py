@@ -3,7 +3,13 @@
 import sqlite3
 from pathlib import Path
 
-from domains.analysis.montecarlo import LINES, RATES_CLEAN, load_bands, load_simulation_shocks
+from domains.analysis.montecarlo import (
+    LINES,
+    RATES_CLEAN,
+    load_bands,
+    load_simulation_shocks,
+    skew_note,
+)
 from domains.analysis.schemas import SINGLE
 from shared_kernel.config import REPORTS_DIR as ALL_REPORTS_DIR
 
@@ -16,20 +22,25 @@ def _m(value: float) -> str:
     return f"{value / 1e6:,.0f}"
 
 
-def _warnings(notes: str | None) -> list[str]:
-    """The rate-check lines stored after the band note (backlog #90)."""
+def _warnings(notes: str | None, skew: str | None = None) -> list[str]:
+    """The skew note (backlog #31), then the rate-check lines stored after the band note (#90)."""
     stored = [n for n in (notes or "").split("\n") if n][1:]
+    first = [] if skew is None else [f"- {skew}"]
     if not stored:
-        return [
+        rates = (
             "Not checked: this simulation was stored before Warren checked its rates. Run it "
             "again to check."
-        ]
-    if stored == [RATES_CLEAN]:
-        return [
-            "None. No sample has a cost of equity at or below the risk-free rate or a discount "
-            "rate at or below zero."
-        ]
-    return [f"- {line}" for line in stored]
+        )
+    elif stored == [RATES_CLEAN]:
+        rates = (
+            "No sample has a cost of equity at or below the risk-free rate or a discount rate at "
+            "or below zero."
+        )
+        rates = f"None. {rates}" if skew is None else rates
+    else:
+        return first + [f"- {line}" for line in stored]
+    # alone, the rate line stays a plain paragraph; after a skew note both are bullets
+    return first + [f"- {rates}"] if first else [rates]
 
 
 def render(conn: sqlite3.Connection, sim_id: str) -> str:
@@ -53,7 +64,7 @@ def render(conn: sqlite3.Connection, sim_id: str) -> str:
         "## Summary",
         "",
         f"- **Value per share:** baseline {vps.baseline:,.2f}; with the shocks p10 {vps.p10:,.2f}"
-        f" · p50 {vps.p50:,.2f} · p90 {vps.p90:,.2f} ({cur})",
+        f" · p50 {vps.p50:,.2f} · p90 {vps.p90:,.2f} · mean {vps.mean:,.2f} ({cur})",
         "- The range covers **only the uncertainty in the shocks' size**. The baseline's own "
         "drivers are not sampled, so the true uncertainty is wider.",
         "- Percentiles don't add up: the p50s of the quarters don't sum to the p50 of a year or "
@@ -61,7 +72,7 @@ def render(conn: sqlite3.Connection, sim_id: str) -> str:
         "",
         "## Warnings",
         "",
-        *_warnings(sim["notes"]),
+        *_warnings(sim["notes"], skew_note(vps)),
         "",
         "## Shocks",
         "",

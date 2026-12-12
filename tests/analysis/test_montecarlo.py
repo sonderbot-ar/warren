@@ -427,3 +427,54 @@ def test_the_coded_refusal_comes_before_the_sample_count(company):
     with pytest.raises(SimulationError, match="need at least one sample") as plain:
         montecarlo.save_simulation(company, parent, [rp], n=0, seed=1)
     assert plain.value.code is None
+
+
+# backlog #31: the average value per share far from the middle one
+
+
+def band(p10, p50, p90, mean):
+    return montecarlo.Band(baseline=p50, p10=p10, p50=p50, p90=p90, mean=mean)
+
+
+def test_skew_note_fires_at_ten_percent_of_the_middle_either_way():
+    above = montecarlo.skew_note(band(80.0, 100.0, 150.0, 110.0))
+    assert above is not None and "(110.00) is 10.0% above the middle value (p50, 100.00)" in above
+    assert "pull the average up" in above and "p50 is the typical value" in above
+    below = montecarlo.skew_note(band(60.0, 100.0, 120.0, 90.0))
+    assert below is not None and "10.0% below" in below and "pull the average down" in below
+    assert montecarlo.skew_note(band(80.0, 100.0, 150.0, 109.99)) is None
+    assert montecarlo.skew_note(band(80.0, 100.0, 150.0, 100.0)) is None
+
+
+def test_skew_note_on_a_range_reaching_zero_uses_the_width_and_gives_no_percent():
+    # width 10: a gap of 1 fires, 0.99 does not, whether the middle is near, at or below zero
+    for p50 in (0.3, 0.0, -0.5):
+        fires = montecarlo.skew_note(band(-4.0, p50, 6.0, p50 + 1.0))
+        assert fires is not None and "%" not in fires
+        assert f"is far from the middle value (p50, {p50:,.2f})" in fires
+        assert "reaches zero or below (p10 -4.00)" in fires
+        assert montecarlo.skew_note(band(-4.0, p50, 6.0, p50 + 0.99)) is None
+    assert montecarlo.skew_note(band(0.0, 0.0, 0.0, 0.0)) is None
+
+
+def test_report_shows_the_mean_and_the_skew_note_when_the_downside_is_wide(company):
+    run_id = run_baseline(company, "TST", AS_OF, choices=CHOICES, today=AS_OF)
+    plain = sim_report.render(
+        company, montecarlo.save_simulation(company, run_id, [shock(**RANGE)], n=200, seed=2)
+    )
+    assert " · mean " in plain and "average value per share" not in plain
+    assert "## Warnings\n\nNone. No sample" in plain
+    # a risk premium that can fall 200 bp: value is convex in the rate, so the average sits
+    # above the middle (10.6% here; 7.3% at 150 bp, and 250 bp already hits the r <= g stop)
+    wide = shock(driver="risk_premium", low=-200.0, base=0.0, high=0.0, horizon=20)
+    sim_id = montecarlo.save_simulation(company, run_id, [wide], n=2000, seed=1)
+    vps = montecarlo.load_bands(company, sim_id)[("value_per_share", "-")]
+    assert vps.mean >= 1.1 * vps.p50
+    text = sim_report.render(company, sim_id)
+    warnings = text.split("## Warnings\n\n")[1].split("\n\n")[0].split("\n")
+    assert warnings[0].startswith("- The average value per share") and "above" in warnings[0]
+    assert warnings[1:] == [
+        "- No sample has a cost of equity at or below the risk-free rate or a discount rate at "
+        "or below zero."
+    ]
+    assert montecarlo.reproduce_simulation(company, sim_id).ok
