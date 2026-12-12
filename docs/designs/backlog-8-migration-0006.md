@@ -1,6 +1,6 @@
 # Backlog #8: a migration test for 0006 (market history)
 
-Status: PR open (dec.12.2026). Branch `backlog-8-migration-0006`. From the M2.1 gatekeeper's review (PR #7).
+Status: merged (dec.12.2026) as v0.10.131, PR #830, merge `049ba5b`. Branch `backlog-8-migration-0006`. From the M2.1 gatekeeper's review (PR #7).
 
 ## Problem
 
@@ -45,3 +45,7 @@ dec.12.2026, explainer (read only, from the doc alone). Restated the plan correc
 ## Results
 
 dec.12.2026. `tests/shared_kernel/test_migration_0006.py`, one test: a v5 database with three downloads (a company's prices, the index's, the 10-year yield), four price rows (one with no volume, one with a 4-for-1 split), two yields and a run naming the downloads refuses a newer download's row for a day it already holds; after 0006 every table holds exactly its rows, the two rebuilt tables are keyed `(ticker, fetch_id, date)` and `(series, fetch_id, date)` with their check and foreign key, nothing is left behind, and foreign keys and integrity are clean; a newer download of the same day now sits beside the old one, a repeat is refused, as are a zero split ratio and an unknown download; a second apply does nothing; at today's head `raw_close` and `risk_free_rate` read the newer download, and the run's own when pinned. Five throwaway edits to 0006, run by hand and not committed, each fail the test: a row with no volume left out of the copy, `adj_close` copied into `close`, the old key kept, a yield copied plus 0.01, and the foreign key dropped from `prices`. Full suite: 4,041 passed, 10 skipped; `ruff check .` and `ruff format --check .` clean. No code under `domains/`, `shared_kernel/` or `webapp/` changes, so no stored number can change.
+
+## PR review
+
+dec.12.2026. Gatekeeper GO on PR #830 (the new test passes, full suite 4,041 passed, ruff clean; only the test and this doc change). Its own five breaks of 0006 (the CHECK dropped, split ratios copied as NULL, a yield row lost, the old yields key kept, the prices key reordered to `(ticker, date, fetch_id)`) each failed the test. Ideas filed as #831: an orphan market row before 0006, shared helpers for the migration tests, foreign keys still on after 0006.
