@@ -1,6 +1,6 @@
 # Backlog #831: migration test follow-ups (an orphan market row, shared helpers, foreign keys on)
 
-Status: in progress (dec.12.2026). Branch `backlog-831-migration-helpers`. From the gatekeeper's review of PR #830 (backlog #8, `docs/designs/backlog-8-migration-0006.md`).
+Status: merged (dec.12.2026) as v0.10.132, PR #833, merge `bd7eca4`. Branch `backlog-831-migration-helpers`. From the gatekeeper's review of PR #830 (backlog #8, `docs/designs/backlog-8-migration-0006.md`).
 
 ## Problem
 
@@ -48,3 +48,7 @@ dec.12.2026, explainer (read only, from the doc alone). Restated the plan correc
 ## Results
 
 dec.12.2026. `tests/shared_kernel/migration_helpers.py` holds the four helpers; seven migration test files use it and none keeps a copy. `test_migration_0006.py` now checks that foreign keys are on after 0006 and at today's head, and gains `test_0006_refuses_a_row_whose_download_does_not_exist` (price and yield): a v5 file holding a row that names download 99 makes 0006 fail on the foreign key, and the file is left exactly as it was (version 5, old keys, same schema text, same rows, no half-built table), with foreign keys on. Three throwaway edits to 0006, run by hand and not committed, each fail the new tests: `REFERENCES` dropped from `prices_new` (the price case and the existing test fail), from `yields_new` (the yield case and the existing test fail), and a `-- foreign_keys: off` first line (both cases fail: the runner still refuses, with its own message). Full suite: 4,043 passed, 10 skipped; `ruff check .` and `ruff format --check .` clean. No code under `domains/`, `shared_kernel/` or `webapp/` changes.
+
+## PR review
+
+dec.12.2026. Gatekeeper GO on PR #833 (shared-kernel tests 256 passed, full suite 4,043 passed, ruff clean; only tests and this doc change; no assertion weakened). Its own breaks of 0006 (`REFERENCES` dropped from `prices_new`, a `-- foreign_keys: off` first line) each failed the new tests. Not blocking: `test_migration_0019.py` and `test_migration_0023.py` hard-code the list of migrations still to apply, so each new migration edits them (filed as a backlog idea).
