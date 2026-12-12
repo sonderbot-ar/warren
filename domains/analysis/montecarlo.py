@@ -57,6 +57,8 @@ class Band:
 # reader acts on a 10% gap between the average and the typical value per share. No source sets a
 # line; Damodaran's "Probabilistic Approaches" shows a simulation's mean and median side by side.
 SKEW_GAP = 0.10
+# the line is included: a gap a hair under it in binary (3.30 against 3.00) still fires
+_AT_LINE = 1 - 1e-9
 _SKEW_WHY = (
     "Value rises faster when the discount rate falls than it drops when the rate rises, so a few "
     "samples far out pull the average {way}. p50 is the typical value; the average is the "
@@ -75,12 +77,12 @@ def skew_note(band: Band) -> str | None:
     way = "up" if gap > 0 else "down"
     values = f"(%s) is %s the middle value (p50, {band.p50:,.2f})"
     if band.p10 > 0:
-        if abs(gap) < SKEW_GAP * band.p50:
+        if abs(gap) < SKEW_GAP * band.p50 * _AT_LINE:
             return None
         where = f"{abs(band.mean / band.p50 - 1):.1%} {'above' if gap > 0 else 'below'}"
         head = "The average value per share " + values % (f"{band.mean:,.2f}", where) + "."
     else:
-        if abs(gap) < SKEW_GAP * (band.p90 - band.p10) or gap == 0:
+        if abs(gap) < SKEW_GAP * (band.p90 - band.p10) * _AT_LINE or gap == 0:
             return None
         head = (
             "The average value per share "

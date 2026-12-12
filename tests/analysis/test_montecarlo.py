@@ -478,3 +478,40 @@ def test_report_shows_the_mean_and_the_skew_note_when_the_downside_is_wide(compa
         "or below zero."
     ]
     assert montecarlo.reproduce_simulation(company, sim_id).ok
+
+
+def test_skew_note_includes_the_line_when_binary_puts_the_gap_a_hair_under_it():
+    assert 3.3 - 3.0 < 0.1 * 3.0  # the case: exactly 10% above, a hair under in binary
+    assert montecarlo.skew_note(band(2.0, 3.0, 4.0, 3.3)) is not None
+    # p10 exactly zero takes the width rule (width 4, line 0.4) and says no percent
+    at_zero = montecarlo.skew_note(band(0.0, 3.0, 4.0, 3.5))
+    assert at_zero is not None and "%" not in at_zero and "(p10 0.00)" in at_zero
+    assert montecarlo.skew_note(band(0.0, 3.0, 4.0, 3.39)) is None
+
+
+def test_report_warnings_put_the_skew_note_before_rate_lines_and_the_not_checked_line(company):
+    run_id = run_baseline(company, "TST", AS_OF, choices=CHOICES, today=AS_OF)
+    sim_id = montecarlo.save_simulation(company, run_id, [shock(**DEEP)], n=500, seed=3)
+    p50 = montecarlo.load_bands(company, sim_id)[("value_per_share", "-")].p50
+    company.execute(
+        "UPDATE simulation_outputs SET mean = ? WHERE sim_id = ? AND name = 'value_per_share'",
+        (p50 * 1.5, sim_id),
+    )
+
+    def warnings():
+        text = sim_report.render(company, sim_id)
+        return text.split("## Warnings\n\n")[1].split("\n\n")[0].split("\n")
+
+    rates = warnings()
+    assert rates[0].startswith("- The average value per share") and "50.0% above" in rates[0]
+    assert len(rates) > 1 and "negative risk premium" in "\n".join(rates[1:])
+    assert all(line.startswith("- ") for line in rates)
+    company.execute(
+        "UPDATE simulations SET notes = ? WHERE sim_id = ?", (montecarlo.BAND_NOTE, sim_id)
+    )
+    unchecked = warnings()
+    assert unchecked[0] == rates[0]
+    assert unchecked[1:] == [
+        "- Not checked: this simulation was stored before Warren checked its rates. Run it "
+        "again to check."
+    ]

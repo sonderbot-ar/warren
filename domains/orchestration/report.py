@@ -97,16 +97,17 @@ def render(conn: sqlite3.Connection, state: PipelineState) -> str:
         "|---|---|---|---|---|---|",
         f"| Baseline | {vps['value']:,.2f} | | | | |",
     ]
-    reasons = {}
+    reasons, skews = {}, {}
     for v in state.variants:
         s = state.sim.get(v)
         if s is None:
             reasons[v] = no_shock_reason(conn, state.proposal_set.get(v))
             lines.append(f"| {v} | {vps['value']:,.2f} | (no shock) | | | |")
         else:
-            mean = load_bands(conn, s.sim_id)[("value_per_share", SINGLE)].mean
+            band = load_bands(conn, s.sim_id)[("value_per_share", SINGLE)]
+            skews[v] = skew_note(band)
             lines.append(f"| {v} | {vps['value']:,.2f} | {s.p10:,.2f} | {s.p50:,.2f} | "
-                         f"{s.p90:,.2f} | {mean:,.2f} |")  # fmt: skip
+                         f"{s.p90:,.2f} | {band.mean:,.2f} |")  # fmt: skip
     lines.append("")
     for v, why in reasons.items():
         lines.append(f"- {v}: " + text.NO_SHOCK_LINE.format(why=text.NO_SHOCK[why]))
@@ -114,8 +115,7 @@ def render(conn: sqlite3.Connection, state: PipelineState) -> str:
         notes = conn.execute("SELECT notes FROM simulations WHERE sim_id = ?", (s.sim_id,))
         stored = [n for n in (notes.fetchone()[0] or "").split("\n") if n]
         warnings = [n for n in stored if n not in (BAND_NOTE, RATES_CLEAN)]
-        skew = skew_note(load_bands(conn, s.sim_id)[("value_per_share", SINGLE)])
-        warnings = ([] if skew is None else [skew]) + warnings
+        warnings = ([] if skews.get(v) is None else [skews[v]]) + warnings
         lines += [f"- {v} simulation warning: {w}" for w in warnings]
     if run["notes"]:
         lines += [*([""] if lines[-1] else []), "Baseline notes:", "",

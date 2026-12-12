@@ -51,6 +51,10 @@ dec.12.2026, explainer, analyst and professor; analyst and professor GO, no bloc
 - Explainer: sixteen gaps. Answered in the plan: where the gap is computed (in `skew_note`), the formula and rounding, the band's row, the boundary as a product, the summary and Warnings text, how "no shock" rows are found, the warning line's order, the fixture, the reproduce check, one commit, and sources for #84 and the 118-simulation query. Not taken: a split into several commits (the change is one rule in two reports).
 - Professor's idea (let a student widen the risk-premium range and watch the gap grow) is for the front-end team; it goes in the team-sync entry.
 
+## PR review
+
+dec.12.2026, gatekeeper GO on PR #842 (4,089 passed, 10 skipped; ruff clean; `reproduce-sim` OK on `XOM_2023-10-11_1_sim1`; no test removed or weakened). Its four non-blocking notes were taken in a second commit on the PR rather than filed: the line now includes a gap a hair under it in binary (3.30 against 3.00; a factor of 1 − 1e-9 on the line, `_AT_LINE`), with a test; tests for the skew note beside stored rate warnings and beside the "Not checked" line, and for p10 exactly zero taking the width rule; the pipeline report reads each variant's band once.
+
 ## Files to change
 
 - `domains/analysis/montecarlo.py` (`SKEW_GAP`, `skew_note`)
