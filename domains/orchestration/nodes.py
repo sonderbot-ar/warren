@@ -25,6 +25,7 @@ from domains.analysis import montecarlo, shocks
 from domains.analysis.math_engine import load_user_assumptions
 from domains.analysis.reading_rules import READING_RULES_VERSION
 from domains.analysis.runs import load_assumptions, run_baseline, stored_choices
+from domains.analysis.schemas import SINGLE
 from domains.fundamentals.concepts import concept_map_sha256
 from domains.fundamentals.ingest import ingest_company
 from domains.fundamentals.universe import get_universe_company
@@ -474,8 +475,8 @@ def simulate(state: PipelineState, deps: Deps) -> dict:
         )
         vps = conn.execute(
             "SELECT p10, p50, p90 FROM simulation_outputs WHERE sim_id = ? AND "
-            "name = 'value_per_share'",
-            (sim_id,),
+            "name = 'value_per_share' AND period = ?",
+            (sim_id, SINGLE),
         ).fetchone()
         out[variant] = SimSummary(sim_id=sim_id, p10=vps["p10"], p50=vps["p50"], p90=vps["p90"])
     return {"sim": out}

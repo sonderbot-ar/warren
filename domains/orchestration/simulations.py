@@ -27,6 +27,7 @@ from dataclasses import asdict, dataclass, field, replace
 
 from domains.analysis.coded import SIMULATION_NOTE_CODES, Coded, require_code
 from domains.analysis.montecarlo import reproduce_simulation
+from domains.analysis.schemas import SINGLE
 from domains.orchestration import graph
 from shared_kernel.config import DATA_DIR, REPORTS_DIR
 
@@ -139,52 +140,71 @@ def _variant(variants: set[str]) -> str:
     return variants.pop() if len(variants) == 1 else "both"
 
 
-def _traced(conn: sqlite3.Connection, sim_id: str) -> tuple[list, list[ProposalSet], list[Coded]]:
-    """(shock rows, the proposal sets they trace to, notes) for one simulation."""
-    prefix = f"{sim_id}:"
+def _traced(
+    conn: sqlite3.Connection, run_id: str
+) -> dict[str, tuple[list, list[ProposalSet], list[Coded]]]:
+    """sim_id → (shock rows, the proposal sets they trace to, notes) for every simulation on the
+    run, in two queries whatever the number of shocks (backlog #207)."""
+    # `json_each` needs SQLite's JSON1 functions, as migrations 0020 and 0021 already do
+    # (`json_valid`); tests/shared_kernel/test_sqlite_json1.py checks the build has them
     rows = conn.execute(
-        "SELECT s.shock_id, s.source, s.driver, s.event_id "
+        "SELECT ss.sim_id, s.shock_id, s.source, s.driver, s.event_id "
         "FROM simulation_shocks ss JOIN shocks s USING (shock_id) "
-        "WHERE ss.sim_id = ? ORDER BY ss.position",
-        (sim_id,),
+        "JOIN simulations m ON m.sim_id = ss.sim_id "
+        "WHERE m.run_id = ? ORDER BY ss.sim_id, ss.position",
+        (run_id,),
     ).fetchall()
-    sets: dict[int, ProposalSet] = {}
-    notes = []
+    # each shock's own id: its stored id without its own simulation's prefix
+    own = {
+        (r["sim_id"], r["shock_id"]): r["shock_id"].removeprefix(f"{r['sim_id']}:") for r in rows
+    }
+    candidates: dict[str, list] = {}
+    for f in conn.execute(
+        "SELECT x.shock_id, ps.set_id, ps.variant, ps.case_id, ps.model, ps.run_id, "
+        "p.driver, p.evidence_json FROM proposal_shocks x "
+        "JOIN shock_proposals p USING (proposal_id) "
+        "JOIN proposal_sets ps ON ps.set_id = p.set_id "
+        "WHERE x.shock_id IN (SELECT value FROM json_each(?))",
+        (json.dumps(sorted(set(own.values()))),),
+    ).fetchall():
+        candidates.setdefault(f["shock_id"], []).append(f)
+    out: dict[str, tuple[list, dict[int, ProposalSet], list[Coded]]] = {}
     for r in rows:
-        own = r["shock_id"].removeprefix(prefix)
-        found = conn.execute(
-            "SELECT ps.set_id, ps.variant, ps.case_id, ps.model, ps.run_id, "
-            "p.driver, p.evidence_json FROM proposal_shocks x "
-            "JOIN shock_proposals p USING (proposal_id) "
-            "JOIN proposal_sets ps ON ps.set_id = p.set_id WHERE x.shock_id = ?",
-            (own,),
-        ).fetchall()
+        shock_rows, sets, notes = out.setdefault(r["sim_id"], ([], {}, []))
+        shock_rows.append(r)
+        mine = own[(r["sim_id"], r["shock_id"])]
         # the id alone could be any string a person typed: the driver and the first piece of
         # evidence must be the proposal's too (review._shock)
         found = [
             f
-            for f in found
+            for f in candidates.get(mine, [])
             if f["driver"] == r["driver"] and json.loads(f["evidence_json"])[0] == r["event_id"]
         ]
         for f in found:
             sets[f["set_id"]] = ProposalSet(
                 f["set_id"], f["variant"], f["case_id"], f["model"], f["run_id"]
             )
-        if not found and (r["source"] == "llm_proposed" or own.startswith("llm:")):
-            notes.append(_note("shock_not_traced", shock_id=own))
-    return rows, [sets[k] for k in sorted(sets)], notes
+        if not found and (r["source"] == "llm_proposed" or mine.startswith("llm:")):
+            notes.append(_note("shock_not_traced", shock_id=mine))
+    return {
+        k: (rows_, [sets[i] for i in sorted(sets)], notes)
+        for k, (rows_, sets, notes) in out.items()
+    }
 
 
 def _pipelines(
     conn: sqlite3.Connection, run_id: str, folders: graph.Folders
-) -> dict[str, list[PipelineLink]]:
-    """sim_id → the pipelines on this run whose last checkpoint names it."""
-    out: dict[str, dict[str, PipelineLink]] = {}
-    for p in conn.execute(
+) -> tuple[dict[str, list[PipelineLink]], dict[str, dict]]:
+    """(sim_id → the pipelines on this run whose last checkpoint names it, pipeline_id → its
+    last checkpointed values), read through one checkpointer (backlog #207)."""
+    pipelines = conn.execute(
         "SELECT pipeline_id, status FROM pipeline_runs WHERE run_id = ? ORDER BY pipeline_id",
         (run_id,),
-    ).fetchall():
-        sims = graph.state_values(conn, folders, p["pipeline_id"]).get("sim") or {}
+    ).fetchall()
+    states = graph.states_values(conn, folders, [p["pipeline_id"] for p in pipelines])
+    out: dict[str, dict[str, PipelineLink]] = {}
+    for p in pipelines:
+        sims = states[p["pipeline_id"]].get("sim") or {}
         for variant in sorted(sims, key=VARIANT_ORDER.index):
             summary = sims[variant]
             if summary is None:
@@ -194,7 +214,7 @@ def _pipelines(
                 p["pipeline_id"], PipelineLink(p["pipeline_id"], p["status"], [])
             )
             link.variants.append(variant)
-    return {k: list(v.values()) for k, v in out.items()}
+    return {k: list(v.values()) for k, v in out.items()}, states
 
 
 def _backtests(conn: sqlite3.Connection, run_id: str) -> dict[tuple[int, str], list[str]]:
@@ -211,20 +231,20 @@ def _backtests(conn: sqlite3.Connection, run_id: str) -> dict[tuple[int, str], l
 
 
 def _run_sets(conn: sqlite3.Connection, run_id: str, sims: list) -> list[RunProposalSet]:
+    counts: dict[int, dict[str, int]] = {}
+    for x in conn.execute(
+        "SELECT p.set_id, p.status, COUNT(*) AS n FROM shock_proposals p "
+        "JOIN proposal_sets ps ON ps.set_id = p.set_id WHERE ps.run_id = ? "
+        "GROUP BY p.set_id, p.status ORDER BY p.set_id, p.status",
+        (run_id,),
+    ):
+        counts.setdefault(x["set_id"], {})[x["status"]] = x["n"]
     out = []
     for r in conn.execute(
         "SELECT set_id, variant, case_id, status, no_impact FROM proposal_sets WHERE run_id = ? "
         "ORDER BY set_id",
         (run_id,),
     ).fetchall():
-        counts = {
-            x["status"]: x["n"]
-            for x in conn.execute(
-                "SELECT status, COUNT(*) AS n FROM shock_proposals WHERE set_id = ? "
-                "GROUP BY status ORDER BY status",
-                (r["set_id"],),
-            )
-        }
         out.append(
             RunProposalSet(
                 set_id=r["set_id"],
@@ -232,7 +252,7 @@ def _run_sets(conn: sqlite3.Connection, run_id: str, sims: list) -> list[RunProp
                 case_id=r["case_id"],
                 status=r["status"],
                 no_impact=None if r["no_impact"] is None else bool(r["no_impact"]),
-                proposals=counts,
+                proposals=counts.get(r["set_id"], {}),
                 latest=False,
                 sim_ids=[
                     s.sim_id for s in sims if r["set_id"] in {p.set_id for p in s.proposal_sets}
@@ -255,21 +275,35 @@ def run_simulations(
     """Every simulation stored on a run, masked first; see the module docstring. With
     `pipeline_id`, only the simulations that pipeline filed (the app's screen for one pipeline
     run); an unknown pipeline, or one on another run, is an error."""
+    run = conn.execute("SELECT ticker, as_of FROM runs WHERE run_id = ?", (run_id,)).fetchone()
+    if run is None:
+        raise SimulationListError(f"No run {run_id}")
     if pipeline_id is not None:
         p = conn.execute(
             "SELECT run_id FROM pipeline_runs WHERE pipeline_id = ?", (pipeline_id,)
         ).fetchone()
         if p is None or p["run_id"] != run_id:
             raise SimulationListError(f"No pipeline {pipeline_id} on run {run_id}")
-    run = conn.execute("SELECT ticker, as_of FROM runs WHERE run_id = ?", (run_id,)).fetchone()
-    if run is None:
-        raise SimulationListError(f"No run {run_id}")
-    by_pipeline = _pipelines(conn, run_id, folders)
+    by_pipeline, states = _pipelines(conn, run_id, folders)
     by_backtest = _backtests(conn, run_id)
+    traced = _traced(conn, run_id)
+    # the run-wide value per share, period `SINGLE` (`'-'`), as the simulation report reads it
+    # (sim_report); migration 0008's key makes it one row per simulation, and a row for any
+    # other period is never shown (backlog #826 item 2)
+    vps_rows = {
+        r["sim_id"]: r
+        for r in conn.execute(
+            "SELECT o.sim_id, o.p10, o.p50, o.p90 FROM simulation_outputs o "
+            "JOIN simulations m ON m.sim_id = o.sim_id "
+            "WHERE m.run_id = ? AND o.name = 'value_per_share' AND o.period = ?",
+            (run_id, SINGLE),
+        )
+    }
     out = []
     for s in conn.execute("SELECT * FROM simulations WHERE run_id = ?", (run_id,)).fetchall():
         sim_id = s["sim_id"]
-        rows, sets, notes = _traced(conn, sim_id)
+        rows, sets, notes = traced.get(sim_id, ([], [], []))
+        notes = list(notes)
         variant = _variant({x.variant for x in sets})
         for x in sets:
             if x.run_id != run_id:
@@ -284,11 +318,7 @@ def run_simulations(
                         _note("pipeline_variant_differs", pipeline_id=link.pipeline_id,
                               filed=filed, traced=variant)
                     )  # fmt: skip
-        vps = conn.execute(
-            "SELECT p10, p50, p90 FROM simulation_outputs WHERE sim_id = ? "
-            "AND name = 'value_per_share'",
-            (sim_id,),
-        ).fetchone()
+        vps = vps_rows.get(sim_id)
         sim = Simulation(
             sim_id=sim_id,
             created_at=s["created_at"],
@@ -302,7 +332,9 @@ def run_simulations(
             proposal_sets=sets,
             pipelines=links,
             backtests=by_backtest.get((s["seed"], variant), []),
-            value_per_share=dict(vps) if vps is not None else None,
+            value_per_share=(
+                {k: vps[k] for k in ("p10", "p50", "p90")} if vps is not None else None
+            ),
             notes=notes,
         )
         if check:
@@ -316,7 +348,7 @@ def run_simulations(
         seen.add(sim.variant)
     sets = _run_sets(conn, run_id, out)
     if pipeline_id is not None:
-        state = graph.state_values(conn, folders, pipeline_id)
+        state = states[pipeline_id]
         mine = set((state.get("proposal_set") or {}).values())
         sets = [x for x in sets if x.set_id in mine]
     return RunSimulations(run_id, run["ticker"], str(run["as_of"]), check, pipeline_id, out, sets)
