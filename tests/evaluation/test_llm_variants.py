@@ -25,6 +25,7 @@ from domains.news.matching import AliasSet
 from shared_kernel.database import MIGRATIONS_DIR, apply_migrations, get_db_connection
 from tests.evaluation.conftest import CHOICES
 from tests.evaluation.test_harness import TODAY, by, case
+from tests.shared_kernel.migration_helpers import versions_after
 
 CASE_DATE = date(2019, 6, 30)
 EXTRACT_SHA = calls.latest_prompt(EXTRACT_PROMPT).sha256
@@ -225,7 +226,7 @@ def test_0016_keeps_stored_results_on_a_v15_database(db_path, tmp_path):
         )
         conn.commit()
         before_rows = conn.execute("SELECT * FROM eval_results").fetchall()
-        assert apply_migrations(conn) == [16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27]
+        assert apply_migrations(conn) == versions_after(15)
         width = len(before_rows[0])  # 0018 appends actual_filed_at, NULL on stored rows
         after = [tuple(r) for r in conn.execute("SELECT * FROM eval_results")]
         assert [r[:width] for r in after] == [tuple(r) for r in before_rows]

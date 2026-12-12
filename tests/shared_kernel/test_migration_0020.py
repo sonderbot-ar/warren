@@ -6,7 +6,7 @@ import sqlite3
 import pytest
 
 from shared_kernel.database import apply_migrations, get_db_connection
-from tests.shared_kernel.migration_helpers import migrations_upto
+from tests.shared_kernel.migration_helpers import migrations_upto, versions_after
 from tests.shared_kernel.test_migration_0019 import _insert_run
 
 
@@ -19,7 +19,7 @@ def test_0020_adds_the_table_and_keeps_stored_runs(db_path, tmp_path):
             "VALUES ('TST_2020-06-30_1', 'beta', '-', 1.1, 'computed', 'm')"
         )
         conn.commit()
-        assert apply_migrations(conn) == [20, 21, 22, 23, 24, 25, 26, 27]
+        assert apply_migrations(conn) == versions_after(19)
         assert conn.execute("SELECT COUNT(*) FROM assumptions").fetchone()[0] == 1
         assert conn.execute("SELECT COUNT(*) FROM assumption_sources").fetchone()[0] == 0
         assert conn.execute("PRAGMA foreign_key_check").fetchall() == []

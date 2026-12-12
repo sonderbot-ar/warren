@@ -8,6 +8,7 @@ from shared_kernel.database import (
     current_schema_version,
     get_db_connection,
 )
+from tests.shared_kernel.migration_helpers import latest_version, versions_after
 
 
 def test_0018_adds_the_filing_date_and_keeps_stored_rows(db_path, tmp_path):
@@ -42,8 +43,8 @@ def test_0018_adds_the_filing_date_and_keeps_stored_rows(db_path, tmp_path):
         )
         conn.commit()
         before_rows = [tuple(r) for r in conn.execute("SELECT * FROM eval_results")]
-        assert apply_migrations(conn) == [18, 19, 20, 21, 22, 23, 24, 25, 26, 27]
-        assert current_schema_version(conn) == 27
+        assert apply_migrations(conn) == versions_after(17)
+        assert current_schema_version(conn) == latest_version()
         after = [tuple(r) for r in conn.execute("SELECT * FROM eval_results")]
         assert [r[:-1] for r in after] == before_rows and after[0][-1] is None
         conn.execute("UPDATE eval_results SET actual_filed_at = '2019-10-30'")
