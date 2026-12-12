@@ -1,6 +1,6 @@
 # Backlog #837: the migration-head guard reads more shapes
 
-Status: in progress (dec.12.2026). Branch `backlog-837-migration-guard`. From the gatekeeper's review of PR #836 (backlog #835, `docs/designs/backlog-835-migration-lists.md`).
+Status: merged (dec.12.2026) as v0.10.134, PR #839, merge `185ac4e`. Branch `backlog-837-migration-guard`. From the gatekeeper's review of PR #836 (backlog #835, `docs/designs/backlog-835-migration-lists.md`).
 
 ## Problem
 
@@ -53,3 +53,7 @@ dec.12.2026, explainer (read only, from the doc and the test file). Restated the
 ## Results
 
 dec.12.2026. The guard (`hard_coded_heads` in `tests/shared_kernel/test_migration_helpers.py`) now reads the real folder named explicitly, chains of `==`, list, tuple, unpacked and `range()` sequences, and a result stored once in a name in the same function. Self-check cases: 14 new banned shapes, each found once on its line; 10 new allowed shapes, none found. Throwaway edit, run by hand and not committed: `test_migration_0023.py:12` as `apply_migrations(conn, MIGRATIONS_DIR) == list(range(23, 28))` and `tests/news/test_store.py` as `applied = apply_migrations(conn)` then `assert applied == expected == (9, ..., 27)` make the guard fail naming `tests/shared_kernel/test_migration_0023.py:12` and `tests/news/test_store.py:66`. Today's tree passes. Full suite: 4,085 passed, 10 skipped (4,061 before, plus 24 new self-check cases); `ruff check .` and `ruff format --check .` clean. No code under `domains/`, `shared_kernel/` or `webapp/` changes.
+
+## PR review
+
+dec.12.2026. Gatekeeper GO on PR #839 (full suite 4,085 passed, 10 skipped; ruff clean; only this doc and the guard's test file change). It repeated the two-site throwaway edit (both lines named) and tried more shapes: `self.MIGRATIONS_DIR`, keyword-only arguments, a module-level stored result and a nested function rebinding the name are all handled; `range(0, 10**12)` is not evaluated and does not hang. Not blocking: an index or `max()` over the upgrade, a stored `current_schema_version`, and the walrus are still missed (the walrus is not followed as a first binding either, despite point 1 of the design review naming it only as a second one), filed as #840, low priority.
