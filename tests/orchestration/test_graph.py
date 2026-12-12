@@ -273,3 +273,25 @@ def test_the_hindsight_section_shows_reported_quarters_and_their_misses(world, f
     assert "| FY2019Q3 | 2019-09-30 |" in section and "+0.0%" in section and "+0.00 pts" in section
     assert "(derived)" in section and "10-K 2020-02-15" in section
     assert "| FY2020Q2 | |" in section and "not yet" in section
+
+
+def test_the_value_table_shows_the_mean_and_a_skewed_variant_is_warned(world, folders):
+    # backlog #31: the report reads stored rows only, so an edited mean stands for a skewed run
+    out = go(world, folders)
+    final = graph.resume(world.deps(), folders, out.pipeline_id).state
+    body = report.render(world.conn, final)
+    assert "| | Baseline | p10 | p50 | p90 | Mean |" in body
+    assert "average value per share" not in body
+    (variant, summary), *_ = [(v, s) for v, s in final.sim.items() if s is not None]
+    mean = world.conn.execute(
+        "SELECT mean FROM simulation_outputs WHERE sim_id = ? AND name = 'value_per_share'",
+        (summary.sim_id,),
+    ).fetchone()[0]
+    assert f"| {variant} | " in body and f" | {mean:,.2f} |" in body
+    world.conn.execute(
+        "UPDATE simulation_outputs SET mean = ? WHERE sim_id = ? AND name = 'value_per_share'",
+        (summary.p50 * 1.25, summary.sim_id),
+    )
+    body = report.render(world.conn, final)
+    assert f"- {variant} simulation warning: The average value per share" in body
+    assert "25.0% above the middle value" in body
