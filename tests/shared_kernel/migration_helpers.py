@@ -1,9 +1,21 @@
 """Helpers shared by the migration tests (backlog #831): a folder of migrations up to a version,
-and a database's tables, stored schema text and rows, for before-and-after comparisons."""
+and a database's tables, stored schema text and rows, for before-and-after comparisons; and the
+versions still to apply, read from the migrations folder (backlog #835)."""
 
 import shutil
 
-from shared_kernel.database import MIGRATIONS_DIR
+from shared_kernel.database import MIGRATIONS_DIR, list_migrations
+
+
+def versions_after(version):
+    """Every migration version in the repository above `version`, in order: what the runner
+    applies to a database that holds exactly the migrations up to `version`."""
+    return [v for v, _ in list_migrations() if v > version]
+
+
+def latest_version():
+    """The highest migration version in the repository (today's head)."""
+    return list_migrations()[-1][0]
 
 
 def migrations_upto(tmp_path, name, keep):

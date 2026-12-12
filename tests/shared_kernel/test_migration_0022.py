@@ -6,7 +6,7 @@ import sqlite3
 import pytest
 
 from shared_kernel.database import apply_migrations, get_db_connection
-from tests.shared_kernel.migration_helpers import migrations_upto
+from tests.shared_kernel.migration_helpers import migrations_upto, versions_after
 
 CIK = "0000000123"
 
@@ -31,7 +31,7 @@ def test_0022_adds_the_table_and_keeps_stored_facts(db_path, tmp_path):
             (CIK,),
         )
         conn.commit()
-        assert apply_migrations(conn) == [22, 23, 24, 25, 26, 27]
+        assert apply_migrations(conn) == versions_after(21)
         assert conn.execute("SELECT COUNT(*) FROM financial_facts").fetchone()[0] == 1
         assert conn.execute("SELECT COUNT(*) FROM filing_labels").fetchone()[0] == 0
 
