@@ -8,6 +8,7 @@ from shared_kernel.database import (
     current_schema_version,
     get_db_connection,
 )
+from tests.shared_kernel.migration_helpers import latest_version, versions_after
 
 
 def test_0017_adds_tables_and_keeps_stored_rows(db_path, tmp_path):
@@ -21,8 +22,8 @@ def test_0017_adds_tables_and_keeps_stored_rows(db_path, tmp_path):
         conn.execute("INSERT INTO companies (cik, ticker, name) VALUES ('0000000123', 'TST', 'T')")
         conn.commit()
         tables = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}
-        assert apply_migrations(conn) == [17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27]
-        assert current_schema_version(conn) == 27
+        assert apply_migrations(conn) == versions_after(16)
+        assert current_schema_version(conn) == latest_version()
         after = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}
         assert after - tables == {
             "forecast_origins",

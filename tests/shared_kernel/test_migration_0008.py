@@ -1,30 +1,20 @@
 """0008 adds the Monte Carlo tables to a database that already holds runs, and leaves those runs
 as they were (backlog #34, from the gatekeeper's review of PR #30)."""
 
-import shutil
 import sqlite3
 
 import pytest
 
 from shared_kernel.database import (
-    MIGRATIONS_DIR,
     apply_migrations,
     current_schema_version,
     get_db_connection,
     list_migrations,
 )
+from tests.shared_kernel.migration_helpers import migrations_upto, rows, schema, tables
 
 RUN = "TST_2020-06-30_1"
 NEW_TABLES = {"shocks", "simulations", "simulation_shocks", "simulation_outputs"}
-
-
-def _dir(tmp_path, name, keep):
-    folder = tmp_path / name
-    folder.mkdir()
-    for path in sorted(MIGRATIONS_DIR.glob("*.sql")):
-        if keep(int(path.name[:4])):
-            shutil.copy(path, folder / path.name)
-    return folder
 
 
 def _fill_v7(conn):
@@ -65,27 +55,6 @@ def _fill_v7(conn):
         (RUN,),
     )
     conn.commit()
-
-
-def _tables(conn):
-    return {
-        r["name"]
-        for r in conn.execute(
-            "SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%'"
-        )
-    }
-
-
-def _schema(conn):
-    """Every table's and index's stored text; SQLite's automatic indexes have none, so by name."""
-    rows = conn.execute("SELECT type, name, tbl_name, sql FROM sqlite_master").fetchall()
-    return {(r["type"], r["name"]): (r["tbl_name"], r["sql"]) for r in rows}
-
-
-def _rows(conn, table):
-    n = len(conn.execute(f"PRAGMA table_info({table})").fetchall())
-    order = ", ".join(str(i) for i in range(1, n + 1))
-    return [tuple(r) for r in conn.execute(f"SELECT * FROM {table} ORDER BY {order}")]
 
 
 def _run_rows(conn):
@@ -134,29 +103,29 @@ SHOCK = (
 
 def test_0008_adds_empty_monte_carlo_tables_and_leaves_stored_runs_as_they_were(db_path, tmp_path):
     with get_db_connection(db_path) as conn:
-        assert apply_migrations(conn, _dir(tmp_path, "upto7", lambda v: v <= 7))[-1] == 7
+        assert apply_migrations(conn, migrations_upto(tmp_path, "upto7", lambda v: v <= 7))[-1] == 7
         _fill_v7(conn)
-        old_tables = _tables(conn)
-        old_schema = _schema(conn)
-        old_rows = {t: _rows(conn, t) for t in old_tables}
+        old_tables = tables(conn)
+        old_schema = schema(conn)
+        old_rows = {t: rows(conn, t) for t in old_tables}
         old_run = _run_rows(conn)
         assert not old_tables & NEW_TABLES
 
-    upto8 = _dir(tmp_path, "upto8", lambda v: v <= 8)
+    upto8 = migrations_upto(tmp_path, "upto8", lambda v: v <= 8)
     with get_db_connection(db_path) as conn:
         assert apply_migrations(conn, upto8) == [8]
         assert current_schema_version(conn) == 8
-        assert _tables(conn) - old_tables == NEW_TABLES
-        schema = _schema(conn)
+        assert tables(conn) - old_tables == NEW_TABLES
+        new_schema = schema(conn)
         for key, value in old_schema.items():
             if key != ("table", "schema_version"):
-                assert schema[key] == value, key
-        for key in schema.keys() - old_schema.keys():  # no new index or trigger on an old table
-            assert schema[key][0] in NEW_TABLES, key
+                assert new_schema[key] == value, key
+        for key in new_schema.keys() - old_schema.keys():  # no new index or trigger on an old table
+            assert new_schema[key][0] in NEW_TABLES, key
         for table in old_tables - {"schema_version"}:
-            assert _rows(conn, table) == old_rows[table], table
+            assert rows(conn, table) == old_rows[table], table
         for table in NEW_TABLES:
-            assert _rows(conn, table) == [], table
+            assert rows(conn, table) == [], table
         assert conn.execute("PRAGMA foreign_key_check").fetchall() == []
         assert conn.execute("PRAGMA integrity_check").fetchone()[0] == "ok"
 

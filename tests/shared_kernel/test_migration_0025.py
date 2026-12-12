@@ -5,6 +5,7 @@ import sqlite3
 import pytest
 
 from shared_kernel.database import MIGRATIONS_DIR, apply_migrations, current_schema_version
+from tests.shared_kernel.migration_helpers import versions_after
 
 
 def test_0025_applies_to_a_version_24_database(tmp_path):
@@ -17,7 +18,7 @@ def test_0025_applies_to_a_version_24_database(tmp_path):
     apply_migrations(conn, older)
     assert current_schema_version(conn) == 24
     conn.execute("INSERT INTO revenue_part_files VALUES ('f', 'u', 's', 1, 't', 0)")
-    assert apply_migrations(conn) == [25, 26, 27]
+    assert apply_migrations(conn) == versions_after(24)
     row = ("f", "0000320193", "a", "2019-10-31", "2019-09-30", 4)
     conn.execute("INSERT INTO revenue_part_skips VALUES (?,?,?,?,?,?,'unknown_dimensions',2)", row)
     with pytest.raises(sqlite3.IntegrityError):  # one count per file, filing, period, reason

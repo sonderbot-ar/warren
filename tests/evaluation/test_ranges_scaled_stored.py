@@ -15,6 +15,7 @@ from domains.evaluation import scaled_ranges as S
 from shared_kernel.database import MIGRATIONS_DIR, apply_migrations, current_schema_version
 from tests.evaluation.test_track_record import origin, q
 from tests.evaluation.test_track_record_scaled import own_history
+from tests.shared_kernel.migration_helpers import versions_after
 
 ACTUALS = date(2021, 7, 1)
 TODAY = date(2021, 7, 2)
@@ -184,7 +185,7 @@ def test_0027_keeps_a_stored_two_pool_build_and_widens_the_pool_check(tmp_path):
     )
     conn.execute(f"INSERT INTO range_results VALUES ({', '.join('?' * len(old))})", old)
     conn.commit()
-    assert apply_migrations(conn) == [27]
+    assert apply_migrations(conn) == versions_after(26)
     row = conn.execute("SELECT * FROM range_results").fetchone()
     assert tuple(row)[: len(old)] == old
     assert all(row[c] is None for c in R.SCALE_COLUMNS)
