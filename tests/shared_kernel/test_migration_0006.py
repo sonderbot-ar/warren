@@ -102,6 +102,10 @@ def _point(p):
     return (p.date, getattr(p, "close", getattr(p, "rate", None)), p.fetch_id)
 
 
+def _keys_on(conn):
+    return conn.execute("PRAGMA foreign_keys").fetchone()[0] == 1
+
+
 def test_0006_keeps_every_market_row_and_keys_it_by_its_download(db_path, tmp_path):
     with get_db_connection(db_path) as conn:
         assert apply_migrations(conn, migrations_upto(tmp_path, "upto5", lambda v: v <= 5))[-1] == 5
@@ -123,6 +127,7 @@ def test_0006_keeps_every_market_row_and_keys_it_by_its_download(db_path, tmp_pa
     with get_db_connection(db_path) as conn:
         assert apply_migrations(conn, upto6) == [6]
         assert current_schema_version(conn) == 6
+        assert _keys_on(conn)  # 0006 runs with foreign keys on and leaves them on
         assert tables(conn) == old_tables  # no table added or lost, no prices_new left
         for table in old_tables - {"schema_version"}:
             assert rows(conn, table) == old_rows[table], table
@@ -173,6 +178,7 @@ def test_0006_keeps_every_market_row_and_keys_it_by_its_download(db_path, tmp_pa
     with get_db_connection(db_path) as conn:  # on to today's head
         assert apply_migrations(conn)
         assert current_schema_version(conn) == list_migrations()[-1][0]
+        assert _keys_on(conn)
         assert _market_rows(conn) == old_market
         assert conn.execute("PRAGMA foreign_key_check").fetchall() == []
 
@@ -183,3 +189,43 @@ def test_0006_keeps_every_market_row_and_keys_it_by_its_download(db_path, tmp_pa
         with pin_fetches({("yahoo", "TST"): 1, ("fred", "DGS10"): 3}):
             assert _point(raw_close(conn, "TST", day)) == (day, 134.18, 1)
             assert _point(risk_free_rate(conn, date(2020, 9, 2))) == (day, pytest.approx(0.0068), 3)
+
+
+@pytest.mark.parametrize(
+    ("insert", "orphan"),
+    [
+        (PRICE, ("TST", "2020-09-02", 131.4, 130.4, 1, None, 99)),
+        (YIELD, ("DGS10", "2020-09-02", 0.65, 99)),
+    ],
+    ids=["price", "yield"],
+)
+def test_0006_refuses_a_row_whose_download_does_not_exist(db_path, tmp_path, insert, orphan):
+    """No real v5 file held one (the tables already had the foreign key), but a connection with
+    foreign keys off could have written one: 0006 copies with them on, so it is refused and rolled
+    back whole, never copied silently (backlog #831)."""
+    with get_db_connection(db_path) as conn:
+        assert apply_migrations(conn, migrations_upto(tmp_path, "upto5", lambda v: v <= 5))[-1] == 5
+        _fill_v5(conn)
+        conn.execute("PRAGMA foreign_keys=OFF;")
+        conn.execute(insert, orphan)
+        conn.commit()
+        conn.execute("PRAGMA foreign_keys=ON;")
+        assert len(conn.execute("PRAGMA foreign_key_check").fetchall()) == 1
+        old_tables = tables(conn)
+        old_schema = schema(conn)
+        old_rows = {t: rows(conn, t) for t in old_tables}
+        assert orphan in old_rows["prices"] + old_rows["yields"]
+
+        with pytest.raises(sqlite3.IntegrityError, match="FOREIGN KEY"):
+            apply_migrations(conn, migrations_upto(tmp_path, "upto6", lambda v: v <= 6))
+        assert not conn.in_transaction
+        assert _keys_on(conn)
+
+    with get_db_connection(db_path) as conn:  # as it was: still v5, old key, every row
+        assert current_schema_version(conn) == 5
+        assert tables(conn) == old_tables  # no prices_new or yields_new left
+        assert schema(conn) == old_schema
+        assert _key(conn, "prices") == ["ticker", "date"]
+        assert _key(conn, "yields") == ["series", "date"]
+        for table in old_tables:
+            assert rows(conn, table) == old_rows[table], table
