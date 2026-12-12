@@ -1,7 +1,6 @@
 """0006 rebuilds `prices` and `yields` keyed by their download, and keeps every row it copies
 (backlog #8, from the M2.1 gatekeeper's review of PR #7)."""
 
-import shutil
 import sqlite3
 from datetime import date
 
@@ -11,12 +10,12 @@ from domains.market.prices import raw_close
 from domains.market.store import pin_fetches
 from domains.market.yields import risk_free_rate
 from shared_kernel.database import (
-    MIGRATIONS_DIR,
     apply_migrations,
     current_schema_version,
     get_db_connection,
     list_migrations,
 )
+from tests.shared_kernel.migration_helpers import migrations_upto, rows, schema, tables
 
 RUN = "TST_2020-09-01_1"
 
@@ -38,15 +37,6 @@ NEW_FETCHES = [
     (4, "yahoo", "TST", "2020-09-04T05:00:00Z", "2020-08-28", "2020-09-02", 1, "p2"),
     (5, "fred", "DGS10", "2020-09-04T05:00:00Z", "2020-08-28", "2020-09-02", 1, "y2"),
 ]
-
-
-def _dir(tmp_path, name, keep):
-    folder = tmp_path / name
-    folder.mkdir()
-    for path in sorted(MIGRATIONS_DIR.glob("*.sql")):
-        if keep(int(path.name[:4])):
-            shutil.copy(path, folder / path.name)
-    return folder
 
 
 def _add_fetches(conn, rows):
@@ -81,27 +71,6 @@ def _fill_v5(conn):
     conn.commit()
 
 
-def _tables(conn):
-    return {
-        r["name"]
-        for r in conn.execute(
-            "SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%'"
-        )
-    }
-
-
-def _schema(conn):
-    """Every table's and index's stored text; SQLite's automatic indexes have none, so by name."""
-    rows = conn.execute("SELECT type, name, tbl_name, sql FROM sqlite_master").fetchall()
-    return {(r["type"], r["name"]): (r["tbl_name"], r["sql"]) for r in rows}
-
-
-def _rows(conn, table):
-    n = len(conn.execute(f"PRAGMA table_info({table})").fetchall())
-    order = ", ".join(str(i) for i in range(1, n + 1))
-    return [tuple(r) for r in conn.execute(f"SELECT * FROM {table} ORDER BY {order}")]
-
-
 def _market_rows(conn):
     """The step-1 market rows by name, so a later migration that reorders columns still compares."""
     return (
@@ -133,9 +102,13 @@ def _point(p):
     return (p.date, getattr(p, "close", getattr(p, "rate", None)), p.fetch_id)
 
 
+def _keys_on(conn):
+    return conn.execute("PRAGMA foreign_keys").fetchone()[0] == 1
+
+
 def test_0006_keeps_every_market_row_and_keys_it_by_its_download(db_path, tmp_path):
     with get_db_connection(db_path) as conn:
-        assert apply_migrations(conn, _dir(tmp_path, "upto5", lambda v: v <= 5))[-1] == 5
+        assert apply_migrations(conn, migrations_upto(tmp_path, "upto5", lambda v: v <= 5))[-1] == 5
         _fill_v5(conn)
         # what 0006 is for: on v5 a newer download of the same day has nowhere to go
         _add_fetches(conn, NEW_FETCHES)
@@ -143,37 +116,40 @@ def test_0006_keeps_every_market_row_and_keys_it_by_its_download(db_path, tmp_pa
             conn.execute(PRICE, ("TST", "2020-09-01", 134.5, 133.5, 1, None, 4))
         conn.rollback()
         assert _key(conn, "prices") == ["ticker", "date"]
-        old_tables = _tables(conn)
-        old_schema = _schema(conn)
-        old_rows = {t: _rows(conn, t) for t in old_tables}
+        old_tables = tables(conn)
+        old_schema = schema(conn)
+        old_rows = {t: rows(conn, t) for t in old_tables}
         old_market = _market_rows(conn)
         assert old_rows["prices"] == sorted(PRICES, key=lambda r: (r[0], r[1]))
         assert len(old_rows["yields"]) == len(YIELDS)
 
-    upto6 = _dir(tmp_path, "upto6", lambda v: v <= 6)
+    upto6 = migrations_upto(tmp_path, "upto6", lambda v: v <= 6)
     with get_db_connection(db_path) as conn:
         assert apply_migrations(conn, upto6) == [6]
         assert current_schema_version(conn) == 6
-        assert _tables(conn) == old_tables  # no table added or lost, no prices_new left
+        assert _keys_on(conn)  # 0006 runs with foreign keys on and leaves them on
+        assert tables(conn) == old_tables  # no table added or lost, no prices_new left
         for table in old_tables - {"schema_version"}:
-            assert _rows(conn, table) == old_rows[table], table
+            assert rows(conn, table) == old_rows[table], table
         assert _market_rows(conn) == old_market
         assert _key(conn, "prices") == ["ticker", "fetch_id", "date"]
         assert _key(conn, "yields") == ["series", "fetch_id", "date"]
-        schema = _schema(conn)
+        new_schema = schema(conn)
         for key, value in old_schema.items():  # only the two rebuilt tables changed text
             if value[0] not in {"schema_version", "prices", "yields"}:
-                assert schema.get(key) == value, key
-        assert {k for k in schema if schema[k][0] in {"prices", "yields"}} == {
+                assert new_schema.get(key) == value, key
+        assert {k for k in new_schema if new_schema[k][0] in {"prices", "yields"}} == {
             ("table", "prices"),
             ("table", "yields"),
             ("index", "sqlite_autoindex_prices_1"),  # the new key's index, renamed with its table
             ("index", "sqlite_autoindex_yields_1"),
         }
         for table in ("prices", "yields"):  # the rebuilt tables keep their rules
-            sql = schema[("table", table)][1]
+            sql = new_schema[("table", table)][1]
             assert "REFERENCES market_fetches (fetch_id)" in sql
-        assert "CHECK (split_ratio IS NULL OR split_ratio > 0)" in schema[("table", "prices")][1]
+        assert (
+            "CHECK (split_ratio IS NULL OR split_ratio > 0)" in new_schema[("table", "prices")][1]
+        )
         assert conn.execute("PRAGMA foreign_key_check").fetchall() == []
         assert conn.execute("PRAGMA integrity_check").fetchone()[0] == "ok"
 
@@ -202,6 +178,7 @@ def test_0006_keeps_every_market_row_and_keys_it_by_its_download(db_path, tmp_pa
     with get_db_connection(db_path) as conn:  # on to today's head
         assert apply_migrations(conn)
         assert current_schema_version(conn) == list_migrations()[-1][0]
+        assert _keys_on(conn)
         assert _market_rows(conn) == old_market
         assert conn.execute("PRAGMA foreign_key_check").fetchall() == []
 
@@ -212,3 +189,43 @@ def test_0006_keeps_every_market_row_and_keys_it_by_its_download(db_path, tmp_pa
         with pin_fetches({("yahoo", "TST"): 1, ("fred", "DGS10"): 3}):
             assert _point(raw_close(conn, "TST", day)) == (day, 134.18, 1)
             assert _point(risk_free_rate(conn, date(2020, 9, 2))) == (day, pytest.approx(0.0068), 3)
+
+
+@pytest.mark.parametrize(
+    ("insert", "orphan"),
+    [
+        (PRICE, ("TST", "2020-09-02", 131.4, 130.4, 1, None, 99)),
+        (YIELD, ("DGS10", "2020-09-02", 0.65, 99)),
+    ],
+    ids=["price", "yield"],
+)
+def test_0006_refuses_a_row_whose_download_does_not_exist(db_path, tmp_path, insert, orphan):
+    """No real v5 file held one (the tables already had the foreign key), but a connection with
+    foreign keys off could have written one: 0006 copies with them on, so it is refused and rolled
+    back whole, never copied silently (backlog #831)."""
+    with get_db_connection(db_path) as conn:
+        assert apply_migrations(conn, migrations_upto(tmp_path, "upto5", lambda v: v <= 5))[-1] == 5
+        _fill_v5(conn)
+        conn.execute("PRAGMA foreign_keys=OFF;")
+        conn.execute(insert, orphan)
+        conn.commit()
+        conn.execute("PRAGMA foreign_keys=ON;")
+        assert len(conn.execute("PRAGMA foreign_key_check").fetchall()) == 1
+        old_tables = tables(conn)
+        old_schema = schema(conn)
+        old_rows = {t: rows(conn, t) for t in old_tables}
+        assert orphan in old_rows["prices"] + old_rows["yields"]
+
+        with pytest.raises(sqlite3.IntegrityError, match="FOREIGN KEY"):
+            apply_migrations(conn, migrations_upto(tmp_path, "upto6", lambda v: v <= 6))
+        assert not conn.in_transaction
+        assert _keys_on(conn)
+
+    with get_db_connection(db_path) as conn:  # as it was: still v5, old key, every row
+        assert current_schema_version(conn) == 5
+        assert tables(conn) == old_tables  # no prices_new or yields_new left
+        assert schema(conn) == old_schema
+        assert _key(conn, "prices") == ["ticker", "date"]
+        assert _key(conn, "yields") == ["series", "date"]
+        for table in old_tables:
+            assert rows(conn, table) == old_rows[table], table

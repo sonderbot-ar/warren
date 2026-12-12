@@ -6,12 +6,13 @@ import sqlite3
 import pytest
 
 from shared_kernel.database import apply_migrations, get_db_connection
-from tests.shared_kernel.test_migration_0019 import _dir, _insert_run
+from tests.shared_kernel.migration_helpers import migrations_upto
+from tests.shared_kernel.test_migration_0019 import _insert_run
 
 
 def test_0020_adds_the_table_and_keeps_stored_runs(db_path, tmp_path):
     with get_db_connection(db_path) as conn:
-        apply_migrations(conn, _dir(tmp_path, "upto19", lambda v: v <= 19))
+        apply_migrations(conn, migrations_upto(tmp_path, "upto19", lambda v: v <= 19))
         _insert_run(conn)
         conn.execute(
             "INSERT INTO assumptions (run_id, name, period, value, source, method) "
