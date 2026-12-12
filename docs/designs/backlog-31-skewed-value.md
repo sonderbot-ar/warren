@@ -1,6 +1,6 @@
 # Backlog #31: say when a simulation's average value is not the typical one
 
-Status: built (dec.12.2026), PR open. Branch `backlog-31-skewed-value`. From the M4 design review (analyst), PR #30, `docs/designs/m4-shock-model.md` review log.
+Status: merged (dec.12.2026) as v0.10.135, PR #842 (merge `0143242`). Branch `backlog-31-skewed-value`. From the M4 design review (analyst), PR #30, `docs/designs/m4-shock-model.md` review log.
 
 ## Problem
 
