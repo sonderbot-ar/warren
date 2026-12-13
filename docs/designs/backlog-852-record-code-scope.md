@@ -1,6 +1,6 @@
 # Backlog #852: the track record's code-version note says whose forecasts it covers
 
-Status: in progress (dec.13.2026). Branch `backlog-852-record-code-scope`. From the #849 design review (analyst, suggestion 2).
+Status: PR open (dec.13.2026). Branch `backlog-852-record-code-scope`. From the #849 design review (analyst, suggestion 2).
 
 ## Problem
 
@@ -47,3 +47,5 @@ dec.13.2026: explainer, analyst, and the product lead on *Product impact*.
 ## PR review
 
 ## Results
+
+dec.13.2026, snapshot of dec.10.2026 (restored; 2,764 of 2,764 stored runs reproduce to the cent). The track record for each of the 8 companies on the 1st of every month, jan.2019 to dec.2026 (768 dates): the note fires on 94 (Walmart 75, Exxon 19, none elsewhere), the same rule as before. On 35 of them the pooled ranges read misses of forecasts made with a version the company's own rows do not carry (`2d4baef` on 19 dates, `c178da8` on 16); on the other 59 the pooled list adds nothing. The plan before review (the latest origin behind the rows) would have given a different pooled list on 8 of the 94 (analyst B1, S2). Tests: 4,130 passed, 10 skipped; `ruff check .` and `ruff format --check .` clean. The three new tests fail on the old code (no `scope` or `pooled_code_versions` param, old text).
