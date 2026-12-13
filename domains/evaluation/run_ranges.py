@@ -745,7 +745,8 @@ def path_note(conn: sqlite3.Connection, run_id: str) -> Coded | None:
     if parent is None:
         return None
     grand = conn.execute("SELECT parent_run_id FROM runs WHERE run_id = ?", (parent,)).fetchone()
-    assert grand["parent_run_id"] is None, "a what-if of a what-if is refused (whatif.revalue)"
+    if grand["parent_run_id"] is not None:  # whatif.revalue refuses a what-if of a what-if
+        raise EvaluationError(f"{run_id}'s parent {parent} is itself a what-if")
     mine, theirs = _path(load_assumptions(conn, run_id)), _path(load_assumptions(conn, parent))
     changed = []
     for p, (rev, ebit) in mine.items():

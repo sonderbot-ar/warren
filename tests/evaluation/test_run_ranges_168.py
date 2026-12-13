@@ -14,6 +14,7 @@ from domains.analysis.whatif import Change, revalue
 from domains.evaluation import ranges as R
 from domains.evaluation import ranges_report as RR
 from domains.evaluation import run_ranges as RN
+from domains.evaluation.harness import EvaluationError
 from tests.evaluation.conftest import CHOICES
 from tests.evaluation.test_run_ranges import N, cell, history, quarter_rows, row
 
@@ -176,6 +177,16 @@ def test_a_change_after_quarter_4_or_to_rates_gets_no_note(company, run):
     assert path_note(company, late.run_id) is None
     assert path_note(company, rate.run_id) is None
     assert path_note(company, run) is None
+
+
+def test_a_what_if_of_a_what_if_is_refused(company, run):
+    child = revalue(company, run, [Change("operating_margin", delta=-0.01)]).run_id
+    company.execute("UPDATE runs SET parent_run_id = ? WHERE run_id = ?", (child, run))
+    company.execute("UPDATE runs SET parent_run_id = NULL WHERE run_id = ?", (child,))
+    grandchild = revalue(company, child, [Change("beta", value=1.5)]).run_id
+    company.execute("UPDATE runs SET parent_run_id = ? WHERE run_id = ?", (run, child))
+    with pytest.raises(EvaluationError, match="itself a what-if"):
+        RN.path_note(company, grandchild)
 
 
 def test_a_what_if_range_is_still_built_on_its_own_path(company, run):
