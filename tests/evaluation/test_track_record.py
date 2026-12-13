@@ -148,6 +148,26 @@ def test_failed_origins_are_not_rows_but_are_noted(company):
     assert failed.params["n"] == 1 and failed.params["reasons"] == ["no filing"]
 
 
+def test_code_differs_reads_only_origins_behind_the_rows(company):
+    # backlog #849: an origin dated before the date whose misses were filed after it is not a
+    # row, so its version is not listed; nor one with only its revenue filed by the date
+    origin(company, date(2021, 2, 1), [q(1, "FY2021Q1")], version="v1")
+    origin(company, date(2021, 3, 1), [q(1, "FY2021Q2", filed=date(2021, 8, 1))], version="v2")
+    origin(company, date(2021, 4, 1), [q(1, "FY2021Q1")], version="v3")
+    company.execute(
+        "UPDATE baseline_errors SET actual_filed_at = '2021-08-01' "
+        "WHERE item = 'ebit' AND origin_id = (SELECT origin_id FROM forecast_origins "
+        "WHERE as_of = '2021-04-01')"
+    )
+    company.commit()
+    rec = tr(company)
+    assert [r.n_origins for r in rec.rows] == [1]
+    assert "code_differs" not in [n.code for n in rec.notes]
+    later = tr(company, date(2021, 8, 2))
+    (diff,) = [n for n in later.notes if n.code == "code_differs"]
+    assert diff.params == {"origins_code_versions": ["v1", "v2", "v3"]}
+
+
 # -- rows: the misses ---------------------------------------------------------------------------
 
 

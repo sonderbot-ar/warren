@@ -314,6 +314,14 @@ def _group_rows(conn: sqlite3.Connection, ticker: str, on: date) -> dict[tuple, 
     return out
 
 
+def record_code_versions(conn: sqlite3.Connection, ticker: str, on: date) -> list[str]:
+    """The code versions of every origin behind the record's rows (`_group_rows`), repeats
+    included, backlog #849: not the origins dated before `on` whose misses were not filed yet."""
+    ids = sorted({r["origin_id"] for group in _group_rows(conn, ticker, on).values()
+                  for r in group})  # fmt: skip
+    return RN.code_versions_of(conn, ids)
+
+
 def history(conn: sqlite3.Connection, run_id: str) -> dict[str, dict[tuple[int, int], float]]:
     """The run's own history rows per item, keyed by (fiscal year, quarter): what it knew."""
     return _history(conn, run_id)[0]
@@ -761,9 +769,7 @@ def track_record(
         notes.append(scaled_included(sum(
             bool(x.ranges[SCALED].fallback) for r in rows for x in r.items.values()
         )))  # fmt: skip
-    versions = sorted({r[0] for r in conn.execute(
-        "SELECT DISTINCT code_version FROM forecast_origins WHERE status = 'ok' AND ticker = ? "
-        "AND as_of < ?", (ticker, as_of.isoformat()))})  # fmt: skip
+    versions = record_code_versions(conn, ticker, as_of)
     if len(versions) > 1:
         notes.append(Coded(
             "code_differs", {"origins_code_versions": versions},

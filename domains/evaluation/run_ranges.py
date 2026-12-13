@@ -806,6 +806,34 @@ def _user_rows(conn: sqlite3.Connection, run_ids: list[str]) -> dict[str, list]:
     return rows
 
 
+def known_origin_ids(known: list[R.ErrorPair]) -> list[str]:
+    """The origins whose misses build the range: those behind `known`, every company, horizon
+    and pool (an upper bound when a horizon or pool draws no range), backlog #849."""
+    return sorted({p.origin_id for p in known})
+
+
+def _origin_column(conn: sqlite3.Connection, column: str, origin_ids: list[str]) -> list[tuple]:
+    """`column` of each ok origin in `origin_ids`, read in chunks of 500."""
+    out = []
+    for i in range(0, len(origin_ids), 500):
+        chunk = origin_ids[i : i + 500]
+        marks = ",".join("?" * len(chunk))
+        out += [tuple(r) for r in conn.execute(
+            f"SELECT {column} FROM forecast_origins WHERE origin_id IN ({marks}) "
+            "AND status = 'ok'", chunk)]  # fmt: skip
+    return out
+
+
+def code_versions_of(conn: sqlite3.Connection, origin_ids: list[str]) -> list[str]:
+    """The code versions of the ok origins in `origin_ids`."""
+    return sorted({v for (v,) in _origin_column(conn, "code_version", origin_ids)})
+
+
+def code_versions(conn: sqlite3.Connection, known: list[R.ErrorPair]) -> list[str]:
+    """The code versions of the origins whose misses build the range (backlog #849)."""
+    return code_versions_of(conn, known_origin_ids(known))
+
+
 def choices_note(conn: sqlite3.Connection, run_id: str, known: list[R.ErrorPair]) -> Coded | None:
     """`choices_differ` when the owner's method choices of `run_id` (of its parent, for a
     what-if: the run built from data) differ from those of any origin whose misses build the
@@ -813,14 +841,8 @@ def choices_note(conn: sqlite3.Connection, run_id: str, known: list[R.ErrorPair]
     has a run."""
     row = conn.execute("SELECT parent_run_id FROM runs WHERE run_id = ?", (run_id,)).fetchone()
     root = row["parent_run_id"] or run_id
-    origin_ids = sorted({p.origin_id for p in known})
-    origin_runs = []
-    for i in range(0, len(origin_ids), 500):
-        chunk = origin_ids[i : i + 500]
-        marks = ",".join("?" * len(chunk))
-        origin_runs += [r[0] for r in conn.execute(
-            f"SELECT run_id FROM forecast_origins WHERE origin_id IN ({marks}) "
-            "AND status = 'ok' AND run_id IS NOT NULL", chunk)]  # fmt: skip
+    origin_runs = [r for (r,) in _origin_column(conn, "run_id", known_origin_ids(known))
+                   if r is not None]  # fmt: skip
     if not origin_runs:
         return None
     rows = _user_rows(conn, sorted({*origin_runs, root}))
@@ -917,9 +939,7 @@ def run_ranges(
     newest = max((p.filed_at for p in pairs), default=None)
     if newest is not None and on > newest:
         notes.append(_stale(on, newest))
-    versions = sorted({r[0] for r in conn.execute(  # only origins whose misses the run can use
-        "SELECT DISTINCT code_version FROM forecast_origins WHERE status = 'ok' AND as_of < ?",
-        (on.isoformat(),))})  # fmt: skip
+    versions = code_versions(conn, known)  # the origins whose misses build the range
     if versions and run["code_version"] not in versions:
         notes.append(Coded(
             "code_differs",
