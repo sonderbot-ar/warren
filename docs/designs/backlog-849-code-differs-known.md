@@ -1,6 +1,6 @@
 # Backlog #849: the "other code" note reads only the forecasts the range uses
 
-Status: in progress (dec.13.2026). Branch `backlog-849-code-differs-known`. From the #846 design review (analyst).
+Status: merged (dec.13.2026) as v0.10.138, PR #853 (merge `920bee1`). Branch `backlog-849-code-differs-known`. From the #846 design review (analyst).
 
 ## Problem
 
@@ -42,6 +42,10 @@ dec.13.2026: explainer, analyst, and the product lead on *Product impact*. Analy
 - Analyst: the set is right for the range (the scaled pool reads `R.known(..., "pooled")` inside `known`), for non-ok origins (`load_pairs` joins ok only), one-item misses, simulations and what-ifs. Suggestions taken: tests for a half-filed miss, another company's origin in the pool and the simulation path; Step 2 covers what-if runs too. Suggestion 1 (the set is an upper bound across horizons and thin pools) is said in Step 1 rather than changed, so the two notes keep one set. Suggestion 2 (the track record's note is per company while its pooled ranges use every company): filed as #852.
 - Product lead: the first screen shows no `code_differs` sentence (`webapp/answer.py` reads only quarters, dates and coverage), and the brief has no Spanish for it yet. Asked for gains and losses as two numbers in Step 2: done.
 - Explainer gaps answered in Step 1: `run_id` (only `choices_note` needs it), cross-company vs per-company, the both-items rule, what "a miss" means in the tests, warm-up origins, the old query replaced, how Step 2's old rule is kept, and "every stored run".
+
+## PR review
+
+dec.13.2026: gatekeeper GO on PR #853 (715 evaluation tests passed, ruff clean; the two edited fixtures judged a fix, not a weakening, since their assertions are unchanged; the four new tests fail on `main`; the Exxon gain confirmed on the database). CI green.
 
 ## Results
 
