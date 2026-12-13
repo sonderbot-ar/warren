@@ -1,6 +1,6 @@
 # Backlog #168: error-range follow-ups (per-quarter counts, what-if paths, a 100% record)
 
-Status: built, PR open (dec.13.2026). Branch `backlog-168-range-follow-ups`. From the design and PR review of #144 (PR #166, `docs/designs/backlog-144-run-ranges.md`).
+Status: merged (dec.13.2026) as v0.10.136, PR #844 (merge `b7eb637`). Branch `backlog-168-range-follow-ups`. From the design and PR review of #144 (PR #166, `docs/designs/backlog-144-run-ranges.md`).
 
 ## Problem
 
@@ -60,6 +60,10 @@ dec.13.2026: explainer, analyst, professor, and the product lead on *Product imp
 - Product lead: `side`, `n_calendar_quarters`, `low` and `high` as params; `changed` as `{period, items}`; a note-code catalogue. Accepted, all three.
 - Explainer (13 gaps): answered in the steps (what "judged" means, k per cell, the target rule, the all-outside sentence, the period format, the code_differs filter, the render line). Golden files: regenerated with the command in `tests/evaluation/test_golden_plain.py`, said in the PR. A cell with n = 0 has `missing` (`few_scored`) and so is never judged.
 - Ideas for the front-end team (team-sync entry): a q1–q4 strip beside the pooled share; "too wide so far, but too few quarters to rule out 80%" when the verdict is too wide and the target is inside the bound.
+
+## PR review
+
+dec.13.2026, gatekeeper GO on PR #844 (ruff clean, tests green, CI green; golden diff adds keys and lines only; the changed `code_differs` test is stricter). Its notes, taken on the PR: the doc promised a new `horizons_pooled` sentence the code does not have (dropped from the doc: `track_record` shares that note); a raised error instead of an `assert` for a what-if of a what-if, with a test; the backlog issues #845 (dependence, one miss vs none, `track_record`'s cells) and #846 (method choices) filed; front-end issue #847.
 
 ## Item 4: not taken here
 
