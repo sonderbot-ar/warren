@@ -128,9 +128,9 @@ def coverage_interval_line(c: dict, region: str, t, percent) -> str:
     bound = c.get("bound")
     if bound:
         k = formatting.count(c.get("n_clusters") or c.get("n_quarters") or 0, region)
-        if c["share"] == 1.0:
-            return t("answer.fuente.coverage_bound_inside", k=k, low=percent(bound[0]))
-        return t("answer.fuente.coverage_bound_outside", k=k, high=percent(bound[1]))
+        key = "inside" if c["share"] == 1.0 else "outside"
+        return t(f"answer.fuente.coverage_bound_{key}", k=k,
+                 low=percent(bound[0]), high=percent(bound[1]))  # fmt: skip
     return t("answer.fuente.coverage_interval",
              low=percent(c["interval"][0]), high=percent(c["interval"][1]))  # fmt: skip
 
