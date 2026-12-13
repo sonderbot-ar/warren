@@ -135,6 +135,8 @@ class RangeCell:
     n_fallback_by_origin: int | None = None  # the same, one row per origin (run_ranges' count)
     without_fallback: dict | None = None  # the rows the scaled rule itself produced
     others_n_fallback: int | None = None  # fallback rows behind others_share
+    # backlog #845: the interval a judged cell is read by at the edge (`ranges_report.edge_read`)
+    bound: list[float] | None = None
 
 
 @dataclass(frozen=True)
@@ -539,7 +541,11 @@ def dedup_scored(scored: list[dict]) -> list[dict]:
     return list(best.values())
 
 
-def _many_inside(c: RR.Cover) -> list[Coded]:
+def _many_inside(c: RR.Cover, edge: RR.EdgeRead | None = None) -> list[Coded]:
+    """`all_inside` on an unjudged all-inside cell; a judged one is read at the edge
+    (`run_ranges.edge_note`, backlog #845)."""
+    if edge is not None:
+        return [RN.edge_note(edge)]
     if c.n and c.inside == c.n:
         return [Coded(
             "all_inside", {"n_rows": c.n},
@@ -577,7 +583,9 @@ def range_cell(
     other = RR.cover(RR.scored(others)).share
     missing = _few("few_scored", quarters) if quarters < MIN_QUARTERS else None
     judged = missing is None and iv is not None
-    differs = (not (iv[0] <= other <= iv[1])) if judged and other is not None else None
+    edge = RR.edge_read(rows, iv) if judged else None
+    read = edge.read if edge else iv
+    differs = (not (read[0] <= other <= read[1])) if judged and other is not None else None
     changes = outside = None
     if flagged is not None:
         hit = [r for r in rows if (r["period"], r["horizon"]) in flagged]
@@ -585,11 +593,12 @@ def range_cell(
     return RangeCell(
         c.inside, c.below, c.above, c.n, quarters, clusters, c.share, list(iv) if iv else None,
         TARGET, list(ACCEPTABLE), None if missing else RN.verdict(c.share),
-        iv[0] <= TARGET <= iv[1] if judged else None, width, other, differs,
-        RR.cover(RR.scored(by_origin)).share, changes, outside, missing, _many_inside(c),
+        read[0] <= TARGET <= read[1] if judged else None, width, other, differs,
+        RR.cover(RR.scored(by_origin)).share, changes, outside, missing, _many_inside(c, edge),
         list(w) if (w := wilson(c.share, clusters) if c.share is not None else None) else None,
         clusters if c.share is not None else None,
-        *(_fallback_fields(rows, others, by_origin) if scaled else ()),
+        *(_fallback_fields(rows, others, by_origin) if scaled else (None,) * 4),
+        list(edge.read) if edge else None,
     )  # fmt: skip
 
 
