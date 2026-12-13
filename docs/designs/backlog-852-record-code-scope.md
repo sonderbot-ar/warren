@@ -1,6 +1,6 @@
 # Backlog #852: the track record's code-version note says whose forecasts it covers
 
-Status: PR open (dec.13.2026). Branch `backlog-852-record-code-scope`. From the #849 design review (analyst, suggestion 2).
+Status: merged (dec.13.2026) as v0.10.139, PR #856 (merge `64f8bc8`). Branch `backlog-852-record-code-scope`. From the #849 design review (analyst, suggestion 2).
 
 ## Problem
 
