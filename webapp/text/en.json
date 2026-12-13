@@ -135,6 +135,8 @@
   "answer.fuente.range_foot": "The range shows how far the baseline forecast has missed before; it does not include news or other shocks, so it is not the whole uncertainty.",
   "answer.fuente.coverage_how": "of {n} past cases, the actual figure fell inside the range in {inside}, below it in {below} and above it in {above}.",
   "answer.fuente.coverage_interval": "90% confidence interval for that share: {low} to {high}.",
+  "answer.fuente.coverage_bound_inside": "In all {k} quarters, the actual figure fell inside the range; that does not prove it always will: the true share is at least {low} (90% confidence interval).",
+  "answer.fuente.coverage_bound_outside": "In all {k} quarters, the actual figure fell outside the range; that does not prove it never will: the true share is at most {high} (90% confidence interval).",
   "answer.fuente.coverage_foot": "Forecasts made since {since}, each with only what was known on its date.",
   "answer.fuente.filing_short": "{form} {accession} ({date})",
   "answer.quarter_short": "Q{q} {yy}",

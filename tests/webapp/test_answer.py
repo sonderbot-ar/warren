@@ -266,3 +266,47 @@ def test_the_engines_answer_is_built_once_per_stored_run(monkeypatch, tmp_path):
     app_client.get(PAGE + "&panel=pronostico-FY2026Q4")
     app_client.get("/respuesta/fragmentos/panel?corte=2026-10-30&empresa=AAPL&figura=p10-FY2027Q1")
     assert calls == ["AAPL_2026-10-30_1"]
+
+
+# -- a track record where every quarter fell one way (issue #847 item 1, engine v0.10.136) -------
+
+
+def _cell(**kw):
+    base = {"share": 0.8, "interval": [0.7, 0.9], "bound": None, "n_clusters": 12}
+    return base | kw
+
+
+@pytest.mark.parametrize("lang", ["es", "en"])
+def test_an_all_inside_record_shows_the_exact_bound_not_100_to_100(lang):
+    from webapp.answer import coverage_interval_line
+
+    t = partial(translate, lang)
+    pct = lambda v: formatting.figure(v, "percent", ES) + "%"  # noqa: E731
+    line = coverage_interval_line(
+        _cell(share=1.0, interval=[1.0, 1.0], bound=[0.05 ** (1 / 12), 1.0]), ES, t, pct
+    )
+    assert "100.0% a 100.0%" not in line and "100.0% to 100.0%" not in line
+    assert "12" in line and pct(0.05 ** (1 / 12)) in line
+    assert "{" not in line
+
+
+@pytest.mark.parametrize("lang", ["es", "en"])
+def test_an_all_outside_record_shows_its_upper_bound(lang):
+    from webapp.answer import coverage_interval_line
+
+    t = partial(translate, lang)
+    pct = lambda v: formatting.figure(v, "percent", ES) + "%"  # noqa: E731
+    high = 1 - 0.05 ** (1 / 5)
+    line = coverage_interval_line(
+        _cell(share=0.0, interval=[0.0, 0.0], bound=[0.0, high], n_clusters=5), ES, t, pct
+    )
+    assert pct(high) in line and "5" in line and "{" not in line
+
+
+def test_a_mixed_record_keeps_the_resampled_interval():
+    from webapp.answer import coverage_interval_line
+
+    t = partial(translate, "es")
+    pct = lambda v: formatting.figure(v, "percent", ES) + "%"  # noqa: E731
+    line = coverage_interval_line(_cell(), ES, t, pct)
+    assert line == t("answer.fuente.coverage_interval", low=pct(0.7), high=pct(0.9))

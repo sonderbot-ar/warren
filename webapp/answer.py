@@ -121,6 +121,20 @@ def bundle_for_run(conn: sqlite3.Connection, run_id: str) -> dict:
     }
 
 
+def coverage_interval_line(c: dict, region: str, t, percent) -> str:
+    """The panel's interval sentence for a coverage cell. When every calendar quarter fell
+    inside (or outside) its range, the resampled interval is a degenerate "100% a 100%", so
+    the engine's exact bound is shown instead (`bound`, backlog #168; issue #847 item 1)."""
+    bound = c.get("bound")
+    if bound:
+        k = formatting.count(c.get("n_clusters") or c.get("n_quarters") or 0, region)
+        if c["share"] == 1.0:
+            return t("answer.fuente.coverage_bound_inside", k=k, low=percent(bound[0]))
+        return t("answer.fuente.coverage_bound_outside", k=k, high=percent(bound[1]))
+    return t("answer.fuente.coverage_interval",
+             low=percent(c["interval"][0]), high=percent(c["interval"][1]))  # fmt: skip
+
+
 # -- labels --------------------------------------------------------------------------------------
 
 
@@ -332,8 +346,7 @@ def answer_view(
                          n=formatting.count(c["n"], region),
                          below=formatting.count(c["below"], region),
                          above=formatting.count(c["above"], region)),
-                "run_line": t("answer.fuente.coverage_interval",
-                              low=percent(c["interval"][0]), high=percent(c["interval"][1])),
+                "run_line": coverage_interval_line(c, region, t, percent),
                 "items": [],
                 "foot": t("answer.fuente.coverage_foot",
                           since=formatting.format_date(date.fromisoformat(c["origins_from"]),
