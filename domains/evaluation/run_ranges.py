@@ -25,7 +25,8 @@ import numpy as np
 
 from domains.analysis import dcf
 from domains.analysis import financial_math as fm
-from domains.analysis.dcf import YEARS
+from domains.analysis.dcf import GORDON, YEARS
+from domains.analysis.math_engine import USER_CHOICES, EngineError, UserChoice
 from domains.analysis.montecarlo import (
     DEFAULT_SAMPLES,
     _currency,
@@ -33,7 +34,7 @@ from domains.analysis.montecarlo import (
     sample_lines,
 )
 from domains.analysis.reported import Coded
-from domains.analysis.runs import load_assumptions, load_outputs
+from domains.analysis.runs import Assumption, load_assumptions, load_outputs
 from domains.analysis.text import Lesson
 from domains.evaluation import ranges as R
 from domains.evaluation import ranges_report as RR
@@ -766,6 +767,93 @@ def path_note(conn: sqlite3.Connection, run_id: str) -> Coded | None:
     )
 
 
+def _choices(rows) -> dict[str, str | None]:
+    """A run's owner choices, `{name: value}` for every name in `USER_CHOICES`, from its
+    `source = 'user'` rows (backlog #846). A missing `terminal_method` is Gordon on FCFF, the
+    engine's rule for runs made before it existed (`runs.CHOICES_ADDED_LATER`); any other missing
+    choice, or a row whose text can't be read back, is None: "not recorded", which never matches."""
+    out: dict[str, str | None] = {name: None for name in sorted(USER_CHOICES)}
+    out["terminal_method"] = GORDON
+    for row in rows:
+        if row["name"] not in USER_CHOICES:
+            continue
+        try:
+            out[row["name"]] = UserChoice.from_assumption(
+                Assumption(
+                    name=row["name"],
+                    period=row["period"],
+                    value=row["value"],
+                    source="user",
+                    method=row["method"],
+                )
+            ).value
+        except (EngineError, ValueError):  # pydantic's ValidationError is a ValueError
+            out[row["name"]] = None
+    return out
+
+
+def _user_rows(conn: sqlite3.Connection, run_ids: list[str]) -> dict[str, list]:
+    rows: dict[str, list] = {r: [] for r in run_ids}
+    for i in range(0, len(run_ids), 500):
+        chunk = run_ids[i : i + 500]
+        marks = ",".join("?" * len(chunk))
+        for row in conn.execute(
+            "SELECT run_id, name, period, value, method FROM assumptions "
+            f"WHERE source = 'user' AND run_id IN ({marks})",
+            chunk,
+        ):
+            rows[row["run_id"]].append(row)
+    return rows
+
+
+def choices_note(conn: sqlite3.Connection, run_id: str, known: list[R.ErrorPair]) -> Coded | None:
+    """`choices_differ` when the owner's method choices of `run_id` (of its parent, for a
+    what-if: the run built from data) differ from those of any origin whose misses build the
+    range (the origins behind `known`), backlog #846; None otherwise, and when no such origin
+    has a run."""
+    row = conn.execute("SELECT parent_run_id FROM runs WHERE run_id = ?", (run_id,)).fetchone()
+    root = row["parent_run_id"] or run_id
+    origin_ids = sorted({p.origin_id for p in known})
+    origin_runs = []
+    for i in range(0, len(origin_ids), 500):
+        chunk = origin_ids[i : i + 500]
+        marks = ",".join("?" * len(chunk))
+        origin_runs += [r[0] for r in conn.execute(
+            f"SELECT run_id FROM forecast_origins WHERE origin_id IN ({marks}) "
+            "AND status = 'ok' AND run_id IS NOT NULL", chunk)]  # fmt: skip
+    if not origin_runs:
+        return None
+    rows = _user_rows(conn, sorted({*origin_runs, root}))
+    mine = _choices(rows[root])
+    theirs = [_choices(rows[r]) for r in origin_runs]
+    differs = []
+    for name, value in mine.items():
+        counts: dict = {}
+        for c in theirs:
+            counts[c[name]] = counts.get(c[name], 0) + 1
+        if value is None or set(counts) != {value}:
+            values = sorted(counts, key=lambda v: (v is None, v or ""))
+            differs.append({"name": name, "run": value,
+                            "origins": [{"value": v, "n": counts[v]} for v in values]})  # fmt: skip
+    if not differs:
+        return None
+
+    def said(v):
+        return "not recorded" if v is None else v
+
+    parts = "; ".join(
+        f"{d['name']}: the run's {said(d['run'])}, theirs "
+        + ", ".join(f"{said(o['value'])} ({o['n']})" for o in d["origins"])
+        for d in differs
+    )
+    return Coded(
+        "choices_differ",
+        {"run_choices": mine, "n_origins": len(theirs), "differs": differs},
+        "the run was made under other method choices than the past forecasts whose misses build "
+        f"this range ({parts}); the range measures those forecasts, not this run's method",
+    )
+
+
 def run_ranges(
     conn: sqlite3.Connection,
     run_id: str,
@@ -839,6 +927,9 @@ def run_ranges(
             f"the run was made with code {run['code_version']}; the past misses are those of the "
             f"baseline built with {', '.join(versions)}",
         ))  # fmt: skip
+    choices = choices_note(conn, run_id, known)
+    if choices is not None:
+        notes.append(choices)
     path = path_note(conn, run_id)
     if path is not None:
         notes.append(path)
