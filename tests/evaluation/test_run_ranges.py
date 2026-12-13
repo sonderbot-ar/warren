@@ -439,10 +439,14 @@ def test_notes_say_the_range_is_the_baselines_and_horizons_are_pooled(company, r
     assert "code_differs" not in codes
 
 
+KNOWN = [scored(1, "FY2019Q1", date(2019, 4, 1), period_end="2019-03-31")]  # filed by 2019-05-01
+LATE = [scored(1, "FY2019Q2", date(2019, 7, 1), period_end="2019-06-30")]  # filed after it
+
+
 def test_code_differs_when_the_runs_code_version_is_not_the_origins(company, run):
-    # only origins dated before the run's date count: their misses are the ones it can use
-    # (backlog #168 item 7); the run's own origin, dated the run's day, and a later one do not
-    add_origin(company, "TST", date(2019, 1, 2), [], version="v-early", run_id=run)
+    # only origins whose misses the range uses count (backlog #849; #168 item 7 had those dated
+    # before the run's date): the run's own origin, dated the run's day, and a later one do not
+    add_origin(company, "TST", date(2019, 1, 2), KNOWN, version="v-early", run_id=run)
     add_origin(company, "TST", date(2019, 9, 2), [], version="v-late", run_id=run)
     company.execute("UPDATE runs SET code_version = 'other-code' WHERE run_id = ?", (run,))
     company.commit()
@@ -458,8 +462,54 @@ def test_code_differs_is_silent_when_only_later_origins_differ(company, run):
     company.commit()
     assert "code_differs" not in [n.code for n in RN.run_ranges(company, run, N).notes]
     # an earlier origin with the run's own version is no difference either
-    add_origin(company, "TST", date(2019, 1, 2), [], version="other-code", run_id=run)
+    add_origin(company, "TST", date(2019, 1, 2), KNOWN, version="other-code", run_id=run)
     assert "code_differs" not in [n.code for n in RN.run_ranges(company, run, N).notes]
+
+
+def _versions(out):
+    (note,) = [n for n in out.notes if n.code == "code_differs"]
+    return note.params["origins_code_versions"]
+
+
+def test_code_differs_reads_only_origins_whose_misses_were_filed_by_the_run(company, run):
+    # backlog #849: an origin dated before the run whose miss was filed after it builds nothing,
+    # so its version (the run's own) neither hides the note nor joins the list
+    company.execute("UPDATE runs SET code_version = 'other-code' WHERE run_id = ?", (run,))
+    company.commit()
+    add_origin(company, "TST", date(2019, 1, 2), KNOWN, version="v-early", run_id=run)
+    add_origin(company, "TST", date(2019, 4, 2), LATE, version="other-code", run_id=run)
+    assert _versions(RN.run_ranges(company, run, N)) == ["v-early"]
+    # and the simulation path reads the same set
+    sim_id = _sim(company, run, n=300, seed=11)
+    shocked = RN.run_ranges(company, run, N, check_basis=False, sim_id=sim_id)
+    assert _versions(shocked) == ["v-early"]
+
+
+def test_code_differs_is_silent_for_an_origin_with_no_miss_known(company, run):
+    company.execute("UPDATE runs SET code_version = 'other-code' WHERE run_id = ?", (run,))
+    company.commit()
+    add_origin(company, "TST", date(2019, 1, 2), [], version="v-none", run_id=run)
+    add_origin(company, "TST", date(2019, 4, 2), LATE, version="v-late", run_id=run)
+    assert "code_differs" not in [n.code for n in RN.run_ranges(company, run, N).notes]
+
+
+def test_code_differs_waits_for_both_items_of_a_miss(company, run):
+    # a miss counts once revenue and EBIT are both filed (ranges.load_pairs, the later date)
+    company.execute("UPDATE runs SET code_version = 'other-code' WHERE run_id = ?", (run,))
+    company.commit()
+    oid = add_origin(company, "TST", date(2019, 1, 2), KNOWN, version="v-early", run_id=run)
+    company.execute("UPDATE baseline_errors SET actual_filed_at = '2019-06-01' "
+                    "WHERE origin_id = ? AND item = 'ebit'", (oid,))  # fmt: skip
+    company.commit()
+    assert "code_differs" not in [n.code for n in RN.run_ranges(company, run, N).notes]
+
+
+def test_code_differs_reads_other_companies_origins_in_the_pool(company, run):
+    # the pooled range draws on every company's misses, so their versions count too
+    company.execute("UPDATE runs SET code_version = 'other-code' WHERE run_id = ?", (run,))
+    company.commit()
+    add_origin(company, "OTH", date(2019, 1, 2), KNOWN, version="v-oth")
+    assert _versions(RN.run_ranges(company, run, N)) == ["v-oth"]
 
 
 def test_the_same_call_twice_gives_the_same_dict(company, run):
