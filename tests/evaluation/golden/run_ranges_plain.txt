@@ -20,13 +20,21 @@ own pool (past misses of TST only)
 
 Track record: share of past quarters inside their p10–p90 (target 80%, acceptable 65%–95%), forecasts made from 2021-01-01 to before 2021-06-15
 - pooled range, revenue, all companies: 50% inside (2 of 4 rows, 3 quarters; 1 below, 1 above), 90% interval 0%–67%, few_scored
+  by quarter ahead (inside of rows): q1 2/3, q2 0/1, q3 0/0, q4 0/0
 - pooled range, ebit, all companies: 75% inside (3 of 4 rows, 3 quarters; 1 below, 0 above), 90% interval 0%–100%, few_scored
+  by quarter ahead (inside of rows): q1 2/3, q2 1/1, q3 0/0, q4 0/0
 - pooled range, revenue, TST: 50% inside (2 of 4 rows, 3 quarters; 1 below, 1 above), 90% interval 0%–67%, few_scored
+  by quarter ahead (inside of rows): q1 2/3, q2 0/1, q3 0/0, q4 0/0
 - pooled range, ebit, TST: 75% inside (3 of 4 rows, 3 quarters; 1 below, 0 above), 90% interval 0%–100%, few_scored
+  by quarter ahead (inside of rows): q1 2/3, q2 1/1, q3 0/0, q4 0/0
 - own range, revenue, all companies: 67% inside (2 of 3 rows, 2 quarters; 1 below, 0 above), 90% interval 0%–100%, few_scored
+  by quarter ahead (inside of rows): q1 2/3, q2 0/0, q3 0/0, q4 0/0
 - own range, ebit, all companies: 67% inside (2 of 3 rows, 2 quarters; 1 below, 0 above), 90% interval 0%–100%, few_scored
+  by quarter ahead (inside of rows): q1 2/3, q2 0/0, q3 0/0, q4 0/0
 - own range, revenue, TST: 67% inside (2 of 3 rows, 2 quarters; 1 below, 0 above), 90% interval 0%–100%, few_scored
+  by quarter ahead (inside of rows): q1 2/3, q2 0/0, q3 0/0, q4 0/0
 - own range, ebit, TST: 67% inside (2 of 3 rows, 2 quarters; 1 below, 0 above), 90% interval 0%–100%, few_scored
+  by quarter ahead (inside of rows): q1 2/3, q2 0/0, q3 0/0, q4 0/0
 
 Note: the range shows how far the baseline forecast has missed before; it does not include news or other shocks, so it is not the whole uncertainty
 Note: the track record counts quarters 1 to 4 together; M9 found it about the same at each

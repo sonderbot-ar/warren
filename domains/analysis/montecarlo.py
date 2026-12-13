@@ -53,6 +53,45 @@ class Band:
     mean: float
 
 
+# Working rule, not a sourced line (backlog #31; backlog #84 asks unsourced lines to say so): a
+# reader acts on a 10% gap between the average and the typical value per share. No source sets a
+# line; Damodaran's "Probabilistic Approaches" shows a simulation's mean and median side by side.
+SKEW_GAP = 0.10
+# the line is included: a gap a hair under it in binary (3.30 against 3.00) still fires
+_AT_LINE = 1 - 1e-9
+_SKEW_WHY = (
+    "Value rises faster when the discount rate falls than it drops when the rate rises, so a few "
+    "samples far out pull the average {way}. p50 is the typical value; the average is the "
+    "probability-weighted one."
+)
+
+
+def skew_note(band: Band) -> str | None:
+    """A sentence when value per share's average is far from its middle (p50), else None.
+
+    Both are stored numbers; the gap is for display and feeds nothing (backlog #31). On a band
+    above zero the line is SKEW_GAP of p50 and the gap is a percent of p50; on a band reaching
+    zero or below a percent of a middle near zero means nothing, so the line is SKEW_GAP of the
+    p10–p90 width and the sentence gives the two values only."""
+    gap = band.mean - band.p50
+    way = "up" if gap > 0 else "down"
+    values = f"(%s) is %s the middle value (p50, {band.p50:,.2f})"
+    if band.p10 > 0:
+        if abs(gap) < SKEW_GAP * band.p50 * _AT_LINE:
+            return None
+        where = f"{abs(band.mean / band.p50 - 1):.1%} {'above' if gap > 0 else 'below'}"
+        head = "The average value per share " + values % (f"{band.mean:,.2f}", where) + "."
+    else:
+        if abs(gap) < SKEW_GAP * (band.p90 - band.p10) * _AT_LINE or gap == 0:
+            return None
+        head = (
+            "The average value per share "
+            + values % (f"{band.mean:,.2f}", "far from")
+            + f" on a range that reaches zero or below (p10 {band.p10:,.2f})."
+        )
+    return head + " " + _SKEW_WHY.format(way=way)
+
+
 def _check_samples(inp: Inputs, n: int) -> None:
     """Stop the run if any sample has an impossible driver or a rate the terminal value can't use.
 

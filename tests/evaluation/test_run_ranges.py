@@ -440,13 +440,26 @@ def test_notes_say_the_range_is_the_baselines_and_horizons_are_pooled(company, r
 
 
 def test_code_differs_when_the_runs_code_version_is_not_the_origins(company, run):
+    # only origins dated before the run's date count: their misses are the ones it can use
+    # (backlog #168 item 7); the run's own origin, dated the run's day, and a later one do not
+    add_origin(company, "TST", date(2019, 1, 2), [], version="v-early", run_id=run)
+    add_origin(company, "TST", date(2019, 9, 2), [], version="v-late", run_id=run)
     company.execute("UPDATE runs SET code_version = 'other-code' WHERE run_id = ?", (run,))
     company.commit()
     out = RN.run_ranges(company, run, N)
     (note,) = [n for n in out.notes if n.code == "code_differs"]
     assert note.params["run_code_version"] == "other-code"
-    versions = [r[0] for r in company.execute("SELECT DISTINCT code_version FROM forecast_origins")]
-    assert note.params["origins_code_versions"] == sorted(versions)
+    assert note.params["origins_code_versions"] == ["v-early"]
+
+
+def test_code_differs_is_silent_when_only_later_origins_differ(company, run):
+    add_origin(company, "TST", date(2019, 9, 2), [], version="v-late", run_id=run)
+    company.execute("UPDATE runs SET code_version = 'other-code' WHERE run_id = ?", (run,))
+    company.commit()
+    assert "code_differs" not in [n.code for n in RN.run_ranges(company, run, N).notes]
+    # an earlier origin with the run's own version is no difference either
+    add_origin(company, "TST", date(2019, 1, 2), [], version="other-code", run_id=run)
+    assert "code_differs" not in [n.code for n in RN.run_ranges(company, run, N).notes]
 
 
 def test_the_same_call_twice_gives_the_same_dict(company, run):
