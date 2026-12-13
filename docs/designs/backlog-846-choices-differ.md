@@ -34,13 +34,15 @@ Exit: tests green; on the restored snapshot, the newest run of each company give
 
 ## Files to change
 
-`domains/evaluation/run_ranges.py`, `domains/analysis/coded.py`, `tests/evaluation/test_run_ranges.py`, this doc, `docs/versions.md`, `docs/build-plan.md` (none: backlog items have no row), `docs/team-sync.md`.
+`domains/evaluation/run_ranges.py`, `domains/analysis/coded.py`, `tests/evaluation/test_run_ranges_846.py` (new), `tests/evaluation/test_golden_plain.py` (fixture only), this doc, `docs/versions.md`, `docs/build-plan.md` (none: backlog items have no row), `docs/team-sync.md`.
 
 ## Product impact
 
 Serves Q5 (how sure is this forecast; the "Hoy" line of the brief, product lead) in `docs/product/brief.md`: the answer screen's range notes gain one code. Adds `choices_differ` (params `run_choices`, `n_origins`, `differs[]` of `{name, run, origins: [{value, n}]}`) to `RunRanges.notes`; nothing renamed or removed. The app needs one Spanish sentence for it; choice names and values are engine ids (`erp_first_year`, `value_driver_ronic_wacc`) the app translates them (the closed set is in Step 1); `None` means only "no registrada". No stored run today should carry it.
 
 ## Design review
+
+PR review (dec.13.2026): gatekeeper GO; the golden fixture change judged a fix, not a weakening (no file regenerated, no assertion relaxed).
 
 dec.13.2026: explainer, analyst, professor, and the product lead on *Product impact*. Professor GO; analyst NO-GO on one blocker, fixed; product lead: accept with two changes, both made.
 
