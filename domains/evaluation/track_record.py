@@ -322,6 +322,22 @@ def record_code_versions(conn: sqlite3.Connection, ticker: str, on: date) -> lis
     return RN.code_versions_of(conn, ids)
 
 
+def pooled_code_versions(
+    conn: sqlite3.Connection, pairs: list[R.ErrorPair], rows: list[Row]
+) -> list[str]:
+    """The code versions of every company's origins whose misses could build the ranges the
+    record shows (backlog #852): the pairs filed by the newest shown range's date (a range dated
+    d reads the pairs filed by d, `ranges.known`). Read off the shown ranges, not the origins
+    behind the rows: a group's later repeats and warm-up origins draw no range. An upper bound
+    across horizons and pools, as `run_ranges.known_origin_ids`; [] when no range is shown."""
+    made = [h.made_on for r in rows for item in r.items.values() for h in item.ranges.values()
+            if h.made_on is not None]  # fmt: skip
+    if not made:
+        return []
+    latest = max(made)
+    return RN.code_versions(conn, [p for p in pairs if p.filed_at <= latest])
+
+
 def history(conn: sqlite3.Connection, run_id: str) -> dict[str, dict[tuple[int, int], float]]:
     """The run's own history rows per item, keyed by (fiscal year, quarter): what it knew."""
     return _history(conn, run_id)[0]
@@ -771,9 +787,17 @@ def track_record(
         )))  # fmt: skip
     versions = record_code_versions(conn, ticker, as_of)
     if len(versions) > 1:
+        pooled = pooled_code_versions(conn, pairs, rows)
+        text = ("the company's past forecasts behind these rows were made with more than one "
+                f"code version: {', '.join(versions)}")  # fmt: skip
+        if pooled:
+            text += ("; their pooled ranges were built from every company's past misses, made "
+                     f"with {', '.join(pooled)}")  # fmt: skip
         notes.append(Coded(
-            "code_differs", {"origins_code_versions": versions},
-            f"the past forecasts were made with more than one code version: {', '.join(versions)}",
+            "code_differs",
+            {"origins_code_versions": versions, "scope": "company",
+             "pooled_code_versions": pooled},
+            text,
         ))  # fmt: skip
     failed = conn.execute(
         "SELECT as_of, reason FROM forecast_origins WHERE status = 'failed' AND ticker = ? "

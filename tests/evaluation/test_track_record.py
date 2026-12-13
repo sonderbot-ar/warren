@@ -143,7 +143,8 @@ def test_failed_origins_are_not_rows_but_are_noted(company):
     rec = tr(company)
     assert [r.n_origins for r in rec.rows] == [2]
     (diff,) = [n for n in rec.notes if n.code == "code_differs"]
-    assert diff.params == {"origins_code_versions": ["v1", "v2"]}
+    assert diff.params == {"origins_code_versions": ["v1", "v2"], "scope": "company",
+                           "pooled_code_versions": []}  # fmt: skip
     (failed,) = [n for n in rec.notes if n.code == "origins_failed"]
     assert failed.params["n"] == 1 and failed.params["reasons"] == ["no filing"]
 
@@ -165,7 +166,47 @@ def test_code_differs_reads_only_origins_behind_the_rows(company):
     assert "code_differs" not in [n.code for n in rec.notes]
     later = tr(company, date(2021, 8, 2))
     (diff,) = [n for n in later.notes if n.code == "code_differs"]
-    assert diff.params == {"origins_code_versions": ["v1", "v2", "v3"]}
+    assert diff.params == {"origins_code_versions": ["v1", "v2", "v3"], "scope": "company",
+                           "pooled_code_versions": []}  # no range shown  # fmt: skip
+
+
+def test_code_differs_names_the_versions_behind_the_shown_pooled_ranges(company):
+    # backlog #852: the shown range is the group's first scored origin's (2021-02-01); it read
+    # every company's misses filed by then (OTH's v-test and v-mid), not v-late's, filed after
+    # it though before the later repeat (2021-03-01) and the record's date
+    history(company, "OTH")
+    add_origin(company, "OTH", date(2020, 12, 1), [q(1, "HOTH_mid", date(2021, 1, 15))],
+               version="v-mid")  # fmt: skip
+    add_origin(company, "OTH", date(2020, 12, 2), [q(1, "HOTH_late", date(2021, 2, 15))],
+               version="v-late")  # fmt: skip
+    origin(company, date(2021, 2, 1), [q(1, "FY2021Q1")], version="v1")
+    origin(company, date(2021, 3, 1), [q(1, "FY2021Q1")], version="v2")
+    rec = tr(company)
+    (row,) = rec.rows
+    assert row.items["revenue"].ranges["pooled"].made_on == date(2021, 2, 1)
+    (diff,) = [n for n in rec.notes if n.code == "code_differs"]
+    assert diff.params == {"origins_code_versions": ["v1", "v2"], "scope": "company",
+                           "pooled_code_versions": ["v-mid", "v-test"]}  # fmt: skip
+    assert diff.text.startswith("the company's past forecasts behind these rows")
+    assert diff.text.endswith("every company's past misses, made with v-mid, v-test")
+
+
+def test_code_differs_lists_no_pooled_versions_when_every_row_is_warm_up(company):
+    history(company, "OTH")
+    origin(company, date(2020, 10, 1), [q(1, "FY2020Q3", date(2021, 1, 20))], version="v1")
+    origin(company, date(2020, 11, 1), [q(1, "FY2020Q3", date(2021, 1, 20))], version="v2")
+    (diff,) = [n for n in tr(company).notes if n.code == "code_differs"]
+    assert diff.params["pooled_code_versions"] == []
+    assert "pooled" not in diff.text
+
+
+def test_code_differs_still_waits_for_two_versions_among_the_companys_forecasts(company):
+    # firing is unchanged: other companies' versions alone do not raise it
+    history(company, "OTH")
+    add_origin(company, "OTH", date(2020, 12, 1), [q(1, "HOTH_mid", date(2021, 1, 15))],
+               version="v-mid")  # fmt: skip
+    origin(company, date(2021, 2, 1), [q(1, "FY2021Q1")], version="v1")
+    assert "code_differs" not in codes(tr(company).notes)
 
 
 # -- rows: the misses ---------------------------------------------------------------------------
