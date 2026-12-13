@@ -21,6 +21,7 @@ import pytest
 
 from domains.evaluation import run_ranges as RN
 from domains.evaluation import track_record as T
+from tests.evaluation.conftest import CHOICES
 from tests.evaluation.test_run_ranges import history
 from tests.evaluation.test_track_record import ASOF, N, origin, q
 from tests.evaluation.test_track_record_scaled import own_history
@@ -57,6 +58,15 @@ def golden_db(company):
         "INSERT INTO run_outputs (run_id, name, period, value) VALUES (?, ?, ?, ?)",
         [(RUN_ID, name, period, value) for name, period, value in outputs],
     )
+    # every real run stores the owner's choices (v0.5.1); with none, `choices_differ` would fire
+    # on "not recorded" (backlog #846), which is not what these files freeze
+    run_ids = [r[0] for r in company.execute("SELECT run_id FROM runs")]
+    company.executemany(
+        "INSERT INTO assumptions (run_id, name, period, value, source, method) "
+        "VALUES (?, ?, ?, ?, ?, ?)",
+        [(rid, a.name, a.period, a.value, a.source, a.method)
+         for rid in run_ids for a in (c.as_assumption() for c in CHOICES.values())],
+    )  # fmt: skip
     company.commit()
     return company
 
