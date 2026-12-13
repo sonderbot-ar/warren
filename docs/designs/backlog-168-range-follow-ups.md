@@ -1,6 +1,6 @@
 # Backlog #168: error-range follow-ups (per-quarter counts, what-if paths, a 100% record)
 
-Status: in progress (dec.13.2026). Branch `backlog-168-range-follow-ups`. From the design and PR review of #144 (PR #166, `docs/designs/backlog-144-run-ranges.md`).
+Status: built, PR open (dec.13.2026). Branch `backlog-168-range-follow-ups`. From the design and PR review of #144 (PR #166, `docs/designs/backlog-144-run-ranges.md`).
 
 ## Problem
 
@@ -37,7 +37,13 @@ Exit: tests green.
 Tests: a margin what-if child gets the note with the right periods and items; a revenue-growth child names both items; a risk-free what-if gets none; a baseline run gets none; `code_differs` ignores an origin dated after the run and still fires for one before.
 Exit: tests green; on the restored snapshot, `run_ranges` on a stored run of each company gives the same bands as `main`, and a margin and a risk-free what-if built on a real Walmart run show the note and no note (analyst S6: no what-if child is stored today).
 
-**Results** go below after Step 3: on the restored snapshot, which cells fire `all_or_none`, the per-horizon counts that differ most from the pooled share, and whether any stored what-if child gets the note.
+**Results** (dec.13.2026, snapshot of dec.10.2026, the newest run of each of the eight companies, `run_ranges` without options on this branch and on `main`):
+
+- **Bands:** identical on all eight runs (every quarter, every pool). Coverage cells: the same counts, shares, intervals, verdicts, `target_in_interval` and `differs_from_all`; only `by_horizon` and `bound` are added.
+- **`all_or_none` fires on four company cells,** all on the pooled range, all inside: Microsoft revenue (24 calendar quarters, bound 88–100%), Walmart revenue and EBIT (23, 88–100%), P&G revenue (24, 88–100%). Each is still "too wide", and 80% stays outside the bound, so with this many quarters a 100% record does rule out an 80% range, even counted the cautious way.
+- **Per quarter ahead** (pooled range, company cells): no cell hides a split. The widest spread is Apple revenue, 70% at quarter 2 against 93% at quarter 4 (pooled 82%); Exxon stays at 25–31% at every horizon, Caterpillar revenue 66–78%.
+- **What-if paths:** no what-if child is stored. On a copy of the database, a Walmart what-if with the margin one point lower (`WMT_2026-10-30_3`) gets `path_not_baseline` with EBIT in all four quarters; one with the risk-free rate +25 bp gets no note (terminal growth follows the rate, but its fade does not reach year 1).
+- One commit holds Steps 1–3: all three edit `coverage_cells` and `run_ranges` in the same lines.
 
 ## Design review
 

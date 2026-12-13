@@ -54,6 +54,32 @@ SIMULATION_NOTE_CODES = frozenset(
 # refusal without a code is text only. The app's text catalogue covers this set too.
 SIMULATION_REFUSAL_CODES = frozenset({"wacc_set_with_risk_premium_shock"})
 
+# Every code `run_ranges` can put in a note or a `missing` (backlog #168, product lead): the run's
+# notes, a band's and a coverage cell's (`domains.evaluation.run_ranges`, and the streak note from
+# `domains.evaluation.streak`). The app's text catalogue covers this set too.
+RANGE_NOTE_CODES = frozenset(
+    {
+        "all_or_none",
+        "baseline_only",
+        "basis_unchecked",
+        "beyond_horizon",
+        "code_differs",
+        "coverage_is_baseline",
+        "coverage_skipped",
+        "errors_stale",
+        "few_scored",
+        "forecast_streak",
+        "horizons_pooled",
+        "no_coverage_history",
+        "no_history",
+        "path_not_baseline",
+        "range_very_wide",
+        "scale_at_floor",
+        "scale_not_yet",
+        "shocked_plus_misses",
+    }
+)
+
 # Every code a refused range read can carry (backlog #495, `ranges.RangeError.code`): a stored
 # past miss marked ok that is empty or not finite means Warren's own store is damaged, not
 # anything the student asked. A refusal without a code is text only.

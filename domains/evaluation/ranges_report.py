@@ -77,6 +77,17 @@ def _interval(shares: np.ndarray) -> tuple[float, float]:
     return float(lo), float(hi)
 
 
+def all_or_none_bound(k: int, all_inside: bool) -> tuple[float, float]:
+    """The exact (Clopper–Pearson) 90% two-sided interval for a share when all k trials went
+    one way (backlog #168): [0.05^(1/k), 1] when every one is inside, [0, 1 − 0.05^(1/k)] when
+    none is. Used on calendar quarters, where the cluster bootstrap has nothing to resample;
+    the rule of three (1 − 3/k) is its large-k form (Hanley & Lippman-Hand 1983)."""
+    if k < 1:
+        raise ValueError("a bound needs at least one trial")
+    edge = 0.05 ** (1 / k)
+    return (edge, 1.0) if all_inside else (0.0, 1.0 - edge)
+
+
 def cluster_bootstrap(
     rows: list[dict], draws: int = BOOTSTRAP_DRAWS, seed: int = BOOTSTRAP_SEED
 ) -> tuple[float, float] | None:

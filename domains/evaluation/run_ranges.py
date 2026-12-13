@@ -23,6 +23,7 @@ from datetime import date
 
 import numpy as np
 
+from domains.analysis import dcf
 from domains.analysis import financial_math as fm
 from domains.analysis.dcf import YEARS
 from domains.analysis.montecarlo import (
@@ -61,7 +62,9 @@ class Band:
     ebit: dict | None
     revenue_vs_forecast: dict | None  # the band is forecast × (1 + x)
     ebit_vs_forecast: dict | None  # (band − EBIT forecast) / revenue forecast: margin points
-    basis_changes: int | None  # known misses that are a change of basis; None when unchecked
+    # known misses that are a change of basis, each counted once when its revenue or its EBIT is
+    # flagged (coverage cells count per item instead); None when unchecked
+    basis_changes: int | None
     method: str = METHOD
     missing: Coded | None = None
     notes: list[Coded] = field(default_factory=list)
@@ -113,6 +116,12 @@ class Cell:
     missing: Coded | None = None
     notes: list[Coded] = field(default_factory=list)
     n_fallback: int | None = None  # scaled cells: rows that are the pooled range (backlog #785)
+    # the same counts for each quarter ahead, 1–4, without an interval or verdict (backlog #168):
+    # {horizon, inside, below, above, n, n_quarters, share}
+    by_horizon: list[dict] | None = None
+    # a judged cell whose rows all fell inside or all outside: the exact 90% interval on its
+    # calendar quarters (`ranges_report.all_or_none_bound`), since the bootstrap gives [1, 1]
+    bound: list[float] | None = None
 
 
 @dataclass(frozen=True)
@@ -590,6 +599,32 @@ def scored_origin_rows(
     return out
 
 
+def per_horizon(rows: list[dict]) -> list[dict]:
+    """A cell's counts for each quarter ahead, 1 to MAX_HORIZON (backlog #168 item 1)."""
+    out = []
+    for h in range(1, MAX_HORIZON + 1):
+        rs = [r for r in rows if r["horizon"] == h]
+        c = cover(rs)
+        quarters = len({(r["ticker"], r["period"]) for r in RR.scored(rs)})
+        out.append({"horizon": h, "inside": c.inside, "below": c.below, "above": c.above,
+                    "n": c.n, "n_quarters": quarters, "share": c.share})  # fmt: skip
+    return out
+
+
+def _all_or_none(share: float, k: int, bound: tuple[float, float]) -> Coded:
+    inside = share == 1.0
+    side = "inside" if inside else "outside"
+    how = (f"could still be as low as {bound[0]:.0%}" if inside
+           else f"could still be as high as {bound[1]:.0%}")  # fmt: skip
+    return Coded(
+        "all_or_none",
+        {"side": side, "n_calendar_quarters": k, "low": bound[0], "high": bound[1]},
+        f"every one of the {k} calendar quarters fell {side} its range, so resampling them "
+        f"always gives {share:.0%}; counting each calendar quarter once and as independent, the "
+        f"share of calendar quarters {side} {how} (90% interval)",
+    )
+
+
 def verdict(share: float | None) -> str | None:
     if share is None:
         return None
@@ -639,10 +674,15 @@ def coverage_cells(
                     alls[item] = share
                 differs = None
                 judged = not missing and iv is not None
-                if scope == "company" and judged and alls.get(item) is not None:
-                    differs = not (iv[0] <= alls[item] <= iv[1])
-                changes = outside = None
                 notes = []
+                bound = None
+                if judged and share in (0.0, 1.0):  # the bootstrap has nothing to resample
+                    bound = RR.all_or_none_bound(clusters, share == 1.0)
+                    notes.append(_all_or_none(share, clusters, bound))
+                read = bound or iv
+                if scope == "company" and judged and alls.get(item) is not None:
+                    differs = not (read[0] <= alls[item] <= read[1])
+                changes = outside = None
                 if scope == "company" and flags is not None:
                     hit = [r for r in rs if (r["subject_id"], r["period"], item) in flags]
                     changes = len(hit)
@@ -653,9 +693,10 @@ def coverage_cells(
                     pool, scope, item, c.inside, c.below, c.above, c.n, quarters, clusters,
                     share, list(iv) if iv else None, TARGET, list(ACCEPTABLE),
                     None if missing else verdict(share),
-                    None if missing or iv is None else iv[0] <= TARGET <= iv[1],
+                    None if not judged else read[0] <= TARGET <= read[1],
                     differs, width[item], changes, outside, R.ROLLING_FROM, missing, notes,
                     sum(bool(r.get("fallback")) for r in rs) if pool == SCALED else None,
+                    per_horizon(rs), list(bound) if bound else None,
                 ))  # fmt: skip
     return cells
 
@@ -681,6 +722,47 @@ def simulation_samples(
         h: (lines[("revenue", p)], lines[("ebit", p)]) for h, p in enumerate(periods, start=1)
     }
     return n, samples
+
+
+def _path(rows: list) -> dict[str, tuple[float, float]]:
+    """Revenue and EBIT of the first MAX_HORIZON forecast quarters from a run's rows: revenue
+    from the seed and revenue growth (lag 4, as `dcf.compute`), EBIT as revenue × margin."""
+    index = dcf.index_rows(rows)
+    seed_periods, periods = dcf.forecast_periods(index)
+    quarters = periods[:MAX_HORIZON]
+    growth = [index["revenue_growth"][p] for p in periods[: dcf.QUARTERS]]
+    revenue = fm.compound([index[dcf.SEED][p] for p in seed_periods], growth, lag=4)
+    return {p: (revenue[i], revenue[i] * index["operating_margin"][p])
+            for i, p in enumerate(quarters)}  # fmt: skip
+
+
+def path_note(conn: sqlite3.Connection, run_id: str) -> Coded | None:
+    """`path_not_baseline` when `run_id` is a what-if whose revenue or EBIT in quarters 1–4
+    differs from its parent's (backlog #168 item 2), read from the rows behind both, so a parent
+    stored under older code is compared on today's arithmetic; None otherwise."""
+    run = conn.execute("SELECT parent_run_id FROM runs WHERE run_id = ?", (run_id,)).fetchone()
+    parent = run["parent_run_id"] if run is not None else None
+    if parent is None:
+        return None
+    grand = conn.execute("SELECT parent_run_id FROM runs WHERE run_id = ?", (parent,)).fetchone()
+    assert grand["parent_run_id"] is None, "a what-if of a what-if is refused (whatif.revalue)"
+    mine, theirs = _path(load_assumptions(conn, run_id)), _path(load_assumptions(conn, parent))
+    changed = []
+    for p, (rev, ebit) in mine.items():
+        items = [i for i, a, b in (("revenue", rev, theirs[p][0]), ("ebit", ebit, theirs[p][1]))
+                 if a != b]  # fmt: skip
+        if items:
+            changed.append({"period": p, "items": items})
+    if not changed:
+        return None
+    labels = ", ".join(c["period"] for c in changed)
+    return Coded(
+        "path_not_baseline",
+        {"parent_run_id": parent, "changed": changed},
+        f"this is a what-if of {parent} whose revenue or operating profit differs from the "
+        f"forecast built from data in {labels}; the range applies Warren's past misses to it, "
+        "but those misses measure the baseline's forecasts, not this path",
+    )
 
 
 def run_ranges(
@@ -746,8 +828,9 @@ def run_ranges(
     newest = max((p.filed_at for p in pairs), default=None)
     if newest is not None and on > newest:
         notes.append(_stale(on, newest))
-    versions = sorted({r[0] for r in conn.execute(
-        "SELECT DISTINCT code_version FROM forecast_origins WHERE status = 'ok'")})  # fmt: skip
+    versions = sorted({r[0] for r in conn.execute(  # only origins whose misses the run can use
+        "SELECT DISTINCT code_version FROM forecast_origins WHERE status = 'ok' AND as_of < ?",
+        (on.isoformat(),))})  # fmt: skip
     if versions and run["code_version"] not in versions:
         notes.append(Coded(
             "code_differs",
@@ -755,6 +838,9 @@ def run_ranges(
             f"the run was made with code {run['code_version']}; the past misses are those of the "
             f"baseline built with {', '.join(versions)}",
         ))  # fmt: skip
+    path = path_note(conn, run_id)
+    if path is not None:
+        notes.append(path)
     notes += streak_notes
     return RunRanges(
         run_id, ticker, on, _currency(conn), basis, sim_id, n, R.pairs_sha256(known),
@@ -808,12 +894,19 @@ def render(r: RunRanges) -> str:
         line = (f"- {c.pool} range, {c.item}, {who}: {_p(c.share)} inside ({c.inside} of {c.n} "
                 f"rows, {c.n_quarters} quarters; {c.below} below, {c.above} above), 90% interval "
                 f"{iv}, {c.missing.code if c.missing else c.verdict}")  # fmt: skip
+        if c.bound:
+            side = "inside" if c.share else "outside"
+            line += (f" (all {c.n_clusters} calendar quarters {side}: exact "
+                     f"{_p(c.bound[0])}–{_p(c.bound[1])})")  # fmt: skip
         if c.n_fallback:
             line += f"; {c.n_fallback} rows are the pooled range (no scale yet)"
         if c.basis_changes:
             line += (f"; {c.basis_changes} rows are changes of basis "
                      f"({c.basis_changes_outside} outside)")  # fmt: skip
         out.append(line)
+        if c.by_horizon:
+            out.append("  by quarter ahead (inside of rows): " + ", ".join(
+                f"q{h['horizon']} {h['inside']}/{h['n']}" for h in c.by_horizon))  # fmt: skip
     for q in r.quarters:
         for b in q.bands:
             for n in b.notes:

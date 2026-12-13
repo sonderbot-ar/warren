@@ -454,7 +454,46 @@
      "text": "changes of reporting basis are counted for TST only; other companies' misses may include some, scored as misses (backlog #162)"
     }
    ],
-   "n_fallback": null
+   "n_fallback": null,
+   "by_horizon": [
+    {
+     "horizon": 1,
+     "inside": 2,
+     "below": 1,
+     "above": 0,
+     "n": 3,
+     "n_quarters": 2,
+     "share": 0.6666666666666666
+    },
+    {
+     "horizon": 2,
+     "inside": 0,
+     "below": 0,
+     "above": 1,
+     "n": 1,
+     "n_quarters": 1,
+     "share": 0.0
+    },
+    {
+     "horizon": 3,
+     "inside": 0,
+     "below": 0,
+     "above": 0,
+     "n": 0,
+     "n_quarters": 0,
+     "share": null
+    },
+    {
+     "horizon": 4,
+     "inside": 0,
+     "below": 0,
+     "above": 0,
+     "n": 0,
+     "n_quarters": 0,
+     "share": null
+    }
+   ],
+   "bound": null
   },
   {
    "pool": "pooled",
@@ -501,7 +540,46 @@
      "text": "changes of reporting basis are counted for TST only; other companies' misses may include some, scored as misses (backlog #162)"
     }
    ],
-   "n_fallback": null
+   "n_fallback": null,
+   "by_horizon": [
+    {
+     "horizon": 1,
+     "inside": 2,
+     "below": 1,
+     "above": 0,
+     "n": 3,
+     "n_quarters": 2,
+     "share": 0.6666666666666666
+    },
+    {
+     "horizon": 2,
+     "inside": 1,
+     "below": 0,
+     "above": 0,
+     "n": 1,
+     "n_quarters": 1,
+     "share": 1.0
+    },
+    {
+     "horizon": 3,
+     "inside": 0,
+     "below": 0,
+     "above": 0,
+     "n": 0,
+     "n_quarters": 0,
+     "share": null
+    },
+    {
+     "horizon": 4,
+     "inside": 0,
+     "below": 0,
+     "above": 0,
+     "n": 0,
+     "n_quarters": 0,
+     "share": null
+    }
+   ],
+   "bound": null
   },
   {
    "pool": "pooled",
@@ -540,7 +618,46 @@
     "text": "only 3 past quarters to check the range on, fewer than 12: the share means little"
    },
    "notes": [],
-   "n_fallback": null
+   "n_fallback": null,
+   "by_horizon": [
+    {
+     "horizon": 1,
+     "inside": 2,
+     "below": 1,
+     "above": 0,
+     "n": 3,
+     "n_quarters": 2,
+     "share": 0.6666666666666666
+    },
+    {
+     "horizon": 2,
+     "inside": 0,
+     "below": 0,
+     "above": 1,
+     "n": 1,
+     "n_quarters": 1,
+     "share": 0.0
+    },
+    {
+     "horizon": 3,
+     "inside": 0,
+     "below": 0,
+     "above": 0,
+     "n": 0,
+     "n_quarters": 0,
+     "share": null
+    },
+    {
+     "horizon": 4,
+     "inside": 0,
+     "below": 0,
+     "above": 0,
+     "n": 0,
+     "n_quarters": 0,
+     "share": null
+    }
+   ],
+   "bound": null
   },
   {
    "pool": "pooled",
@@ -579,7 +696,46 @@
     "text": "only 3 past quarters to check the range on, fewer than 12: the share means little"
    },
    "notes": [],
-   "n_fallback": null
+   "n_fallback": null,
+   "by_horizon": [
+    {
+     "horizon": 1,
+     "inside": 2,
+     "below": 1,
+     "above": 0,
+     "n": 3,
+     "n_quarters": 2,
+     "share": 0.6666666666666666
+    },
+    {
+     "horizon": 2,
+     "inside": 1,
+     "below": 0,
+     "above": 0,
+     "n": 1,
+     "n_quarters": 1,
+     "share": 1.0
+    },
+    {
+     "horizon": 3,
+     "inside": 0,
+     "below": 0,
+     "above": 0,
+     "n": 0,
+     "n_quarters": 0,
+     "share": null
+    },
+    {
+     "horizon": 4,
+     "inside": 0,
+     "below": 0,
+     "above": 0,
+     "n": 0,
+     "n_quarters": 0,
+     "share": null
+    }
+   ],
+   "bound": null
   },
   {
    "pool": "own",
@@ -626,7 +782,46 @@
      "text": "changes of reporting basis are counted for TST only; other companies' misses may include some, scored as misses (backlog #162)"
     }
    ],
-   "n_fallback": null
+   "n_fallback": null,
+   "by_horizon": [
+    {
+     "horizon": 1,
+     "inside": 2,
+     "below": 1,
+     "above": 0,
+     "n": 3,
+     "n_quarters": 2,
+     "share": 0.6666666666666666
+    },
+    {
+     "horizon": 2,
+     "inside": 0,
+     "below": 0,
+     "above": 0,
+     "n": 0,
+     "n_quarters": 0,
+     "share": null
+    },
+    {
+     "horizon": 3,
+     "inside": 0,
+     "below": 0,
+     "above": 0,
+     "n": 0,
+     "n_quarters": 0,
+     "share": null
+    },
+    {
+     "horizon": 4,
+     "inside": 0,
+     "below": 0,
+     "above": 0,
+     "n": 0,
+     "n_quarters": 0,
+     "share": null
+    }
+   ],
+   "bound": null
   },
   {
    "pool": "own",
@@ -673,7 +868,46 @@
      "text": "changes of reporting basis are counted for TST only; other companies' misses may include some, scored as misses (backlog #162)"
     }
    ],
-   "n_fallback": null
+   "n_fallback": null,
+   "by_horizon": [
+    {
+     "horizon": 1,
+     "inside": 2,
+     "below": 1,
+     "above": 0,
+     "n": 3,
+     "n_quarters": 2,
+     "share": 0.6666666666666666
+    },
+    {
+     "horizon": 2,
+     "inside": 0,
+     "below": 0,
+     "above": 0,
+     "n": 0,
+     "n_quarters": 0,
+     "share": null
+    },
+    {
+     "horizon": 3,
+     "inside": 0,
+     "below": 0,
+     "above": 0,
+     "n": 0,
+     "n_quarters": 0,
+     "share": null
+    },
+    {
+     "horizon": 4,
+     "inside": 0,
+     "below": 0,
+     "above": 0,
+     "n": 0,
+     "n_quarters": 0,
+     "share": null
+    }
+   ],
+   "bound": null
   },
   {
    "pool": "own",
@@ -712,7 +946,46 @@
     "text": "only 2 past quarters to check the range on, fewer than 12: the share means little"
    },
    "notes": [],
-   "n_fallback": null
+   "n_fallback": null,
+   "by_horizon": [
+    {
+     "horizon": 1,
+     "inside": 2,
+     "below": 1,
+     "above": 0,
+     "n": 3,
+     "n_quarters": 2,
+     "share": 0.6666666666666666
+    },
+    {
+     "horizon": 2,
+     "inside": 0,
+     "below": 0,
+     "above": 0,
+     "n": 0,
+     "n_quarters": 0,
+     "share": null
+    },
+    {
+     "horizon": 3,
+     "inside": 0,
+     "below": 0,
+     "above": 0,
+     "n": 0,
+     "n_quarters": 0,
+     "share": null
+    },
+    {
+     "horizon": 4,
+     "inside": 0,
+     "below": 0,
+     "above": 0,
+     "n": 0,
+     "n_quarters": 0,
+     "share": null
+    }
+   ],
+   "bound": null
   },
   {
    "pool": "own",
@@ -751,7 +1024,46 @@
     "text": "only 2 past quarters to check the range on, fewer than 12: the share means little"
    },
    "notes": [],
-   "n_fallback": null
+   "n_fallback": null,
+   "by_horizon": [
+    {
+     "horizon": 1,
+     "inside": 2,
+     "below": 1,
+     "above": 0,
+     "n": 3,
+     "n_quarters": 2,
+     "share": 0.6666666666666666
+    },
+    {
+     "horizon": 2,
+     "inside": 0,
+     "below": 0,
+     "above": 0,
+     "n": 0,
+     "n_quarters": 0,
+     "share": null
+    },
+    {
+     "horizon": 3,
+     "inside": 0,
+     "below": 0,
+     "above": 0,
+     "n": 0,
+     "n_quarters": 0,
+     "share": null
+    },
+    {
+     "horizon": 4,
+     "inside": 0,
+     "below": 0,
+     "above": 0,
+     "n": 0,
+     "n_quarters": 0,
+     "share": null
+    }
+   ],
+   "bound": null
   }
  ],
  "notes": [
