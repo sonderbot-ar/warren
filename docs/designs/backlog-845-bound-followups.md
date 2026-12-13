@@ -1,6 +1,6 @@
 # Backlog #845: a miss never reads surer than no miss, a cautious count, and the track record's cells
 
-Status: built, PR open (dec.13.2026). Branch `backlog-845-bound-followups`. From the #168 design review (PR #844, `docs/designs/backlog-168-range-follow-ups.md`): the professor (dependence), the analyst (S1, one miss looking surer than none) and the gatekeeper (`track_record`'s cells).
+Status: merged (dec.13.2026) as v0.10.140, PR #860 (merge `b94f428`). Branch `backlog-845-bound-followups`. From the #168 design review (PR #844, `docs/designs/backlog-168-range-follow-ups.md`): the professor (dependence), the analyst (S1, one miss looking surer than none) and the gatekeeper (`track_record`'s cells).
 
 ## Problem
 
@@ -80,3 +80,5 @@ Serves brief Q5 (the forecast and how often its range held). Added: the note `su
 - **Analyst**, NO-GO on the first draft. Blocker 1 (the inversion moves to one off against two): accepted; the floor on the bootstrap's low end holds for any count off. Blocker 2 (the formula): fixed. Idea 3 (two estimands): gone with the rewrite. Idea 4 (the cautious figure alarms): the note carries a yes or no. Idea 5 (Kupiec, Christoffersen, Basel): under Alternatives. Idea 6 (a table of edge cells): Step 4.
 - **Analyst re-review**, GO: blocker 1 resolved (Coca-Cola's one-off scaled revenue now reads 86.7% against Walmart's two-off 83.5%; no cutoff on the count, so the inversion cannot move). Ideas taken: a property test that one more quarter off never raises the read low end (`test_one_more_quarter_off_never_raises_the_read_low_end`); the note says the other end is still the resampled one; Step 4 checks k on the firing cells (unchanged).
 - **Professor**, accept. Idea 1 (wording on dependence): taken, "a cautious sensitivity". Idea 2 (split the sentence, say the low end is a 95% one-sided limit): taken in Step 1 and in the notes. Idea 3 (estimand): moot with the rewrite. Idea 4 (keep `target_in_blocks` informational): it feeds no other field. Idea 5 (cite Clopper–Pearson and Künsch in docstrings): taken.
+- **Product lead:** not run before the merge; the *Product impact* section went to the front-end team as issue #861.
+- **Gatekeeper**, GO on PR #860 (4,153 passed, 10 skipped; ruff clean; CI green; the two changed tests stricter; the golden file only gains `"bound": null`). Ideas filed as #862 (keyword arguments for `RangeCell`, pin `edge.k` to `n_clusters`, a Kupiec and Christoffersen frame) and #861 (front-end).
