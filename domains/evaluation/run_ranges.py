@@ -16,6 +16,7 @@ docs/designs/backlog-785-scaled-on-runs.md, docs/designs/backlog-785-streak.md (
 """
 
 import json
+import math
 import sqlite3
 import threading
 from dataclasses import asdict, dataclass, field, replace
@@ -612,18 +613,42 @@ def per_horizon(rows: list[dict]) -> list[dict]:
     return out
 
 
-def _all_or_none(share: float, k: int, bound: tuple[float, float]) -> Coded:
-    inside = share == 1.0
-    side = "inside" if inside else "outside"
-    how = (f"could still be as low as {bound[0]:.0%}" if inside
-           else f"could still be as high as {bound[1]:.0%}")  # fmt: skip
+def edge_note(e: RR.EdgeRead) -> Coded:
+    """The note of a cell read at the edge (backlog #168, #845): `all_or_none` or
+    `surer_than_perfect`. Shared by `run_ranges` and `track_record`."""
+    inside = e.side == "inside"
+    k = e.k
+    if e.reason == "all_or_none":
+        share = 1.0 if inside else 0.0
+        how = (f"could still be as low as {e.read[0]:.0%}" if inside
+               else f"could still be as high as {e.read[1]:.0%}")  # fmt: skip
+        blocks = RR.blocks_bound(k, e.side)
+        n_blocks = math.ceil(k / RR.BLOCK)
+        in_blocks = blocks[0] <= TARGET <= blocks[1]
+        verdict = "is not ruled out" if in_blocks else "is still ruled out"
+        return Coded(
+            "all_or_none",
+            {"side": e.side, "n_calendar_quarters": k, "low": e.read[0], "high": e.read[1],
+             "n_blocks": n_blocks, "target_in_blocks": in_blocks},
+            f"every one of the {k} calendar quarters fell {e.side} its range, so resampling them "
+            f"always gives {share:.0%}; counting each calendar quarter once and as independent, "
+            f"the share of calendar quarters {e.side} {how} (90% interval); counted more "
+            f"cautiously, with every four neighbouring quarters as one since one forecast covers "
+            f"four ({n_blocks} trials), an {TARGET:.0%} range {verdict}",
+        )  # fmt: skip
+    end = "perfect_low" if inside else "perfect_high"
+    edge = e.perfect[0] if inside else e.perfect[1]
+    other = "outside" if inside else "inside"
+    word = "at least" if inside else "at most"
+    which = "low" if inside else "high"
     return Coded(
-        "all_or_none",
-        {"side": side, "n_calendar_quarters": k, "low": bound[0], "high": bound[1]},
-        f"every one of the {k} calendar quarters fell {side} its range, so resampling them "
-        f"always gives {share:.0%}; counting each calendar quarter once and as independent, the "
-        f"share of calendar quarters {side} {how} (90% interval)",
-    )
+        "surer_than_perfect",
+        {"side": e.side, "n_calendar_quarters": k, end: edge, "low": e.read[0],
+         "high": e.read[1]},
+        f"resampling the {k} calendar quarters read surer than a record with no quarter "
+        f"{other} its range could be ({word} {edge:.0%}, 90% interval), so the {which} end is "
+        f"read as {edge:.0%}; the other end is still the resampled one",
+    )  # fmt: skip
 
 
 def verdict(share: float | None) -> str | None:
@@ -677,9 +702,10 @@ def coverage_cells(
                 judged = not missing and iv is not None
                 notes = []
                 bound = None
-                if judged and share in (0.0, 1.0):  # the bootstrap has nothing to resample
-                    bound = RR.all_or_none_bound(clusters, share == 1.0)
-                    notes.append(_all_or_none(share, clusters, bound))
+                edge = RR.edge_read(rs, iv) if judged else None
+                if edge is not None:  # the bootstrap fails at the edge (#168, #845)
+                    bound = edge.read
+                    notes.append(edge_note(edge))
                 read = bound or iv
                 if scope == "company" and judged and alls.get(item) is not None:
                     differs = not (read[0] <= alls[item] <= read[1])
