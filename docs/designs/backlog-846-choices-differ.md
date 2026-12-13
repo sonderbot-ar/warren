@@ -1,6 +1,6 @@
 # Backlog #846: say when a run's method choices differ from the past forecasts'
 
-Status: PR open (dec.13.2026). Branch `backlog-846-choices-differ`. From the #168 design review (PR #844, analyst S5).
+Status: merged (dec.13.2026) as v0.10.137, PR #850 (merge `5ce9868`). Branch `backlog-846-choices-differ`. From the #168 design review (PR #844, analyst S5).
 
 ## Problem
 
