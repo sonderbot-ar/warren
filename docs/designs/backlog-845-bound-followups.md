@@ -1,6 +1,6 @@
 # Backlog #845: a miss never reads surer than no miss, a cautious count, and the track record's cells
 
-Status: in design (dec.13.2026). Branch `backlog-845-bound-followups`. From the #168 design review (PR #844, `docs/designs/backlog-168-range-follow-ups.md`): the professor (dependence), the analyst (S1, one miss looking surer than none) and the gatekeeper (`track_record`'s cells).
+Status: built, PR open (dec.13.2026). Branch `backlog-845-bound-followups`. From the #168 design review (PR #844, `docs/designs/backlog-168-range-follow-ups.md`): the professor (dependence), the analyst (S1, one miss looking surer than none) and the gatekeeper (`track_record`'s cells).
 
 ## Problem
 
@@ -39,6 +39,26 @@ Tests (`tests/evaluation/test_track_record_845.py`): a judged all-inside cell ge
 
 **Step 4. Results on the snapshot.** Restore `warren-20261210T104556Z` (`CLAUDE.md`, "Data on cloud runs") and check runs reproduce. For the eight companies' newest runs (`run_ranges`) and their track records on the newest month, a table of every cell that gains or changes `bound`: company, pool, item, k, quarters off, row share, bootstrap interval, the read interval, `target_in_interval` before and after, `target_in_blocks`. Exit: the table below; `python -m domains.analysis reproduce --all` passes.
 
+## Results
+
+dec.13.2026, snapshot `warren-20261210T104556Z` (schema 27), the newest run of each of the eight companies (`run_ranges` with the scaled range) and each company's track record on the default date (`track_record`, scaled on). Script kept outside the repo; it reads the database read-only.
+
+**`run_ranges`, company cells read at the edge (7 of the eight runs' cells):**
+
+| Run | Pool | Item | k | Row share | Resampled | Read | Reason | 80% inside, before / after | Blocks of four: 80% inside |
+|---|---|---|---|---|---|---|---|---|---|
+| MSFT 2026-10-30 | pooled | revenue | 24 | 100% | 100–100% | 88.3–100% | all or none | no / no | yes |
+| PG 2026-10-30 | pooled | revenue | 24 | 100% | 100–100% | 88.3–100% | all or none | no / no | yes |
+| WMT 2026-10-30 | pooled | revenue | 23 | 100% | 100–100% | 87.8–100% | all or none | no / no | yes |
+| WMT 2026-10-30 | pooled | EBIT | 23 | 100% | 100–100% | 87.8–100% | all or none | no / no | yes |
+| CAT 2026-10-30 | pooled | EBIT | 23 | 99.6% | 98.9–100% | 87.8–100% | surer than perfect | no / no | – |
+| MSFT 2026-10-30 | pooled | EBIT | 24 | 94.3% | 88.8–98.5% | 88.3–98.5% | surer than perfect | no / no | – |
+| MSFT 2026-10-30 | scaled | EBIT | 24 | 96.6% | 92.9–99.3% | 88.3–99.3% | surer than perfect | no / no | – |
+
+The four all-or-none cells and their k are the ones #168 reported (same bounds). Three cells with misses read surer than a perfect record before; Caterpillar's EBIT (one miss, resampled low 98.9%) is the S1 case on real data. No `target_in_interval` flips: every read low end stays above 80%. Counted the cautious way (blocks of four), 80% is not ruled out on any of the four all-or-none cells.
+
+**`track_record`:** 28 range cells gain `bound`, on Caterpillar, Coca-Cola (scaled revenue, quarter 1), Microsoft, P&G and Walmart: 27 all inside (k = 20–24, read lows 86.1–88.3%, so their note is now `all_or_none` instead of `all_inside`), and one surer than perfect (Microsoft scaled EBIT, all horizons, 94.4%, resampled 89.2–98.9%, read 88.3–98.9%). No `target_in_interval` flips (before, every one was False against [1, 1] or a resampled low above 80%; after, every read low is above 80%).
+
 ## Alternatives considered
 
 - **An exact bound on whole quarters when one quarter is off** (the first draft). It bounds a different quantity (the share of quarters with every forecast inside, below the row share shown), and with a cut at one quarter off it moved the inversion to one off against two off (analyst blocker 1, Walmart and Coca-Cola's scaled cells). Replaced by the floor on the row-share interval.
@@ -58,4 +78,5 @@ Serves brief Q5 (the forecast and how often its range held). Added: the note `su
 
 - **Explainer.** B1 (the omission formula): fixed, (1 − 1/k)^k. B2 (two definitions of k): Step 1 names the scored clusters and Step 4 checks it on the snapshot. B3 (the bound reaches beyond the edge): the rule now changes a cell only where the bootstrap reads surer than a perfect record. Ideas I1–I11 answered by the rewrite (one rule for any count off; the outside side written; the branch of the clause named; one public note builder; the judged state passed to `_many_inside`; the snapshot named).
 - **Analyst**, NO-GO on the first draft. Blocker 1 (the inversion moves to one off against two): accepted; the floor on the bootstrap's low end holds for any count off. Blocker 2 (the formula): fixed. Idea 3 (two estimands): gone with the rewrite. Idea 4 (the cautious figure alarms): the note carries a yes or no. Idea 5 (Kupiec, Christoffersen, Basel): under Alternatives. Idea 6 (a table of edge cells): Step 4.
+- **Analyst re-review**, GO: blocker 1 resolved (Coca-Cola's one-off scaled revenue now reads 86.7% against Walmart's two-off 83.5%; no cutoff on the count, so the inversion cannot move). Ideas taken: a property test that one more quarter off never raises the read low end (`test_one_more_quarter_off_never_raises_the_read_low_end`); the note says the other end is still the resampled one; Step 4 checks k on the firing cells (unchanged).
 - **Professor**, accept. Idea 1 (wording on dependence): taken, "a cautious sensitivity". Idea 2 (split the sentence, say the low end is a 95% one-sided limit): taken in Step 1 and in the notes. Idea 3 (estimand): moot with the rewrite. Idea 4 (keep `target_in_blocks` informational): it feeds no other field. Idea 5 (cite Clopper–Pearson and Künsch in docstrings): taken.
