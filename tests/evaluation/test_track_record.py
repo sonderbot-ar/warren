@@ -166,8 +166,8 @@ def test_code_differs_reads_only_origins_behind_the_rows(company):
     assert "code_differs" not in [n.code for n in rec.notes]
     later = tr(company, date(2021, 8, 2))
     (diff,) = [n for n in later.notes if n.code == "code_differs"]
-    assert diff.params["origins_code_versions"] == ["v1", "v2", "v3"]
-    assert diff.params["scope"] == "company"
+    assert diff.params == {"origins_code_versions": ["v1", "v2", "v3"], "scope": "company",
+                           "pooled_code_versions": []}  # no miss filed by any shown range  # fmt: skip
 
 
 def test_code_differs_names_the_versions_behind_the_shown_pooled_ranges(company):
