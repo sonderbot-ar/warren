@@ -78,6 +78,7 @@ RANGE_NOTE_CODES = frozenset(
         "scale_at_floor",
         "scale_not_yet",
         "shocked_plus_misses",
+        "surer_than_perfect",
     }
 )
 

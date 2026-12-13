@@ -8,6 +8,7 @@ import pytest
 
 from domains.evaluation import hindsight
 from domains.evaluation import ranges as R
+from domains.evaluation import ranges_report as RR
 from domains.evaluation import run_ranges as RN
 from domains.evaluation import track_record as T
 from domains.evaluation.harness import EvaluationError, label, parse_label, score
@@ -501,12 +502,14 @@ def test_a_cell_with_12_distinct_quarters_is_judged_and_11_is_few_scored(company
     c = summary(tr(company), "revenue", 1).ranges["pooled"]
     assert (c.n_rows, c.n_quarters) == (12, 12) and c.missing is None
     assert c.share == 1.0 and c.verdict == "too_wide" and c.interval is not None
-    assert codes(c.notes) == ["all_inside"]
+    # judged and all inside: read by the perfect bound (backlog #845), no longer `all_inside`
+    assert codes(c.notes) == ["all_or_none"] and c.bound == list(RR.all_or_none_bound(12, True))
     company.execute("DELETE FROM baseline_errors WHERE origin_id = 'TST_2021-02-12'")
     company.execute("DELETE FROM forecast_origins WHERE origin_id = 'TST_2021-02-12'")
     company.commit()
     c = summary(tr(company), "revenue", 1).ranges["pooled"]
     assert c.n_quarters == 11 and c.missing.code == "few_scored" and c.verdict is None
+    assert codes(c.notes) == ["all_inside"] and c.bound is None
 
 
 def test_one_quarter_at_two_horizons_is_two_rows_and_one_quarter(company):
