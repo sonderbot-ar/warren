@@ -6,13 +6,17 @@
     python -m domains.llm check-headlines
     python -m domains.llm stability
     python -m domains.llm report
+    python -m domains.llm cluster-sample --seed 20261214
+    python -m domains.llm cluster-report
 
 `classify`, `propose` and `check-headlines` call the model (key in WARREN_ANTHROPIC_API_KEY, or
 ANTHROPIC_API_KEY locally) and stop cleanly when the batch has used `--max-tokens-total`. With
 `--dry-run` they call nothing: they render every prompt on a throwaway copy of the database and
 print calls and estimated tokens per node.
 `review --auto` records every proposal as auto-approved (eval cases: a person today knows what
-happened next). The report goes to data/reports/llm/.
+happened next). The report goes to data/reports/llm/. `cluster-sample` draws pairs from the events
+the AI reads, to count stories the news grouping merged or split wrongly; `cluster-report` scores
+their labels (backlog #859).
 """
 
 import argparse
@@ -26,7 +30,7 @@ from pathlib import Path
 
 from domains.analysis.runs import run_baseline
 from domains.cases.library import CASES_PATH, Case, load_cases
-from domains.llm import calls, extract, headlines, propose, report, review
+from domains.llm import calls, cluster_check, extract, headlines, propose, report, review
 from domains.llm.client import AnthropicClient, LLMError, Reply
 from domains.news.matching import load_aliases, load_headline_rule
 from domains.news.report import read_sample
@@ -232,6 +236,23 @@ def cmd_report(args) -> int:
     return 0
 
 
+def cmd_cluster_sample(args) -> int:
+    with get_db_connection() as conn:
+        apply_migrations(conn)
+        aliases = load_aliases(conn)
+        rows, counts = cluster_check.population(conn, aliases, load_headline_rule(conn, aliases))
+    picked, pool = cluster_check.draw(rows, args.seed, skip=cluster_check.drawn())
+    cluster_check.append_draw(picked, pool)
+    print(", ".join(f"{k} {v}" for k, v in sorted(counts.items())))
+    print(f"draw {args.seed}: {len(picked)} rows added to {cluster_check.SAMPLE_PATH.name}")
+    return 0
+
+
+def cmd_cluster_report(args) -> int:
+    print(cluster_check.write_report(REPORTS_DIR / "llm" / "cluster_check.md"))
+    return 0
+
+
 def build_parser() -> argparse.ArgumentParser:
     """The whole command line, built without parsing anything (tests read it, #744)."""
     parser = argparse.ArgumentParser(prog="python -m domains.llm")
@@ -257,6 +278,8 @@ def build_parser() -> argparse.ArgumentParser:
     calling(sub.add_parser("check-headlines"))
     calling(sub.add_parser("stability"))
     sub.add_parser("report")
+    sub.add_parser("cluster-sample").add_argument("--seed", type=int, required=True)
+    sub.add_parser("cluster-report")
     return parser
 
 
@@ -264,7 +287,8 @@ def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
     commands = {"classify": cmd_classify, "propose": cmd_propose, "review": cmd_review,
                 "check-headlines": cmd_check_headlines, "stability": cmd_stability,
-                "report": cmd_report}  # fmt: skip
+                "report": cmd_report, "cluster-sample": cmd_cluster_sample,
+                "cluster-report": cmd_cluster_report}  # fmt: skip
     return commands[args.command](args)
 
 

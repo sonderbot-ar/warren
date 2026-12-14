@@ -43,6 +43,7 @@ def test_themes_join_only_with_some_title_overlap():
     b = item(2, "Dollar strength hits forecast for software earnings", hours=1)  # Jaccard 2/9
     events = cluster.cluster([a, b], WORDS)
     assert len(events) == 1 and events[0].joined_by_themes == 1
+    assert events[0].themed == {events[0].items[1].article_id}  # the joining article (#859)
     c = item(3, "Software earnings season begins", hours=1, themes=set())
     assert len(cluster.cluster([a, c], WORDS)) == 2
 
@@ -164,6 +165,7 @@ def scan_every_event(items, words, params=cluster.PARAMS):
             events.append(best)
         elif by_themes:
             best.joined_by_themes += 1
+            best.themed.add(item.article_id)
         best.items.append(item)
         if len(best.items) <= cluster.SEED_ARTICLES:
             best.tokens |= mine
@@ -188,4 +190,7 @@ def test_the_word_index_gives_exactly_the_events_of_a_full_scan():
         [i.article_id for i in e.items] for e in slow
     ]
     assert [e.joined_by_themes for e in fast] == [e.joined_by_themes for e in slow]
+    assert [e.themed for e in fast] == [e.themed for e in slow]
+    assert all(len(e.themed) == e.joined_by_themes for e in fast)
+    assert sum(e.joined_by_themes for e in fast) > 0  # the theme branch is exercised
     assert len(fast) < len(items)  # some joins happened, so the test exercises them
