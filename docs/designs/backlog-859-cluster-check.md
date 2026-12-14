@@ -1,6 +1,6 @@
 # Backlog #859: how often the news grouping splits or merges a story wrongly
 
-Status: in progress (dec.14.2026). Branch `backlog-859-cluster-check`. From the dec.13.2026 scout run (#858, HLGD, NO-GO), where the analyst found that M5's promised check of event clustering was never delivered.
+Status: built and scored (dec.14.2026); PR open. Branch `backlog-859-cluster-check`. From the dec.13.2026 scout run (#858, HLGD, NO-GO), where the analyst found that M5's promised check of event clustering was never delivered.
 
 ## Problem
 
@@ -60,6 +60,32 @@ M6 reads an event to name its type and propose a shock, so two headlines are the
 - `unclear`: a headline too thin to tell (URL words with no content, a site name, an empty title).
 
 For a split row, compare the two lists as wholes: are they mostly the same story? For a merge row: does the one headline belong with the story the five headlines tell?
+
+## Results
+
+dec.14.2026, snapshot `warren-20261210T104556Z` (schema 27), draw 20261214 (`python -m domains.llm cluster-sample --seed 20261214`, then `cluster-report`). 177 of 203 stored event runs used; **26 skipped because their input changed**: the sightings known by their date are no longer the ones they were built from (checked: `items_as_of` read directly gives the same hash mismatch, so `rebuild-events` would fail on them too; filed as a backlog issue). 36,449 candidate rows; 460 drawn and labelled, 184 by both labellers.
+
+**Agreement.** The two labellers (Sonnet on all rows, Opus on the 184 marked) agreed on every shared row: kappa 1.00, PABAK 1.00, on merge rows (prevalence of `same` 0.91) and split rows (0.16). Nobody used `unclear`. Perfect agreement between two models is a reason for caution, not comfort: most rows are easy (near-identical headlines), and both models may share the same reading of the hard ones. No person has labelled a subset; that stays a later ask (Review, professor).
+
+**Pooled, titles era:**
+
+| Rows | n | Errors | Rate | 95% interval | Weighted by pool |
+|---|---|---|---|---|---|
+| merge, all | 280 | 19 | 7% | 4%–10% | 1% |
+| merge, shown to the AI | 120 | 5 | 4% | 2%–9% | 1% |
+| merge, the rest | 80 | 0 | 0% | 0%–5% | 0% |
+| merge, joined through themes | 80 | 14 | 18% | 11%–27% | 7% |
+| split (two chosen events, one story) | 160 | 26 | 16% | 11%–23% | 17% |
+
+URL-words era (indicative, 10 rows each): merge 0 of 10, split 5 of 10. Theme-branch joins: 1,909 of 27,155 joins in the chosen events (7%). Per company, the theme stratum's errors sit in Caterpillar (7 of 10) and Exxon (4 of 10); split errors are highest at J&J and Coca-Cola (6 of 20 each). Full table: `data/reports/llm/cluster_check.md` (rebuilt from the committed CSVs).
+
+**What the errors are.**
+- *Merges.* Every one of the 19 merge errors is a stock-holding notice ("Fund X sells 372 shares of Johnson & Johnson") joined to other funds' notices or, at Exxon, to a dividend notice and a "trading down 1.1%" item. Each notice is a separate filing, so the rubric says `different`; none is a real story joined to another real story. Outside those notices the sample found no wrong merge (0 of 261). Caterpillar's and Exxon's theme joins are almost all such notices: the theme branch is what lets one template headline join another.
+- *Splits.* The real failure. One story split into two of the 15 events the AI reads: J&J's break-up (two events on 2021-11-12, twice), the talc baby-powder exit, the vaccine pause; Coca-Cola's quarterly results (three dates); Microsoft's 2025 layoffs (twice) and the JEDI injunction; Walmart's next-day delivery (three pre-2019-10 pairs), mask rule and CEO change; Exxon's Nigeria sale and the Engine No. 1 proxy fight. Different outlets' wordings of one announcement share too few title words to reach Jaccard 0.30 ("J&J splitting into two companies" against "Johnson & Johnson is breaking up Band-Aids and pharmaceuticals").
+
+**Against the trigger fixed before the draw.** Shown-headline merges: low end 2%, under 10%, no retune for merges. Splits: low end **11%, above 10%**: the result justifies a backlog issue to retune the joining rule for splits (filed). Nothing changes in this item.
+
+**What it means for the AI's events.** On a busy date about one in six nearby pairs of the events the AI reads is one story told twice, so a big story can take two or three of the 15 slots and its source count is split between them. The AI then reads the same news twice and sees less of the rest. Wrong merges are rare and harmless in kind: holding notices grouped with holding notices.
 
 ## Alternatives considered
 
