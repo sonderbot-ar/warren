@@ -230,3 +230,15 @@ def test_the_report_scores_a_labelled_draw_and_holds_an_unfinished_one(tmp_path)
     text = cc.write_report(tmp_path / "r.md", sample, pool).read_text()
     assert "| split | events | titles | MSFT | 4 | 4 | 3 | 1 | 33% |" in text
     assert "Not fully labelled yet (0 of 4 rows)" in text
+
+
+def test_the_committed_draw_is_labelled_and_reads_as_the_design_doc_says():
+    rows = [r for r in cc.read_csv(cc.SAMPLE_PATH) if r["draw"] == "20261214"]
+    assert len(rows) == 460 and all(r["label"] in cc.LABELS for r in rows)
+    assert sum(r["second_label"] in cc.LABELS for r in rows) == 184
+    titles = [r for r in rows if r["era"] == "titles"]
+    merge = cc.rate([r for r in titles if r["kind"] == "merge"])
+    split = cc.rate([r for r in titles if r["kind"] == "split"])
+    assert (merge["n"], merge["errors"]) == (280, 19)
+    assert (split["n"], split["errors"]) == (160, 26)
+    assert split["low"] > 0.10  # the retune trigger fixed before the draw fires for splits
