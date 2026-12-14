@@ -161,9 +161,17 @@ def _needs_read(row: sqlite3.Row | None, aliases: AliasSet) -> bool:
 def record_missing_slot(
     conn: sqlite3.Connection, ts: datetime, aliases: AliasSet, now: datetime
 ) -> FileResult:
-    """A 15-minute slot the master list has no file for."""
+    """A 15-minute slot the master list has no file for.
+
+    A file already stored as read (`ok`) stays as it is and is reported `skipped`: marking it
+    missing would restamp its `fetched_at` and drop its sightings from every vintage stamped
+    before (backlog #873). Its time is taken before its transaction, so it never writes a row a
+    vintage depends on."""
     url = FILE_URL.format(ts=ts)
     with conn:
+        row = _file_row(conn, url)
+        if row is not None and row["status"] == "ok":
+            return FileResult(url, "skipped")
         _record_file(conn, url, ts, None, "missing", None, None, aliases, now)
     return FileResult(url, "missing")
 
