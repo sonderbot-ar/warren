@@ -137,6 +137,8 @@
   "answer.fuente.coverage_interval": "Intervalo de confianza del 90% de esa proporción: de {low} a {high}.",
   "answer.fuente.coverage_bound_inside": "En los {k} trimestres del calendario (cada uno con varios pronósticos), la cifra real siempre cayó dentro del rango. Eso no prueba que siempre lo hará: contando cada trimestre una vez, el intervalo de confianza del 90% de esa proporción va de {low} a {high}.",
   "answer.fuente.coverage_bound_outside": "En los {k} trimestres del calendario (cada uno con varios pronósticos), la cifra real siempre cayó fuera del rango. Eso no prueba que nunca lo hará: contando cada trimestre una vez, el intervalo de confianza del 90% de esa proporción va de {low} a {high}.",
+  "answer.fuente.coverage_bound_surer_inside": "Contando cada uno de los {k} trimestres del calendario una sola vez, el rango contuvo la cifra real casi siempre. Con tan pocos trimestres, ni un historial perfecto permitiría asegurar más: el intervalo de confianza del 90% de esa proporción va de {low} a {high}, y {low} es el límite inferior que tendría un historial sin ningún fallo.",
+  "answer.fuente.coverage_bound_surer_outside": "Contando cada uno de los {k} trimestres del calendario una sola vez, el rango casi nunca contuvo la cifra real. Con tan pocos trimestres, ni un historial sin un solo acierto permitiría descartar más: el intervalo de confianza del 90% de esa proporción va de {low} a {high}, y {high} es el límite superior que tendría un historial sin ningún acierto.",
   "answer.fuente.coverage_foot": "Pronósticos hechos desde el {since}, cada uno con solo lo que se sabía en su fecha.",
   "answer.fuente.filing_short": "{form} {accession} ({date})",
   "answer.quarter_short": "T{q} {yy}",

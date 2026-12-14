@@ -137,6 +137,8 @@
   "answer.fuente.coverage_interval": "90% confidence interval for that share: {low} to {high}.",
   "answer.fuente.coverage_bound_inside": "In all {k} calendar quarters (each with several forecasts), the actual figure fell inside the range. That does not prove it always will: counting each quarter once, the 90% confidence interval for that share runs from {low} to {high}.",
   "answer.fuente.coverage_bound_outside": "In all {k} calendar quarters (each with several forecasts), the actual figure fell outside the range. That does not prove it never will: counting each quarter once, the 90% confidence interval for that share runs from {low} to {high}.",
+  "answer.fuente.coverage_bound_surer_inside": "Counting each of the {k} calendar quarters once, the range held the actual figure almost every time. With so few quarters, not even a perfect record would allow a surer claim: the 90% confidence interval for that share runs from {low} to {high}, and {low} is the lower limit a record with no miss would have.",
+  "answer.fuente.coverage_bound_surer_outside": "Counting each of the {k} calendar quarters once, the range almost never held the actual figure. With so few quarters, not even a record with no hit would allow ruling out more: the 90% confidence interval for that share runs from {low} to {high}, and {high} is the upper limit a record with no hit would have.",
   "answer.fuente.coverage_foot": "Forecasts made since {since}, each with only what was known on its date.",
   "answer.fuente.filing_short": "{form} {accession} ({date})",
   "answer.quarter_short": "Q{q} {yy}",

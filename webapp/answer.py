@@ -124,11 +124,19 @@ def bundle_for_run(conn: sqlite3.Connection, run_id: str) -> dict:
 def coverage_interval_line(c: dict, region: str, t, percent) -> str:
     """The panel's interval sentence for a coverage cell. When every calendar quarter fell
     inside (or outside) its range, the resampled interval is a degenerate "100% a 100%", so
-    the engine's exact bound is shown instead (`bound`, backlog #168; issue #847 item 1)."""
+    the engine's exact bound is shown instead (`bound`, backlog #168; issue #847 item 1). Since
+    v0.10.140 `bound` is also set on a mixed record whose interval read surer than a perfect
+    record could be (`surer_than_perfect`, issue #861 item 1): "al menos X%"."""
     bound = c.get("bound")
     if bound:
         k = formatting.count(c.get("n_clusters") or c.get("n_quarters") or 0, region)
-        key = "inside" if c["share"] == 1.0 else "outside"
+        surer = next((n for n in c.get("notes") or [] if n["code"] == "surer_than_perfect"), None)
+        if surer is not None:
+            # a mixed record whose resampled interval read surer than a perfect one could be
+            # (backlog #845, issue #861 item 1): one end is the perfect record's
+            key = "surer_" + surer["params"]["side"]
+        else:
+            key = "inside" if c["share"] == 1.0 else "outside"
         return t(f"answer.fuente.coverage_bound_{key}", k=k,
                  low=percent(bound[0]), high=percent(bound[1]))  # fmt: skip
     return t("answer.fuente.coverage_interval",

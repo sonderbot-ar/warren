@@ -310,3 +310,30 @@ def test_a_mixed_record_keeps_the_resampled_interval():
     pct = lambda v: formatting.figure(v, "percent", ES) + "%"  # noqa: E731
     line = coverage_interval_line(_cell(), ES, t, pct)
     assert line == t("answer.fuente.coverage_interval", low=pct(0.7), high=pct(0.9))
+
+
+# -- a mixed record read surer than a perfect one (issue #861 item 1, engine v0.10.140) ---------
+
+
+@pytest.mark.parametrize("lang", ["es", "en"])
+@pytest.mark.parametrize("side", ["inside", "outside"])
+def test_a_surer_than_perfect_record_is_not_called_all_inside_or_outside(lang, side):
+    from webapp.answer import coverage_interval_line
+
+    t = partial(translate, lang)
+    pct = lambda v: formatting.figure(v, "percent", ES) + "%"  # noqa: E731
+    bound = [0.878, 1.0] if side == "inside" else [0.0, 0.122]
+    share = 0.996 if side == "inside" else 0.004
+    note = {"code": "surer_than_perfect", "params": {"side": side, "n_calendar_quarters": 23},
+            "text": "..."}  # fmt: skip
+    line = coverage_interval_line(
+        _cell(share=share, interval=[0.95, 1.0], bound=bound, n_clusters=23, notes=[note]),
+        ES, t, pct,
+    )  # fmt: skip
+    assert line == t(f"answer.fuente.coverage_bound_surer_{side}", k="23",
+                     low=pct(bound[0]), high=pct(bound[1]))  # fmt: skip
+    for key in ("inside", "outside"):  # never the all-inside or all-outside sentence
+        assert line != t(f"answer.fuente.coverage_bound_{key}", k="23",
+                         low=pct(bound[0]), high=pct(bound[1]))  # fmt: skip
+    assert "siempre cayó" not in line and "In all" not in line
+    assert "{" not in line
