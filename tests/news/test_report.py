@@ -65,7 +65,7 @@ def test_precision_per_draw_with_interval_and_kappa():
         report.precision(rows)
 
 
-def test_cli_end_to_end_on_fixtures(tmp_path, monkeypatch, db_path):
+def test_cli_end_to_end_on_fixtures(tmp_path, monkeypatch, db_path, capsys):
     monkeypatch.setattr("shared_kernel.database.DB_PATH", db_path)
     monkeypatch.setattr(report, "SAMPLE_PATH", tmp_path / "sample.csv")
     monkeypatch.setattr(cli, "REPORTS_DIR", tmp_path / "reports")
@@ -99,6 +99,8 @@ def test_cli_end_to_end_on_fixtures(tmp_path, monkeypatch, db_path):
     assert (cov["expected"], cov["ok"], cov["missing"]) == (672, 1, 671)
     assert (cov["sightings"], cov["url_titles"]) == (3, 0)  # the fixture rows carry page titles
     assert cli.main(["rebuild-events", run]) == 0
+    assert cli.main(["rebuild-events", "--all"]) == 0  # every stored run (backlog #866)
+    assert cli.main(["rebuild-events"]) == 2 and cli.main(["rebuild-events", run, "--all"]) == 2
     assert cli.main(["sample", "--seed", "7"]) == 0
     assert len(report.read_sample()) == 3
     assert cli.main(["sample", "--seed", "8"]) == 0  # a new draw never repeats an article
@@ -109,6 +111,11 @@ def test_cli_end_to_end_on_fixtures(tmp_path, monkeypatch, db_path):
     assert "| 3 | 0 |" in text  # sightings and how many headlines came from URL words
     assert "Draw 7 is not fully labelled yet (0 of 3 rows)." in text
     assert "| MSFT_2022-06-02 | 3 | 3 | 100% | 0 |" in text  # the headline rule per window
+    with get_db_connection(db_path) as conn:  # a file downloaded again after the run
+        conn.execute("UPDATE news_files SET fetched_at = '2099-01-01T00:00:00Z'")
+        conn.commit()
+    assert cli.main(["rebuild-events", "--all"]) == 1
+    assert "0 of 1 event runs rebuilt: same events; 1 differ" in capsys.readouterr().out
 
 
 def test_coverage_counts_a_fetch_error_apart_from_a_missing_slot(db_path, tmp_path):
