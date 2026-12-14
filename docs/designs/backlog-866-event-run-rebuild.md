@@ -1,6 +1,6 @@
 # Backlog #866: stored news event runs that no longer rebuild
 
-Status: built, gatekeeper GO (dec.14.2026), PR #869. Branch `backlog-866-event-run-rebuild`. From the #859 check (PR #864), which skipped 26 of 203 stored event runs because their input had changed.
+Status: merged (dec.14.2026) as v0.10.142, PR #869 (merge `58742f6`). Branch `backlog-866-event-run-rebuild`. From the #859 check (PR #864), which skipped 26 of 203 stored event runs because their input had changed.
 
 ## Problem
 
