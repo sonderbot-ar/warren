@@ -1,6 +1,6 @@
 # Backlog #873: two follow-ups on the news vintage read
 
-Status: in progress (dec.14.2026). Branch `backlog-873-vintage-followups`. From the PR #872 gatekeeper (backlog #871, v0.10.143).
+Status: merged (dec.14.2026) as v0.10.144, PR #875 (merge `eafd7fa`), after CI and a gatekeeper GO. Branch `backlog-873-vintage-followups`. From the PR #872 gatekeeper (backlog #871, v0.10.143).
 
 ## Problem
 
@@ -46,4 +46,4 @@ Design review dec.14.2026 (explainer and analyst; the professor was not asked, a
 - **Analyst: accept with changes.** Checked that no other caller is hurt by `skipped` (`__main__.py:59` counts it, `nodes.py:273` ignores results, the coverage report counts stored statuses and `skipped` is never stored) and that `ingest_file` on a 404 after an `ok` read keeps the row (`store.py:126-128`). Taken: the doc said the row is read "inside its transaction"; it is not, wording fixed (Step 1). Filed as backlog (#876 and #877), out of this item's scope: (1) a sibling path, `ingest_file` re-reading an `ok` file under a new alias set clears its sightings and, on a corrupt download, records `bad_md5` with a new stamp (`store.py:130-139`); (2) a consequence of this fix: an `ok` file read under an old alias set whose slot GDELT later drops stays `skipped`, so that window never counts as read under the new set and `rematch` cannot reach it (`nodes.py:240`, `__main__.py:72`, the latter already true). Live risk of both today is nil: the database holds one alias set.
 - **Explainer:** restated the design correctly. Taken: the snapshot queries are now in Results; the three tests and the `bad_md5` test's expected result are named; the rule on `ok` without sightings is stated as intended; the line count fixed. Not taken: defining sightings, the lock and the let-go again; they are defined in the #871 design this follows.
 
-Gatekeeper: see the PR.
+Gatekeeper (PR #875): GO. Full suite 4185 passed; the two new tests fail on `main`. Note kept for a later edit: the `record_missing_slot` docstring's last sentence ("its time is taken before its transaction") reads oddly, as `now` is handed in by `ingest_window`.
