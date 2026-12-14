@@ -11,7 +11,11 @@ An event run stores its parameters and a hash of the sightings it read, so `rebu
 the same stored sightings again and check every event, the news analogue of reproducing a run
 to the cent. A run's `created_at` is the moment it read its sightings, and `rebuild` reads only
 files downloaded by then: a later download can add sightings GDELT saw before the as-of date,
-which a run built earlier never read (backlog #866).
+which a run built earlier never read (backlog #866). The run is reproduced from its news vintage:
+what was public before the as-of date (GDELT's `seen_at`) and downloaded by the run (the file's
+`fetched_at`). Both times are stored as `%Y-%m-%dT%H:%M:%SZ` text, compared as text. Ingests and
+event runs must not run at the same time: a file stamped before a run's read but committed after
+it makes that run's `rebuild` report "input changed" for good, loudly, never a false pass.
 """
 
 import hashlib

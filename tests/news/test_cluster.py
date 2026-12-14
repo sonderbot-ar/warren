@@ -165,6 +165,18 @@ def test_a_later_download_of_older_news_leaves_a_stored_run_rebuildable(conn):
     assert cluster.rebuild(conn, fresh, aliases) == []
 
 
+def test_a_file_downloaded_in_the_same_second_as_the_read_counts_as_read(conn):
+    """The bound is `fetched_at <= created_at`: a file stamped in the run's own second was there
+    when the run read (ingests and runs never overlap), so it stays in the rebuild."""
+    aliases = matching.load_aliases(conn)
+    add(conn, "https://a.com/1", "Microsoft cuts forecast", T0, "f1", aliases)
+    run = cluster.run_events(conn, MSFT, date(2022, 6, 2), aliases)
+    stamp = store.iso(_created_at(conn, run))
+    conn.execute("UPDATE news_files SET fetched_at = ? WHERE file_url = 'f1'", (stamp,))
+    assert len(cluster.items_as_of(conn, MSFT, date(2022, 6, 2), read_by=stamp)) == 1
+    assert cluster.rebuild(conn, run, aliases) == []
+
+
 def test_a_file_downloaded_again_after_the_run_is_a_changed_input(conn):
     """Downloading a file again (`rematch`) replaces its sightings and moves its download time,
     so the run can no longer be shown to read the same sightings: `rebuild` says so."""
