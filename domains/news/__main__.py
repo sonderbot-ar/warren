@@ -4,6 +4,7 @@
     python -m domains.news rematch
     python -m domains.news events --case MSFT_2022-06-02
     python -m domains.news rebuild-events EVENT_RUN_ID
+    python -m domains.news rebuild-events --all
     python -m domains.news sample --seed 7
     python -m domains.news report
 
@@ -11,7 +12,8 @@
 date), matching every Phase 1 company. `rematch` reads again the files matched under an older
 alias set. `events`, `sample` and `report` apply the headline rule (only articles whose headline
 names the company feed events); `sample` leaves out articles drawn before. `rebuild-events` exits
-1 on any difference. The report goes to data/reports/news/.
+1 on any difference; with `--all` it checks every stored run and prints a count. The report
+goes to data/reports/news/.
 """
 
 import argparse
@@ -91,16 +93,31 @@ def cmd_events(args) -> int:
 
 
 def cmd_rebuild(args) -> int:
+    if bool(args.all) == bool(args.event_run_id):
+        print("give one EVENT_RUN_ID or --all")
+        return 2
     with get_db_connection() as conn:
         apply_migrations(conn)
         aliases = load_aliases(conn)
-        problems = cluster.rebuild(
-            conn, args.event_run_id, aliases, load_headline_rule(conn, aliases)
-        )
-    for p in problems:
-        print(p)
-    print("rebuilt: same events" if not problems else f"{len(problems)} differences")
-    return 1 if problems else 0
+        rule = load_headline_rule(conn, aliases)
+        if not args.all:
+            problems = cluster.rebuild(conn, args.event_run_id, aliases, rule)
+            for p in problems:
+                print(p)
+            print("rebuilt: same events" if not problems else f"{len(problems)} differences")
+            return 1 if problems else 0
+        runs = conn.execute(
+            "SELECT r.event_run_id, c.ticker, r.as_of FROM event_runs r "
+            "JOIN companies c USING (cik) ORDER BY c.ticker, r.as_of, r.event_run_id"
+        ).fetchall()
+        differ = 0
+        for r in runs:
+            problems = cluster.rebuild(conn, r["event_run_id"], aliases, rule)
+            differ += bool(problems)
+            for p in problems:
+                print(f"{r['ticker']} {r['as_of']} {r['event_run_id'][:12]}  {p}", flush=True)
+    print(f"{len(runs) - differ} of {len(runs)} event runs rebuilt: same events; {differ} differ")
+    return 1 if differ else 0
 
 
 def cmd_sample(args) -> int:
@@ -146,7 +163,8 @@ def build_parser() -> argparse.ArgumentParser:
         func=cmd_events
     )
     reb = commands.add_parser("rebuild-events", help="check a stored event run")
-    reb.add_argument("event_run_id")
+    reb.add_argument("event_run_id", nargs="?")
+    reb.add_argument("--all", action="store_true", help="every stored event run")
     reb.set_defaults(func=cmd_rebuild)
     sam = with_cases(commands.add_parser("sample", help="draw a precision sample"))
     sam.add_argument("--seed", type=int, required=True)
