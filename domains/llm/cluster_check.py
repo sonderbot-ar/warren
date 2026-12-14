@@ -394,7 +394,14 @@ def write_report(out: Path, sample_path: Path | None = None, pool_path: Path | N
         joins = sum(int(p["pool"]) for p in cells
                     if p["kind"] == "merge" and p["era"] == "titles")  # fmt: skip
         lines += ["", f"Theme-branch joins, titles era: {themed} of {joins} joins in the chosen "
-                  f"events ({_pct(themed / joins if joins else None)}).", "",
+                  f"events ({_pct(themed / joins if joins else None)}).", ""]  # fmt: skip
+        for ticker in sorted({p["ticker"] for p in cells if p["era"] == "titles"}):
+            key = ("merge", "titles", ticker)
+            mine = [p for p in cells if (p["kind"], p["era"], p["ticker"]) == key]
+            t = sum(int(p["pool"]) for p in mine if p["stratum"] == "themed")
+            j = sum(int(p["pool"]) for p in mine)
+            lines.append(f"- {ticker}: {t} of {j} ({_pct(t / j if j else None)})")
+        lines += ["",
                   "**Agreement** on `same` against the rest:", "",
                   "| Kind | Shared rows | Agreement | Prevalence of same | Kappa | PABAK |",
                   "|---|---|---|---|---|---|"]  # fmt: skip

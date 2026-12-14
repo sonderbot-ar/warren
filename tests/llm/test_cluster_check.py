@@ -232,6 +232,19 @@ def test_the_report_scores_a_labelled_draw_and_holds_an_unfinished_one(tmp_path)
     assert "Not fully labelled yet (0 of 4 rows)" in text
 
 
+def test_the_report_gives_the_theme_branch_share_per_company(tmp_path):
+    sample, pool = tmp_path / "s.csv", tmp_path / "p.csv"
+    rows, cells = cc.draw(
+        [row("merge", n) for n in range(3)] + [row("merge", 9, stratum="themed")], seed=7
+    )
+    for r in rows:
+        r["label"] = "same"
+    cc.append_draw(rows, cells, sample, pool)
+    text = cc.write_report(tmp_path / "r.md", sample, pool).read_text()
+    assert "Theme-branch joins, titles era: 1 of 4" in text
+    assert "- MSFT: 1 of 4 (25%)" in text
+
+
 def test_the_committed_draw_is_labelled_and_reads_as_the_design_doc_says():
     rows = [r for r in cc.read_csv(cc.SAMPLE_PATH) if r["draw"] == "20261214"]
     assert len(rows) == 460 and all(r["label"] in cc.LABELS for r in rows)
