@@ -13,9 +13,14 @@ to the cent. A run's `created_at` is the moment it read its sightings, and `rebu
 files downloaded by then: a later download can add sightings GDELT saw before the as-of date,
 which a run built earlier never read (backlog #866). The run is reproduced from its news vintage:
 what was public before the as-of date (GDELT's `seen_at`) and downloaded by the run (the file's
-`fetched_at`). Both times are stored as `%Y-%m-%dT%H:%M:%SZ` text, compared as text. Ingests and
-event runs must not run at the same time: a file stamped before a run's read but committed after
-it makes that run's `rebuild` report "input changed" for good, loudly, never a false pass.
+`fetched_at`). Both times are stored as `%Y-%m-%dT%H:%M:%SZ` text, compared as text.
+
+Ingests and event runs may run at the same time (backlog #871). An ingest stamps a file while it
+holds SQLite's write lock, and a run reads inside `read_vintage`: it takes the write lock, pins a
+snapshot, takes its moment, waits for the next second and lets go. So the files stamped by the
+run's moment are exactly those its read sees. This assumes one host, one clock that does not step
+back, and WAL mode on a local disk; if any fails, `rebuild` says "input changed", never a false
+pass.
 """
 
 import hashlib
@@ -23,7 +28,10 @@ import json
 import re
 import sqlite3
 import statistics
+import time
 from collections import Counter
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
@@ -199,6 +207,68 @@ def describe(event: Event, cik: str, as_of: date) -> dict:
     }
 
 
+VINTAGE_LOCK_TIMEOUT = 60.0  # seconds a run waits for an ingest's file transaction to commit
+
+
+def _database_file(conn: sqlite3.Connection) -> str | None:
+    """The main database's file, or None in memory."""
+    for row in conn.execute("PRAGMA database_list"):
+        if row[1] == "main":
+            return row[2] or None
+    return None
+
+
+@contextmanager
+def read_vintage(
+    conn: sqlite3.Connection,
+    now: Callable[[], datetime] = lambda: datetime.now(UTC),
+    sleep: Callable[[float], None] = time.sleep,
+    lock_timeout: float = VINTAGE_LOCK_TIMEOUT,
+) -> Iterator[str]:
+    """Read news as a vintage: yields the run's moment (ISO UTC, as stored), and every read on
+    `conn` inside the block sees exactly the files whose `fetched_at` is at or before it
+    (backlog #871).
+
+    1. A second connection takes SQLite's write lock, so no ingest can stamp or commit a file.
+    2. `conn` begins a read and pins its snapshot by reading a table (`SELECT 1` with no table
+       pins nothing).
+    3. The moment is taken, then the clock is watched until it is in a later second.
+    4. The lock is let go; reads inside the block use the pinned snapshot.
+    An ingest that committed before step 1 was stamped before it and is in the snapshot; one that
+    takes the lock after step 4 is stamped in a later second and is not. The read ends on every
+    exit, before the run writes. A database in memory has no other connection, so no lock.
+    """
+    if conn.in_transaction:
+        raise ValueError("read_vintage needs a connection with no open transaction")
+    path = _database_file(conn)
+    if path is None:
+        yield iso(now())
+        return
+    mode = conn.execute("PRAGMA journal_mode").fetchone()[0]
+    if str(mode).lower() != "wal":
+        raise ValueError(f"read_vintage needs a database in WAL mode, not {mode}")
+    lock = sqlite3.connect(path, timeout=lock_timeout, isolation_level=None)
+    try:
+        lock.execute("BEGIN IMMEDIATE")
+        try:
+            conn.execute("BEGIN")
+            conn.execute("SELECT 1 FROM news_files LIMIT 1").fetchall()
+            read_at = iso(now())
+            while (t := now()) < datetime.fromisoformat(read_at) + timedelta(seconds=1):
+                sleep(max(0.01, 1 - t.microsecond / 1e6))
+        except BaseException:
+            conn.rollback()
+            raise
+        finally:
+            lock.execute("ROLLBACK")
+    finally:
+        lock.close()
+    try:
+        yield read_at
+    finally:
+        conn.rollback()
+
+
 def run_events(
     conn: sqlite3.Connection,
     cik: str,
@@ -209,9 +279,9 @@ def run_events(
     rule: HeadlineRule | None = None,
 ) -> str:
     """Cluster as of a date and store the run; the same input returns the stored run. The run's
-    `created_at` is the moment its sightings were read, taken before the read."""
-    read_at = iso(datetime.now(UTC))
-    items = items_as_of(conn, cik, as_of, tz, rule)
+    `created_at` is the moment its sightings were read: `read_vintage`'s, taken before the read."""
+    with read_vintage(conn) as read_at:
+        items = items_as_of(conn, cik, as_of, tz, rule)
     digest = input_sha256(items)
     # the alias set decides which words are dropped from titles, and the headline rule which
     # articles are read, so both are part of the run

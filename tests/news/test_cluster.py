@@ -1,11 +1,16 @@
 """Clustering articles into events as of a date, event runs and as-of search (M5 Step 3)."""
 
 import random
+import sqlite3
+import threading
 from datetime import UTC, date, datetime, timedelta
+
+import pytest
 
 from domains.news import cluster, matching, store
 from domains.news.cluster import Item
 from domains.news.gdelt import ArticleRecord
+from shared_kernel.database import get_db_connection
 from tests.news.test_store import MSFT, NOW
 
 T0 = datetime(2022, 6, 2, 14, tzinfo=UTC)
@@ -61,7 +66,8 @@ def test_input_order_doesnt_change_events():
     assert ids(cluster.cluster(items, WORDS)) == ids(cluster.cluster(shuffled, WORDS))
 
 
-def add(conn, url, title, seen_at, file_url, aliases, fetched_at=NOW):
+def write_file(conn, url, title, seen_at, file_url, aliases, fetched_at=NOW):
+    """One file's row and its sighting, as an ingest writes them; not committed."""
     conn.execute(
         "INSERT OR IGNORE INTO news_files (file_url, file_ts, status, aliases_sha256, fetched_at) "
         "VALUES (?, ?, 'ok', ?, ?)",
@@ -70,6 +76,10 @@ def add(conn, url, title, seen_at, file_url, aliases, fetched_at=NOW):
     record = ArticleRecord(url, "reuters.com", seen_at, title, False, -1.0, ("ECON_CURRENCY",),
                            ("microsoft",), file_url)  # fmt: skip
     store.store_records(conn, [record], aliases)
+
+
+def add(conn, url, title, seen_at, file_url, aliases, fetched_at=NOW):
+    write_file(conn, url, title, seen_at, file_url, aliases, fetched_at)
     conn.commit()
 
 
@@ -167,7 +177,8 @@ def test_a_later_download_of_older_news_leaves_a_stored_run_rebuildable(conn):
 
 def test_a_file_downloaded_in_the_same_second_as_the_read_counts_as_read(conn):
     """The bound is `fetched_at <= created_at`: a file stamped in the run's own second was there
-    when the run read (ingests and runs never overlap), so it stays in the rebuild."""
+    when the run read (`read_vintage` holds ingests off until that second has passed), so it
+    stays in the rebuild."""
     aliases = matching.load_aliases(conn)
     add(conn, "https://a.com/1", "Microsoft cuts forecast", T0, "f1", aliases)
     run = cluster.run_events(conn, MSFT, date(2022, 6, 2), aliases)
@@ -256,3 +267,118 @@ def test_the_word_index_gives_exactly_the_events_of_a_full_scan():
     assert all(len(e.themed) == e.joined_by_themes for e in fast)
     assert sum(e.joined_by_themes for e in fast) > 0  # the theme branch is exercised
     assert len(fast) < len(items)  # some joins happened, so the test exercises them
+
+
+# Backlog #871: ingests and event runs at the same time. A run reads a vintage: the files whose
+# download stamp is at or before its moment are exactly the files its read saw.
+
+
+def _try_write_lock(db_path) -> bool:
+    """Whether another connection can take the write lock right now, without waiting."""
+    other = sqlite3.connect(db_path, timeout=0, isolation_level=None)
+    try:
+        other.execute("BEGIN IMMEDIATE")
+        other.execute("ROLLBACK")
+        return True
+    except sqlite3.OperationalError as e:
+        assert "locked" in str(e)
+        return False
+    finally:
+        other.close()
+
+
+def test_a_run_waits_for_an_ingest_in_progress_and_reads_its_file(conn, db_path):
+    aliases = matching.load_aliases(conn)
+    as_of = date(2022, 6, 2)
+    add(conn, "https://a.com/1", "Microsoft cuts forecast", T0, "f1", aliases)
+    done: dict = {}
+
+    def run() -> None:
+        with get_db_connection(db_path) as c:
+            done["run"] = cluster.run_events(c, MSFT, as_of, aliases)
+
+    with get_db_connection(db_path) as ingest:
+        # stamped and written, not committed: the file's transaction holds the write lock
+        write_file(ingest, "https://b.com/2", "Microsoft cuts forecast again", T0, "f2", aliases,
+                   fetched_at=datetime.now(UTC))  # fmt: skip
+        worker = threading.Thread(target=run)
+        worker.start()
+        worker.join(0.5)
+        assert worker.is_alive()  # waiting for the ingest's commit
+        ingest.commit()
+    worker.join(10)
+    assert not worker.is_alive()
+    [event] = cluster.stored_events(conn, done["run"])
+    assert event["article_count"] == 2  # the run read the file it waited for
+    assert cluster.rebuild(conn, done["run"], aliases) == []
+
+
+def test_an_ingest_after_the_lock_is_let_go_is_stamped_later_and_not_read(conn, db_path):
+    aliases = matching.load_aliases(conn)
+    as_of = date(2022, 6, 2)
+    add(conn, "https://a.com/1", "Microsoft cuts forecast", T0, "f1", aliases)
+    with cluster.read_vintage(conn) as read_at:
+        # committed between the pinned snapshot and the read: not seen
+        with get_db_connection(db_path) as ingest:
+            write_file(ingest, "https://b.com/2", "Microsoft again", T0, "f2", aliases,
+                       fetched_at=datetime.now(UTC))  # fmt: skip
+            ingest.commit()
+        read = cluster.items_as_of(conn, MSFT, as_of)
+    assert [i.file_url for i in read] == ["f1"]
+    stamp = conn.execute("SELECT fetched_at FROM news_files WHERE file_url = 'f2'").fetchone()[0]
+    assert stamp > read_at
+    assert cluster.items_as_of(conn, MSFT, as_of, read_by=read_at) == read
+    assert len(cluster.items_as_of(conn, MSFT, as_of)) == 2
+
+
+def test_the_lock_is_held_until_the_clock_leaves_the_runs_second(conn, db_path):
+    clock = [datetime(2026, 12, 14, 10, 0, 0, 300000, tzinfo=UTC)]
+    # 0.3 s, 0.7, then the clock steps back to 0.5, then 0.9 and 1.3: the second has passed
+    steps = [timedelta(seconds=s) for s in (0.4, -0.2, 0.4, 0.4)]
+    slept = []
+
+    def sleep(seconds: float) -> None:
+        assert not _try_write_lock(db_path)  # no ingest can stamp while the run waits
+        slept.append(seconds)
+        clock[0] += steps[len(slept) - 1]
+
+    with cluster.read_vintage(conn, lambda: clock[0], sleep) as read_at:
+        assert read_at == "2026-12-14T10:00:00Z"
+        assert clock[0] >= datetime(2026, 12, 14, 10, 0, 1, tzinfo=UTC)
+        assert _try_write_lock(db_path)  # let go before the long read
+    assert len(slept) == 4 and all(0 < s <= 1 for s in slept)
+
+
+def test_the_read_ends_on_every_exit(conn):
+    with cluster.read_vintage(conn):
+        assert conn.in_transaction
+    assert not conn.in_transaction
+    with pytest.raises(RuntimeError), cluster.read_vintage(conn):
+        raise RuntimeError("clustering failed")
+    assert not conn.in_transaction
+    conn.execute("DELETE FROM news_files")  # the connection can write again
+    conn.commit()
+
+
+def test_read_vintage_refuses_an_open_transaction_and_a_database_not_in_wal(conn, tmp_path):
+    conn.execute("DELETE FROM news_files")
+    with pytest.raises(ValueError, match="no open transaction"), cluster.read_vintage(conn):
+        pass
+    conn.rollback()
+    plain = sqlite3.connect(tmp_path / "plain.db")
+    try:
+        plain.execute("CREATE TABLE news_files (file_url TEXT)")
+        plain.commit()
+        with pytest.raises(ValueError, match="WAL"), cluster.read_vintage(plain):
+            pass
+    finally:
+        plain.close()
+
+
+def test_a_database_in_memory_reads_without_a_lock():
+    memory = sqlite3.connect(":memory:")
+    try:
+        with cluster.read_vintage(memory, lambda: NOW) as read_at:
+            assert read_at == store.iso(NOW)
+    finally:
+        memory.close()
