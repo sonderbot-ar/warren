@@ -1,6 +1,6 @@
 # Backlog #871: a news ingest beside an event run can no longer break the run's proof
 
-Status: built (dec.14.2026), PR open. Branch `backlog-871-download-stamp`. From the #866 review (PR #869, analyst).
+Status: merged (dec.14.2026) as v0.10.143, PR #872 (merge `19df91f`), after CI and a gatekeeper GO (two notes filed as #873). Branch `backlog-871-download-stamp`. From the #866 review (PR #869, analyst).
 
 ## Problem
 
