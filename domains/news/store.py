@@ -4,7 +4,9 @@ A file is read once per alias set. Every Phase 1 company is matched on every pas
 asked for the file, so overlapping windows share files without losing rows. A file missing from
 the master list or gone from the server is `missing` (GDELT's gap); one we failed to download is
 `fetch_error` (ours, read again on the next run); one failing its MD5 is `bad_md5`. None is
-skipped in silence. A file matched under an older alias set is read again and its rows replaced.
+skipped in silence. A file matched under an older alias set is read again and its rows replaced,
+but only once the new download has been checked: a file read fine before keeps its rows when it
+can't be fetched or fails its MD5 (backlog #876).
 """
 
 import hashlib
@@ -123,8 +125,17 @@ def ingest_file(
         failed = "missing"
     except requests.RequestException:
         failed = "fetch_error"
+    records, bad = [], 0
+    if not failed:
+        # checked before anything is cleared (backlog #876); only a GdeltError is a recorded
+        # status: any other error from a file that passed its MD5 stops the run, as before
+        try:
+            records, bad = gdelt.read_file(content, entry)
+        except GdeltError:
+            failed = "bad_md5"
     if failed and row is not None and row["status"] == "ok":
-        # read fine before, unreachable now: keep its rows; it stays stale for the next rematch
+        # read fine before, unusable now: keep its rows and stamp; it stays stale for the next
+        # rematch
         return FileResult(entry.url, failed)
     with conn:
         _clear_file(conn, entry.url)
@@ -132,12 +143,6 @@ def ingest_file(
             _record_file(conn, entry.url, entry.file_ts, entry.md5, failed, None, None,
                          aliases, now())  # fmt: skip
             return FileResult(entry.url, failed)
-        try:
-            records, bad = gdelt.read_file(content, entry)
-        except GdeltError:
-            _record_file(conn, entry.url, entry.file_ts, entry.md5, "bad_md5", None, None,
-                         aliases, now())  # fmt: skip
-            return FileResult(entry.url, "bad_md5")
         _record_file(conn, entry.url, entry.file_ts, entry.md5, "ok", len(records), 0,
                      aliases, now())  # fmt: skip
         kept = store_records(conn, records, aliases)
