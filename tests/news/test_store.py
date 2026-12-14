@@ -337,3 +337,42 @@ def test_a_slow_file_doesnt_stop_the_next_downloads_from_starting(conn, aliases)
     assert [r.status for r in results] == ["ok"] * 8
     assert [r.file_url for r in results] == urls
     assert peak[0] <= 3  # never more than `workers` downloads at once
+
+
+def test_ingest_file_stamps_its_download_while_it_holds_the_write_lock(conn, aliases, db_path):
+    """Backlog #871: a run's vintage (`cluster.read_vintage`) holds only if every file's
+    `fetched_at` is taken while its transaction holds SQLite's write lock, on every path that
+    stamps: ok, a failed download and a bad checksum. (`record_missing_slot` is handed its time
+    before its transaction; it writes no sightings, so no vintage depends on it.)"""
+    import requests
+
+    from domains.news.gdelt import FileGone
+
+    def locked_clock():
+        other = sqlite3.connect(db_path, timeout=0)
+        try:
+            with pytest.raises(sqlite3.OperationalError, match="locked"):
+                other.execute("BEGIN IMMEDIATE")
+        finally:
+            other.close()
+        stamps.append(True)
+        return NOW
+
+    def gone(_):
+        raise FileGone("404")
+
+    def offline(_):
+        raise requests.ConnectionError("offline")
+
+    stamps: list[bool] = []
+    ok, content = gkg_file(URL1, [gkg_line("https://a.com/1", ["microsoft"], "Microsoft t")])
+    bad = MasterEntry(URL2, ok.size, "0" * 32)
+    third = MasterEntry(URL1.replace("150000", "153000"), 1, "0" * 32)
+    fourth = MasterEntry(URL1.replace("150000", "154500"), 1, "0" * 32)
+    assert store.ingest_file(conn, ok, aliases, lambda _: content, locked_clock).status == "ok"
+    assert store.ingest_file(conn, bad, aliases, lambda _: content, locked_clock).status == (
+        "bad_md5"
+    )
+    assert store.ingest_file(conn, third, aliases, gone, locked_clock).status == "missing"
+    assert store.ingest_file(conn, fourth, aliases, offline, locked_clock).status == "fetch_error"
+    assert len(stamps) == 4
