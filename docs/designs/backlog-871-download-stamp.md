@@ -1,6 +1,6 @@
 # Backlog #871: a news ingest beside an event run can no longer break the run's proof
 
-Status: in progress (dec.14.2026). Branch `backlog-871-download-stamp`. From the #866 review (PR #869, analyst).
+Status: built (dec.14.2026), PR open. Branch `backlog-871-download-stamp`. From the #866 review (PR #869, analyst).
 
 ## Problem
 
@@ -71,6 +71,19 @@ Tests (`tests/news/test_cluster.py`, on a database file, two connections, thread
 Exit: the tests pass; `python -m pytest -q`, `ruff check .` and `ruff format --check .` are clean.
 
 **Step 3. Real check.** On a copy of the restored snapshot: a background process rewrites stored files in a loop, each as an ingest does (one transaction per file: clear, stamp, write its sightings again from the rows it held, with `store.store_records`), with no download, while the main process builds event runs for one company and as-of date after another, each with a fresh alias label so each is a new run; then every run built this way rebuilds. Exit: the count recorded in *Results*. (`rebuild-events --all` on the 203 stored runs is not repeated: `rebuild` does not change and v0.10.142 measured 203 of 203.)
+
+## Results
+
+dec.14.2026, a local copy of snapshot `warren-20261210T104556Z` (schema 27), never saved back. Scripts outside the repo: a writer adds a new file every 0.35 s, each in one transaction that takes the lock, stamps the file, copies one of 400 real Procter & Gamble files' sightings (jun.2023 to feb.2024) seen a few seconds earlier, and holds 0.3 s before it commits, as a real file's write takes time; beside it, event runs for Procter & Gamble as of 2024-02-19 (1,386 articles), one after another for two minutes, each a new run; then every run is rebuilt.
+
+| Read | Runs built | Rebuild | Differ | Files the writer wrote |
+|---|---|---|---|---|
+| As before this item (moment taken with no lock) | 45 | 0 | **45** | 126 |
+| `read_vintage` (code at Step 2) | 37 | **37** | 0 | 129 |
+
+Before the fix every run built beside a busy writer broke its own proof, as the analyst predicted. With the fix all rebuild, and the writer was not slowed (129 files against 126). Runs were slower (37 against 45 in two minutes) by the wait for the next second.
+
+`rebuild-events --all` on the 203 stored runs was not repeated: `rebuild` does not change, and v0.10.142 measured 203 of 203.
 
 ## Alternatives considered
 
