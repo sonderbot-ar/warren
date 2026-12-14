@@ -38,7 +38,7 @@ Exit: test 1 fails on `main` and passes on the branch; `python -m pytest -q`, `r
 ## Files to change
 
 - `domains/news/store.py`: `ingest_file` parses before it clears; the module docstring says so.
-- `tests/news/test_store.py`: three tests.
+- `tests/news/test_store.py`: four tests (five cases).
 
 ## Product impact
 
@@ -56,3 +56,5 @@ Design review dec.14.2026 (explainer and analyst; the professor was not asked, a
 
 - **Analyst: accept with changes.** Confirmed the bug is only on the `GdeltError` path (`store.py:129-139`); every other error from `read_file` (`gdelt.py:175-177`) is raised inside `with conn:` and rolled back, checked in memory. Confirmed the kept row stays stale (old `aliases_sha256`), so `stale_files`, `rematch` and `_window_read` (`nodes.py:240`) still retry it, and `read_vintage` keeps the file in stored runs. Taken: catch only `GdeltError` (now stated in Step 0) and test 4. Not taken: a `_window_read` check in test 1, since `stale_files` asserts the same field (`aliases_sha256`) without the orchestration setup. Filed as backlog: a recorded status for a GDELT file that passes its MD5 but will not unpack, instead of stopping a whole window.
 - **Explainer:** restated the design correctly. Taken: how `rebuild` detects the change, what the #873 rule is, why the clear commits, that only one step exists, how a file with bad rows is handled, and the test names (Results). Not taken: re-defining `stale_files` and the coverage report; they are named by file and defined in the #873 and #871 designs.
+
+Gatekeeper (PR #880): GO. `ruff` clean, `tests/news` 100 passed; the bug test fails against `main`'s `store.py` in a temporary worktree. Nit taken: the test count in *Files to change*.
