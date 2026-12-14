@@ -63,6 +63,7 @@ RANGE_NOTE_CODES = frozenset(
         "baseline_only",
         "basis_unchecked",
         "beyond_horizon",
+        "choices_differ",
         "code_differs",
         "coverage_is_baseline",
         "coverage_skipped",
@@ -77,6 +78,7 @@ RANGE_NOTE_CODES = frozenset(
         "scale_at_floor",
         "scale_not_yet",
         "shocked_plus_misses",
+        "surer_than_perfect",
     }
 )
 

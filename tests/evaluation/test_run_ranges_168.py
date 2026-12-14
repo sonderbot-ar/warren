@@ -98,7 +98,7 @@ def test_all_inside_sets_the_bound_and_the_note():
     assert c.bound == [pytest.approx(low), 1.0]
     (note,) = [n for n in c.notes if n.code == "all_or_none"]
     assert note.params == {"side": "inside", "n_calendar_quarters": 14, "low": c.bound[0],
-                           "high": 1.0}  # fmt: skip
+                           "high": 1.0, "n_blocks": 4, "target_in_blocks": True}  # fmt: skip
     assert "as low as 81%" in note.text and "independent" in note.text
     assert c.verdict == "too_wide"  # the share's, still
 

@@ -16,6 +16,7 @@ docs/designs/backlog-785-scaled-on-runs.md, docs/designs/backlog-785-streak.md (
 """
 
 import json
+import math
 import sqlite3
 import threading
 from dataclasses import asdict, dataclass, field, replace
@@ -25,7 +26,8 @@ import numpy as np
 
 from domains.analysis import dcf
 from domains.analysis import financial_math as fm
-from domains.analysis.dcf import YEARS
+from domains.analysis.dcf import GORDON, YEARS
+from domains.analysis.math_engine import USER_CHOICES, EngineError, UserChoice
 from domains.analysis.montecarlo import (
     DEFAULT_SAMPLES,
     _currency,
@@ -33,7 +35,7 @@ from domains.analysis.montecarlo import (
     sample_lines,
 )
 from domains.analysis.reported import Coded
-from domains.analysis.runs import load_assumptions, load_outputs
+from domains.analysis.runs import Assumption, load_assumptions, load_outputs
 from domains.analysis.text import Lesson
 from domains.evaluation import ranges as R
 from domains.evaluation import ranges_report as RR
@@ -611,18 +613,42 @@ def per_horizon(rows: list[dict]) -> list[dict]:
     return out
 
 
-def _all_or_none(share: float, k: int, bound: tuple[float, float]) -> Coded:
-    inside = share == 1.0
-    side = "inside" if inside else "outside"
-    how = (f"could still be as low as {bound[0]:.0%}" if inside
-           else f"could still be as high as {bound[1]:.0%}")  # fmt: skip
+def edge_note(e: RR.EdgeRead) -> Coded:
+    """The note of a cell read at the edge (backlog #168, #845): `all_or_none` or
+    `surer_than_perfect`. Shared by `run_ranges` and `track_record`."""
+    inside = e.side == "inside"
+    k = e.k
+    if e.reason == "all_or_none":
+        share = 1.0 if inside else 0.0
+        how = (f"could still be as low as {e.read[0]:.0%}" if inside
+               else f"could still be as high as {e.read[1]:.0%}")  # fmt: skip
+        blocks = RR.blocks_bound(k, e.side)
+        n_blocks = math.ceil(k / RR.BLOCK)
+        in_blocks = blocks[0] <= TARGET <= blocks[1]
+        verdict = "is not ruled out" if in_blocks else "is still ruled out"
+        return Coded(
+            "all_or_none",
+            {"side": e.side, "n_calendar_quarters": k, "low": e.read[0], "high": e.read[1],
+             "n_blocks": n_blocks, "target_in_blocks": in_blocks},
+            f"every one of the {k} calendar quarters fell {e.side} its range, so resampling them "
+            f"always gives {share:.0%}; counting each calendar quarter once and as independent, "
+            f"the share of calendar quarters {e.side} {how} (90% interval); counted more "
+            f"cautiously, with every four neighbouring quarters as one since one forecast covers "
+            f"four ({n_blocks} trials), an {TARGET:.0%} range {verdict}",
+        )  # fmt: skip
+    end = "perfect_low" if inside else "perfect_high"
+    edge = e.perfect[0] if inside else e.perfect[1]
+    other = "outside" if inside else "inside"
+    word = "at least" if inside else "at most"
+    which = "low" if inside else "high"
     return Coded(
-        "all_or_none",
-        {"side": side, "n_calendar_quarters": k, "low": bound[0], "high": bound[1]},
-        f"every one of the {k} calendar quarters fell {side} its range, so resampling them "
-        f"always gives {share:.0%}; counting each calendar quarter once and as independent, the "
-        f"share of calendar quarters {side} {how} (90% interval)",
-    )
+        "surer_than_perfect",
+        {"side": e.side, "n_calendar_quarters": k, end: edge, "low": e.read[0],
+         "high": e.read[1]},
+        f"resampling the {k} calendar quarters read surer than a record with no quarter "
+        f"{other} its range could be ({word} {edge:.0%}, 90% interval), so the {which} end is "
+        f"read as {edge:.0%}; the other end is still the resampled one",
+    )  # fmt: skip
 
 
 def verdict(share: float | None) -> str | None:
@@ -676,9 +702,10 @@ def coverage_cells(
                 judged = not missing and iv is not None
                 notes = []
                 bound = None
-                if judged and share in (0.0, 1.0):  # the bootstrap has nothing to resample
-                    bound = RR.all_or_none_bound(clusters, share == 1.0)
-                    notes.append(_all_or_none(share, clusters, bound))
+                edge = RR.edge_read(rs, iv) if judged else None
+                if edge is not None:  # the bootstrap fails at the edge (#168, #845)
+                    bound = edge.read
+                    notes.append(edge_note(edge))
                 read = bound or iv
                 if scope == "company" and judged and alls.get(item) is not None:
                     differs = not (read[0] <= alls[item] <= read[1])
@@ -766,6 +793,115 @@ def path_note(conn: sqlite3.Connection, run_id: str) -> Coded | None:
     )
 
 
+def _choices(rows) -> dict[str, str | None]:
+    """A run's owner choices, `{name: value}` for every name in `USER_CHOICES`, from its
+    `source = 'user'` rows (backlog #846). A missing `terminal_method` is Gordon on FCFF, the
+    engine's rule for runs made before it existed (`runs.CHOICES_ADDED_LATER`); any other missing
+    choice, or a row whose text can't be read back, is None: "not recorded", which never matches."""
+    out: dict[str, str | None] = {name: None for name in sorted(USER_CHOICES)}
+    out["terminal_method"] = GORDON
+    for row in rows:
+        if row["name"] not in USER_CHOICES:
+            continue
+        try:
+            out[row["name"]] = UserChoice.from_assumption(
+                Assumption(
+                    name=row["name"],
+                    period=row["period"],
+                    value=row["value"],
+                    source="user",
+                    method=row["method"],
+                )
+            ).value
+        except (EngineError, ValueError):  # pydantic's ValidationError is a ValueError
+            out[row["name"]] = None
+    return out
+
+
+def _user_rows(conn: sqlite3.Connection, run_ids: list[str]) -> dict[str, list]:
+    rows: dict[str, list] = {r: [] for r in run_ids}
+    for i in range(0, len(run_ids), 500):
+        chunk = run_ids[i : i + 500]
+        marks = ",".join("?" * len(chunk))
+        for row in conn.execute(
+            "SELECT run_id, name, period, value, method FROM assumptions "
+            f"WHERE source = 'user' AND run_id IN ({marks})",
+            chunk,
+        ):
+            rows[row["run_id"]].append(row)
+    return rows
+
+
+def known_origin_ids(known: list[R.ErrorPair]) -> list[str]:
+    """The origins whose misses build the range: those behind `known`, every company, horizon
+    and pool (an upper bound when a horizon or pool draws no range), backlog #849."""
+    return sorted({p.origin_id for p in known})
+
+
+def _origin_column(conn: sqlite3.Connection, column: str, origin_ids: list[str]) -> list[tuple]:
+    """`column` of each ok origin in `origin_ids`, read in chunks of 500."""
+    out = []
+    for i in range(0, len(origin_ids), 500):
+        chunk = origin_ids[i : i + 500]
+        marks = ",".join("?" * len(chunk))
+        out += [tuple(r) for r in conn.execute(
+            f"SELECT {column} FROM forecast_origins WHERE origin_id IN ({marks}) "
+            "AND status = 'ok'", chunk)]  # fmt: skip
+    return out
+
+
+def code_versions_of(conn: sqlite3.Connection, origin_ids: list[str]) -> list[str]:
+    """The code versions of the ok origins in `origin_ids`."""
+    return sorted({v for (v,) in _origin_column(conn, "code_version", origin_ids)})
+
+
+def code_versions(conn: sqlite3.Connection, known: list[R.ErrorPair]) -> list[str]:
+    """The code versions of the origins whose misses build the range (backlog #849)."""
+    return code_versions_of(conn, known_origin_ids(known))
+
+
+def choices_note(conn: sqlite3.Connection, run_id: str, known: list[R.ErrorPair]) -> Coded | None:
+    """`choices_differ` when the owner's method choices of `run_id` (of its parent, for a
+    what-if: the run built from data) differ from those of any origin whose misses build the
+    range (the origins behind `known`), backlog #846; None otherwise, and when no such origin
+    has a run."""
+    row = conn.execute("SELECT parent_run_id FROM runs WHERE run_id = ?", (run_id,)).fetchone()
+    root = row["parent_run_id"] or run_id
+    origin_runs = [r for (r,) in _origin_column(conn, "run_id", known_origin_ids(known))
+                   if r is not None]  # fmt: skip
+    if not origin_runs:
+        return None
+    rows = _user_rows(conn, sorted({*origin_runs, root}))
+    mine = _choices(rows[root])
+    theirs = [_choices(rows[r]) for r in origin_runs]
+    differs = []
+    for name, value in mine.items():
+        counts: dict = {}
+        for c in theirs:
+            counts[c[name]] = counts.get(c[name], 0) + 1
+        if value is None or set(counts) != {value}:
+            values = sorted(counts, key=lambda v: (v is None, v or ""))
+            differs.append({"name": name, "run": value,
+                            "origins": [{"value": v, "n": counts[v]} for v in values]})  # fmt: skip
+    if not differs:
+        return None
+
+    def said(v):
+        return "not recorded" if v is None else v
+
+    parts = "; ".join(
+        f"{d['name']}: the run's {said(d['run'])}, theirs "
+        + ", ".join(f"{said(o['value'])} ({o['n']})" for o in d["origins"])
+        for d in differs
+    )
+    return Coded(
+        "choices_differ",
+        {"run_choices": mine, "n_origins": len(theirs), "differs": differs},
+        "the run was made under other method choices than the past forecasts whose misses build "
+        f"this range ({parts}); the range measures those forecasts, not this run's method",
+    )
+
+
 def run_ranges(
     conn: sqlite3.Connection,
     run_id: str,
@@ -829,9 +965,7 @@ def run_ranges(
     newest = max((p.filed_at for p in pairs), default=None)
     if newest is not None and on > newest:
         notes.append(_stale(on, newest))
-    versions = sorted({r[0] for r in conn.execute(  # only origins whose misses the run can use
-        "SELECT DISTINCT code_version FROM forecast_origins WHERE status = 'ok' AND as_of < ?",
-        (on.isoformat(),))})  # fmt: skip
+    versions = code_versions(conn, known)  # the origins whose misses build the range
     if versions and run["code_version"] not in versions:
         notes.append(Coded(
             "code_differs",
@@ -839,6 +973,9 @@ def run_ranges(
             f"the run was made with code {run['code_version']}; the past misses are those of the "
             f"baseline built with {', '.join(versions)}",
         ))  # fmt: skip
+    choices = choices_note(conn, run_id, known)
+    if choices is not None:
+        notes.append(choices)
     path = path_note(conn, run_id)
     if path is not None:
         notes.append(path)

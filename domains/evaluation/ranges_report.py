@@ -88,6 +88,56 @@ def all_or_none_bound(k: int, all_inside: bool) -> tuple[float, float]:
     return (edge, 1.0) if all_inside else (0.0, 1.0 - edge)
 
 
+def perfect_bound(k: int, side: str) -> tuple[float, float]:
+    """The exact 90% interval of a record whose k calendar quarters all fell on `side`
+    (`inside` or `outside`): `all_or_none_bound`. Its low (inside) end is the 95% one-sided
+    lower limit of Clopper & Pearson (1934)."""
+    return all_or_none_bound(k, side == "inside")
+
+
+def blocks_bound(k: int, side: str) -> tuple[float, float]:
+    """`perfect_bound` on ⌈k / BLOCK⌉ trials (backlog #845): a cautious sensitivity where every
+    four neighbouring quarters count as one, since one forecast covers four (blocks as in
+    Künsch 1989). Not a bound on dependence: adjacent blocks still share origins."""
+    return perfect_bound(math.ceil(k / BLOCK), side)
+
+
+@dataclass(frozen=True)
+class EdgeRead:
+    """How a judged cell is read at the edge (backlog #845): `reason` is `all_or_none` (every
+    row on `side`) or `surer_than_perfect` (the bootstrap read surer than a record with no
+    row off could be, so its end is moved to that record's); `perfect` is that record's
+    interval on the same k."""
+
+    reason: str
+    side: str
+    k: int
+    read: tuple[float, float]
+    perfect: tuple[float, float]
+
+
+def edge_read(rows: list[dict], interval: tuple[float, float] | None) -> EdgeRead | None:
+    """The interval a judged cell is read by when the bootstrap fails at the edge (backlog
+    #845): a record with a miss is never read as surer than one with none on the same k
+    calendar quarters (scored clusters, as the bootstrap resamples). None: the bootstrap
+    stands."""
+    rs = scored(rows)
+    k = len(_clusters(rs))
+    if not k or interval is None:
+        return None
+    c = cover(rs)
+    side = "inside" if c.share >= 0.5 else "outside"
+    perfect = perfect_bound(k, side)
+    if c.inside in (0, c.n):
+        return EdgeRead("all_or_none", side, k, perfect, perfect)
+    lo, hi = interval
+    if side == "inside" and lo > perfect[0]:
+        return EdgeRead("surer_than_perfect", side, k, (perfect[0], hi), perfect)
+    if side == "outside" and hi < perfect[1]:
+        return EdgeRead("surer_than_perfect", side, k, (lo, perfect[1]), perfect)
+    return None
+
+
 def cluster_bootstrap(
     rows: list[dict], draws: int = BOOTSTRAP_DRAWS, seed: int = BOOTSTRAP_SEED
 ) -> tuple[float, float] | None:
