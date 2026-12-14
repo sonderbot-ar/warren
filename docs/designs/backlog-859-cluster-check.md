@@ -1,6 +1,6 @@
 # Backlog #859: how often the news grouping splits or merges a story wrongly
 
-Status: built and scored (dec.14.2026); PR open. Branch `backlog-859-cluster-check`. From the dec.13.2026 scout run (#858, HLGD, NO-GO), where the analyst found that M5's promised check of event clustering was never delivered.
+Status: merged (dec.14.2026) as v0.10.141, PR #864 (merge `8da20de`). Branch `backlog-859-cluster-check`. From the dec.13.2026 scout run (#858, HLGD, NO-GO), where the analyst found that M5's promised check of event clustering was never delivered.
 
 ## Problem
 
