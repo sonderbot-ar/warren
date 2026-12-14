@@ -217,6 +217,83 @@ def test_a_file_read_before_keeps_its_rows_when_it_cant_be_fetched_again(conn, a
     assert store.stale_files(conn, wider) == [URL1]  # still to be read again
 
 
+def _read_then_widen(conn, aliases, tmp_path):
+    """An `ok` file with one sighting, and a wider alias set that makes it stale."""
+    entry, content = gkg_file(URL1, [gkg_line("https://a.com/1", ["microsoft"], "t")])
+    store.ingest_file(conn, entry, aliases, lambda _: content, lambda: NOW)
+    extra = tmp_path / "aliases.csv"
+    extra.write_text(matching.ALIASES_PATH.read_text() + "MSFT,contoso,subsidiary,,made up\n")
+    return entry, content, matching.load_aliases(conn, extra)
+
+
+def _file_state(conn):
+    row = conn.execute("SELECT * FROM news_files WHERE file_url = ?", (URL1,)).fetchone()
+    sightings = conn.execute("SELECT * FROM article_sightings ORDER BY article_id").fetchall()
+    matches = conn.execute("SELECT * FROM article_companies ORDER BY article_id, cik").fetchall()
+    return tuple(row), [tuple(r) for r in sightings], [tuple(r) for r in matches]
+
+
+def test_a_corrupt_re_download_keeps_a_file_already_read(conn, aliases, tmp_path):
+    # backlog #876: the old code cleared the rows, then recorded bad_md5 with a new stamp
+    entry, content, wider = _read_then_widen(conn, aliases, tmp_path)
+    before = _file_state(conn)
+    later = NOW + timedelta(days=30)
+    result = store.ingest_file(conn, entry, wider, lambda _: content + b"x", lambda: later)
+    assert result.status == "bad_md5"
+    assert _file_state(conn) == before  # status, alias set, stamp, counts, sightings, matches
+    assert len(before[1]) == 1
+    assert store.stale_files(conn, wider) == [URL1]  # still to be read again
+
+
+def test_a_stale_file_kept_after_a_corrupt_download_is_read_on_the_next_good_one(
+    conn, aliases, tmp_path
+):
+    entry, _, wider = _read_then_widen(conn, aliases, tmp_path)
+    store.ingest_file(conn, entry, wider, lambda _: b"corrupt", lambda: NOW)
+    lines = [
+        gkg_line("https://a.com/1", ["microsoft"], "t"),
+        gkg_line("https://a.com/2", ["contoso"], "u"),
+    ]
+    good, content = gkg_file(URL1, lines)
+    later = NOW + timedelta(days=1)
+    result = store.ingest_file(conn, good, wider, lambda _: content, lambda: later)
+    assert (result.status, result.rows_kept) == ("ok", 2)
+    assert store.stale_files(conn, wider) == []
+    row = conn.execute("SELECT aliases_sha256, fetched_at FROM news_files").fetchone()
+    assert tuple(row) == (wider.sha256, store.iso(later))
+
+
+def test_a_corrupt_first_download_is_still_recorded_bad_md5(conn, aliases):
+    entry, content = gkg_file(URL1, [gkg_line("https://a.com/1", ["microsoft"], "t")])
+    result = store.ingest_file(conn, entry, aliases, lambda _: content + b"x", lambda: NOW)
+    assert result.status == "bad_md5"
+    row = conn.execute("SELECT status, fetched_at FROM news_files").fetchone()
+    assert tuple(row) == ("bad_md5", store.iso(NOW))
+
+
+def _two_file_zip() -> bytes:
+    buffer = io.BytesIO()
+    with zipfile.ZipFile(buffer, "w") as archive:
+        archive.writestr("a.gkg.csv", "")
+        archive.writestr("b.gkg.csv", "")
+    return buffer.getvalue()
+
+
+@pytest.mark.parametrize(
+    ("content", "error"), [(b"not a zip", zipfile.BadZipFile), (_two_file_zip(), ValueError)]
+)
+def test_a_file_that_passes_its_md5_but_wont_unpack_stops_the_read_and_keeps_the_rows(
+    conn, aliases, tmp_path, content, error
+):
+    # GDELT's own broken file is loud, never a recorded status (analyst, #876 review)
+    entry, _, wider = _read_then_widen(conn, aliases, tmp_path)
+    before = _file_state(conn)
+    broken = MasterEntry(URL1, len(content), hashlib.md5(content).hexdigest())  # noqa: S324
+    with pytest.raises(error):
+        store.ingest_file(conn, broken, wider, lambda _: content, lambda: NOW)
+    assert _file_state(conn) == before
+
+
 def test_a_title_made_from_the_url_is_kept_but_doesnt_match_a_company(conn, aliases):
     line = gkg_line("https://a.com/news/microsoft-cuts-revenue-forecast-12345.html", [], "")
     line = line.rsplit("\t", 1)[0] + "\t"  # no PAGE_TITLE, as in GDELT files before oct.2019
