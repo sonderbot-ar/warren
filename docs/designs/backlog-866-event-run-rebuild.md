@@ -1,6 +1,6 @@
 # Backlog #866: stored news event runs that no longer rebuild
 
-Status: in progress (dec.14.2026). Branch `backlog-866-event-run-rebuild`. From the #859 check (PR #864), which skipped 26 of 203 stored event runs because their input had changed.
+Status: built, gatekeeper GO (dec.14.2026), PR #869. Branch `backlog-866-event-run-rebuild`. From the #859 check (PR #864), which skipped 26 of 203 stored event runs because their input had changed.
 
 ## Problem
 
@@ -50,7 +50,7 @@ dec.14.2026, snapshot `warren-20261210T104556Z` (schema 27).
 
 *Before the fix* (a one-off script, the same query as `items_as_of` with and without the download bound): 177 of 203 runs match their stored hash; the 26 others match it exactly once sightings from files downloaded after the run are left out. Per run, articles read today vs by the run: CAT 2019-10-23 537 vs 525; CAT 2020-08-19 814/647; KO 2019-07-23 54/38; KO 2021-11-01 1,980/921; KO 2022-08-20 2,734/1,352; XOM 2019-08-19 782/697; XOM 2020-03-09 2,263/2,026; XOM 2020-11-30 2,718/2,360; XOM 2023-10-11 6,083/4,890; PG 2019-07-30 142/135; PG 2024-02-19 1,386/820; WMT 2022-07-25 21,841/12,582; WMT 2022-11-15 24,504/14,955; WMT 2025-08-21 36,382/19,897; WMT 2025-09-19 37,061/19,048; JNJ 2019-08-26 974/943; JNJ 2021-04-13 12,732/11,565; JNJ 2021-11-12 14,702/12,895; JNJ 2022-05-23 14,974/12,947; AAPL 2019-05-19 561/524; AAPL 2020-02-17 9,607/5,844; AAPL 2022-11-06 47,151/29,111; MSFT 2022-06-02 21,948/13,837; MSFT 2023-01-18 26,998/18,552; MSFT 2023-05-20 30,400/20,118; MSFT 2023-10-13 33,191/22,244. The newest added sighting in each run is before its case window (the 7 days ending on the date), so the added news is older history, not the week the AI reads.
 
-*After the fix:* `python -m domains.news rebuild-events --all`: RESULT_PENDING.
+*After the fix:* `python -m domains.news rebuild-events --all` (code at `c9e20c1`): "203 of 203 event runs rebuilt: same events; 0 differ", exit 0, 43 minutes. Gatekeeper's condition met.
 
 ## Alternatives considered
 
