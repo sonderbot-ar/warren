@@ -1,6 +1,6 @@
 # Backlog #876: a corrupt re-download never wipes a file already read
 
-Status: PR open (dec.14.2026). Branch `backlog-876-reread-keeps-rows`. From the #873 design review (analyst).
+Status: merged (dec.14.2026) as v0.10.145, PR #880 (merge `6cc15bb`), after CI and a gatekeeper GO. Branch `backlog-876-reread-keeps-rows`. From the #873 design review (analyst).
 
 ## Problem
 
