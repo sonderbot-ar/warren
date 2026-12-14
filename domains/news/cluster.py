@@ -58,6 +58,7 @@ class Event:
     tokens: set[str] = field(default_factory=set)
     themes: set[str] = field(default_factory=set)
     joined_by_themes: int = 0  # joins that needed the theme branch (reported in Step 5)
+    themed: set[str] = field(default_factory=set)  # their article ids (backlog #859)
 
     @property
     def last_seen(self) -> datetime:
@@ -151,6 +152,7 @@ def cluster(items: list[Item], words: frozenset[str], params: dict = PARAMS) -> 
             events.append(best)
         elif by_themes:
             best.joined_by_themes += 1
+            best.themed.add(item.article_id)
         best.items.append(item)
         if len(best.items) <= SEED_ARTICLES:
             for w in mine - best.tokens:
