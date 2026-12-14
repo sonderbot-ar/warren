@@ -376,3 +376,48 @@ def test_ingest_file_stamps_its_download_while_it_holds_the_write_lock(conn, ali
     assert store.ingest_file(conn, third, aliases, gone, locked_clock).status == "missing"
     assert store.ingest_file(conn, fourth, aliases, offline, locked_clock).status == "fetch_error"
     assert len(stamps) == 4
+
+
+def test_a_missing_slot_never_replaces_a_file_already_read(conn, aliases):
+    """Backlog #873: a slot the master list no longer names keeps its stored file. Marking it
+    missing would restamp `fetched_at` and drop its sightings from every earlier vintage."""
+    entry, content = gkg_file(URL1, [gkg_line("https://a.com/1", ["microsoft"], "Microsoft t")])
+    assert store.ingest_file(conn, entry, aliases, lambda _: content, lambda: NOW).status == "ok"
+
+    def stored():
+        row = conn.execute(
+            "SELECT status, md5, rows_total, rows_kept, aliases_sha256, fetched_at "
+            "FROM news_files WHERE file_url = ?",
+            (URL1,),
+        ).fetchone()
+        sightings = conn.execute(
+            "SELECT COUNT(*) FROM article_sightings WHERE file_url = ?", (URL1,)
+        ).fetchone()[0]
+        return tuple(row), sightings
+
+    before = stored()
+    assert before[0][0] == "ok" and before[1] == 1
+    later = NOW + timedelta(days=3)
+    assert store.record_missing_slot(conn, T0, aliases, later).status == "skipped"
+    # the same through a window whose master list has lost the file
+    [result] = store.ingest_window(conn, {}, T0, T0 + URL_STEP, aliases, lambda _: 1 / 0,
+                                   lambda: later)  # fmt: skip
+    assert (result.file_url, result.status) == (URL1, "skipped")
+    assert stored() == before
+    assert not conn.in_transaction
+
+
+def test_a_missing_slot_still_replaces_a_file_that_failed(conn, aliases):
+    """Only a read file is kept: a failed download or a bad checksum holds no sightings, and
+    becomes missing when the master list no longer names it."""
+    entry, content = gkg_file(URL1, [gkg_line("https://a.com/1", ["microsoft"], "t")])
+    wrong = MasterEntry(entry.url, entry.size, "0" * 32)
+    assert store.ingest_file(conn, wrong, aliases, lambda _: content, lambda: NOW).status == (
+        "bad_md5"
+    )
+    later = NOW + timedelta(days=3)
+    assert store.record_missing_slot(conn, T0, aliases, later).status == "missing"
+    row = conn.execute(
+        "SELECT status, fetched_at FROM news_files WHERE file_url = ?", (URL1,)
+    ).fetchone()
+    assert tuple(row) == ("missing", store.iso(later))
