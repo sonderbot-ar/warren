@@ -382,3 +382,35 @@ def test_a_database_in_memory_reads_without_a_lock():
             assert read_at == store.iso(NOW)
     finally:
         memory.close()
+
+
+def test_the_read_ends_when_letting_go_of_the_lock_fails(conn, monkeypatch):
+    """Backlog #873: if the lock's ROLLBACK raises on the way out, the run's read on `conn` is
+    rolled back too, so the connection is never left holding an open read."""
+    real_connect = sqlite3.connect
+
+    class FailingLetGo:
+        def __init__(self, inner):
+            self.inner = inner
+
+        def execute(self, sql, *args):
+            if sql == "ROLLBACK":
+                self.inner.execute(sql)  # the real lock is let go; the error is the test's
+                raise sqlite3.OperationalError("disk I/O error")
+            return self.inner.execute(sql, *args)
+
+        def close(self):
+            self.inner.close()
+
+    monkeypatch.setattr(
+        cluster.sqlite3, "connect", lambda *a, **k: FailingLetGo(real_connect(*a, **k))
+    )
+    clock = [NOW]
+
+    def sleep(seconds: float) -> None:
+        clock[0] += timedelta(seconds=seconds)
+
+    with pytest.raises(sqlite3.OperationalError, match="disk I/O"):
+        with cluster.read_vintage(conn, lambda: clock[0], sleep):
+            pytest.fail("the block must not run when the lock was not let go")
+    assert not conn.in_transaction
