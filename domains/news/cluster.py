@@ -9,7 +9,9 @@ headline rule, only articles whose headline passes it feed events (Step 6).
 
 An event run stores its parameters and a hash of the sightings it read, so `rebuild` can cluster
 the same stored sightings again and check every event, the news analogue of reproducing a run
-to the cent.
+to the cent. A run's `created_at` is the moment it read its sightings, and `rebuild` reads only
+files downloaded by then: a later download can add sightings GDELT saw before the as-of date,
+which a run built earlier never read (backlog #866).
 """
 
 import hashlib
@@ -19,7 +21,7 @@ import sqlite3
 import statistics
 from collections import Counter
 from dataclasses import dataclass, field
-from datetime import date, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
@@ -90,20 +92,23 @@ def items_as_of(
     as_of: date,
     tz: ZoneInfo = CASE_TZ,
     rule: HeadlineRule | None = None,
+    read_by: str | None = None,
 ) -> list[Item]:
     """Each article matched to the company, as its earliest sighting known by `as_of`; with a
-    rule, only those whose headline passes it."""
-    rows = conn.execute(
-        """
+    rule, only those whose headline passes it. With `read_by` (an ISO UTC time, as stored), only
+    sightings from files downloaded by then: what a run made at that moment read."""
+    sql = """
         SELECT s.article_id, s.file_url, a.source, s.seen_at, s.title, s.tone, s.themes_json
         FROM article_sightings s
         JOIN articles a USING (article_id)
         JOIN article_companies c ON c.article_id = s.article_id AND c.file_url = s.file_url
         WHERE c.cik = ? AND s.seen_at < ?
-        ORDER BY s.article_id, s.seen_at, s.file_url
-        """,
-        (cik, iso(known_by(as_of, tz))),
-    )
+        """
+    args: list = [cik, iso(known_by(as_of, tz))]
+    if read_by is not None:
+        sql += " AND s.file_url IN (SELECT file_url FROM news_files WHERE fetched_at <= ?)"
+        args.append(read_by)
+    rows = conn.execute(sql + " ORDER BY s.article_id, s.seen_at, s.file_url", args)
     earliest: dict[str, Item] = {}
     for r in rows:
         if r["article_id"] not in earliest:
@@ -199,7 +204,9 @@ def run_events(
     params: dict = PARAMS,
     rule: HeadlineRule | None = None,
 ) -> str:
-    """Cluster as of a date and store the run; the same input returns the stored run."""
+    """Cluster as of a date and store the run; the same input returns the stored run. The run's
+    `created_at` is the moment its sightings were read, taken before the read."""
+    read_at = iso(datetime.now(UTC))
     items = items_as_of(conn, cik, as_of, tz, rule)
     digest = input_sha256(items)
     # the alias set decides which words are dropped from titles, and the headline rule which
@@ -215,8 +222,17 @@ def run_events(
     with conn:
         conn.execute(
             "INSERT INTO event_runs (event_run_id, cik, as_of, tz, params_json, input_sha256, "
-            "code_version) VALUES (?, ?, ?, ?, ?, ?, ?)",
-            (run_id, cik, as_of.isoformat(), str(tz), params_json, digest, code_version()),
+            "code_version, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+            (
+                run_id,
+                cik,
+                as_of.isoformat(),
+                str(tz),
+                params_json,
+                digest,
+                code_version(),
+                read_at,
+            ),  # fmt: skip
         )
         for e in events:
             conn.execute(
@@ -253,7 +269,8 @@ def stored_events(conn: sqlite3.Connection, run_id: str) -> list[dict]:
 def rebuild(
     conn: sqlite3.Connection, run_id: str, aliases: AliasSet, rule: HeadlineRule | None = None
 ) -> list[str]:
-    """Differences between a stored run and clustering its sightings again; empty means equal."""
+    """Differences between a stored run and clustering its sightings again; empty means equal.
+    Only files downloaded by the run's `created_at` are read (backlog #866)."""
     run = conn.execute("SELECT * FROM event_runs WHERE event_run_id = ?", (run_id,)).fetchone()
     if run is None:
         return [f"no event run {run_id}"]
@@ -263,9 +280,12 @@ def rebuild(
         return ["aliases changed: the run used another alias set"]
     if params.get("headlines_sha256") != (rule.sha256 if rule else None):
         return ["headline rule changed: the run used another rule, or none"]
-    items = items_as_of(conn, run["cik"], as_of, tz, rule)
+    items = items_as_of(conn, run["cik"], as_of, tz, rule, read_by=run["created_at"])
     if input_sha256(items) != run["input_sha256"]:
-        return ["input changed: the stored sightings known by the as-of date are not the same"]
+        return [
+            "input changed: the stored sightings known by the as-of date, from files downloaded "
+            "by the run, are not the same"
+        ]
     fresh = [
         describe(e, run["cik"], as_of)
         for e in cluster(items, company_words(aliases, run["cik"]), params)

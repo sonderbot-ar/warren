@@ -61,11 +61,11 @@ def test_input_order_doesnt_change_events():
     assert ids(cluster.cluster(items, WORDS)) == ids(cluster.cluster(shuffled, WORDS))
 
 
-def add(conn, url, title, seen_at, file_url, aliases):
+def add(conn, url, title, seen_at, file_url, aliases, fetched_at=NOW):
     conn.execute(
         "INSERT OR IGNORE INTO news_files (file_url, file_ts, status, aliases_sha256, fetched_at) "
         "VALUES (?, ?, 'ok', ?, ?)",
-        (file_url, store.iso(seen_at), aliases.sha256, store.iso(NOW)),
+        (file_url, store.iso(seen_at), aliases.sha256, store.iso(fetched_at)),
     )
     record = ArticleRecord(url, "reuters.com", seen_at, title, False, -1.0, ("ECON_CURRENCY",),
                            ("microsoft",), file_url)  # fmt: skip
@@ -123,6 +123,56 @@ def test_an_event_run_rebuilds_and_detects_a_changed_input(conn):
     assert cluster.rebuild(conn, run, other)[0].startswith("aliases changed")
     assert cluster.run_events(conn, MSFT, date(2022, 6, 2), other) != run
     add(conn, "https://d.com/4", "Microsoft forecast", T0 - timedelta(hours=1), "f0", aliases)
+    assert cluster.rebuild(conn, run, aliases)[0].startswith("input changed")
+
+
+def _created_at(conn, run):
+    stamp = conn.execute("SELECT created_at FROM event_runs WHERE event_run_id = ?", (run,))
+    return datetime.fromisoformat(stamp.fetchone()[0])
+
+
+def test_a_run_is_stamped_with_the_moment_it_read_its_sightings(conn):
+    aliases = matching.load_aliases(conn)
+    add(conn, "https://a.com/1", "Microsoft cuts forecast", T0, "f1", aliases)
+    before = datetime.now(UTC).replace(microsecond=0)
+    run = cluster.run_events(conn, MSFT, date(2022, 6, 2), aliases)
+    assert before <= _created_at(conn, run) <= datetime.now(UTC)
+
+
+def test_a_later_download_of_older_news_leaves_a_stored_run_rebuildable(conn):
+    """Backlog #866: a file downloaded after a run can hold sightings GDELT saw before the as-of
+    date. The stored run never read them, so `rebuild` reads only files downloaded by the run;
+    a new run reads them and is a new run."""
+    aliases = matching.load_aliases(conn)
+    as_of, first = date(2022, 6, 2), NOW - timedelta(days=10)
+    add(conn, "https://a.com/1", "Microsoft cuts forecast", T0, "f1", aliases, fetched_at=first)
+    run = cluster.run_events(conn, MSFT, as_of, aliases)
+    # the run was made between the two downloads, as the 26 case runs were (nov.01.2026)
+    made = store.iso(NOW - timedelta(days=5))
+    conn.execute("UPDATE event_runs SET created_at = ? WHERE event_run_id = ?", (made, run))
+    add(conn, "https://d.com/4", "Microsoft cuts forecast again", T0 - timedelta(hours=1), "f0",
+        aliases)  # fmt: skip
+    # the same article seen earlier, in another later file: its earliest sighting moves
+    add(conn, "https://a.com/1", "Microsoft forecast", T0 - timedelta(hours=2), "f-1", aliases)
+    assert len(cluster.items_as_of(conn, MSFT, as_of)) == 2
+    [read] = cluster.items_as_of(conn, MSFT, as_of, read_by=made)
+    assert read.file_url == "f1" and read.seen_at == T0
+    assert cluster.rebuild(conn, run, aliases) == []
+    [event] = cluster.stored_events(conn, run)
+    assert event["article_count"] == 1
+    fresh = cluster.run_events(conn, MSFT, as_of, aliases)
+    assert fresh != run and cluster.stored_events(conn, fresh)[0]["article_count"] == 2
+    assert cluster.rebuild(conn, fresh, aliases) == []
+
+
+def test_a_file_downloaded_again_after_the_run_is_a_changed_input(conn):
+    """Downloading a file again (`rematch`) replaces its sightings and moves its download time,
+    so the run can no longer be shown to read the same sightings: `rebuild` says so."""
+    aliases = matching.load_aliases(conn)
+    add(conn, "https://a.com/1", "Microsoft cuts forecast", T0, "f1", aliases)
+    run = cluster.run_events(conn, MSFT, date(2022, 6, 2), aliases)
+    later = store.iso(_created_at(conn, run) + timedelta(days=1))
+    conn.execute("UPDATE news_files SET fetched_at = ? WHERE file_url = 'f1'", (later,))
     assert cluster.rebuild(conn, run, aliases)[0].startswith("input changed")
 
 
