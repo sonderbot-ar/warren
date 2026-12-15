@@ -7,6 +7,7 @@ import pytest
 from domains.evaluation import backtest_report
 from domains.evaluation.__main__ import main
 from domains.evaluation.backtest_batch import reproduce_batch, run_backtest
+from domains.evaluation.harness import EvaluationError
 from tests.evaluation.test_harness import TODAY, case
 from tests.evaluation.test_llm_variants import answer, proposal, stored_set
 
@@ -131,7 +132,9 @@ def test_the_cli_runs_the_backtest_and_reproduces_it(company, monkeypatch, tmp_p
 
     monkeypatch.setattr(cli, "get_db_connection", Same)
     monkeypatch.setattr(
-        cli, "run_backtest", lambda conn, cases, sha, guides, gsha, actuals_as_of: backtest(conn)
+        cli,
+        "run_backtest",
+        lambda conn, cases, sha, guides, gsha, actuals_as_of, headline_rule_version: backtest(conn),
     )
     monkeypatch.setattr(cli, "write_report", lambda conn, b: tmp_path / f"{b}.md")
     write = backtest_report.write_report
@@ -291,3 +294,167 @@ def test_a_fixed_actuals_date_is_refused_until_it_has_ended():
     monday_over = datetime(2026, 11, 17, 5, 0, tzinfo=UTC)
     assert _actuals_as_of(date(2026, 11, 16), monday_over) == date(2026, 11, 16)
     assert _actuals_as_of(date(2026, 11, 15), monday_over) == date(2026, 11, 15)
+
+
+# -- one news reading per batch (backlog #890) -------------------------------------------------
+
+V1, V2 = "1" * 64, "2" * 64
+
+
+def reading(conn, variant, **params):
+    conn.execute(
+        "UPDATE event_runs SET params_json = ? WHERE event_run_id = ?",
+        (json.dumps(params, sort_keys=True), f"run_{variant}"),
+    )
+    conn.commit()
+
+
+@pytest.fixture
+def versions(monkeypatch):
+    from domains.evaluation import backtest_batch
+
+    monkeypatch.setattr(backtest_batch, "rule_versions", lambda conn: {V1: 1, V2: 2})
+    monkeypatch.setattr(backtest_report, "rule_versions", lambda conn: {V1: 1, V2: 2})
+
+
+def stored_batches(conn):
+    return conn.execute("SELECT COUNT(*) FROM eval_batches").fetchone()[0]
+
+
+def test_a_batch_records_each_cases_headline_rule_and_its_news_reading(company, versions):
+    two_sets(company)
+    reading(company, "named", headlines_sha256=V1, aliases_sha256="a", jaccard=0.3)
+    reading(company, "masked", headlines_sha256=V1, aliases_sha256="a", jaccard=0.3)
+    batch = backtest(company)
+    notes = json.loads(company.execute("SELECT notes FROM eval_batches").fetchone()[0])
+    assert notes["headline_rules"] == {case().case_id: {"named": V1, "masked": V1}}
+    assert notes["news_params"] == {"headlines_sha256": V1, "aliases_sha256": "a", "jaccard": 0.3}
+    assert "News read under headline rule version 1." in backtest_report.render(company, batch)
+
+
+def test_a_mix_of_headline_rules_is_refused_and_nothing_is_stored(company, versions):
+    two_sets(company)
+    reading(company, "named", headlines_sha256=V1)
+    reading(company, "masked", headlines_sha256=V2)
+    with pytest.raises(EvaluationError) as e:
+        backtest(company)
+    text = str(e.value)
+    assert "read news in 2 ways, differing in the headline rule" in text
+    assert f"headline rule version 1: 1 case ({case().case_id})" in text
+    assert f"headline rule version 2: 1 case ({case().case_id})" in text
+    assert stored_batches(company) == 0
+    assert company.execute("SELECT COUNT(*) FROM eval_failures").fetchone()[0] == 0
+    assert company.execute("SELECT COUNT(*) FROM eval_results").fetchone()[0] == 0
+
+
+def test_an_unknown_rule_is_named_by_its_short_hash_and_none_counts_as_a_reading(company):
+    two_sets(company)
+    reading(company, "named", headlines_sha256="abcdef0123456789" * 4)
+    reading(company, "masked")  # a run made without a headline rule
+    with pytest.raises(EvaluationError) as e:
+        backtest(company)
+    assert "headline rule abcdef012345: 1 case" in str(e.value)
+    assert "no headline rule: 1 case" in str(e.value)
+
+
+@pytest.mark.parametrize(
+    ("masked", "differs"),
+    [
+        ({"headlines_sha256": V1, "aliases_sha256": "b", "jaccard": 0.3}, "the alias set"),
+        ({"headlines_sha256": V1, "aliases_sha256": "a", "jaccard": 0.4},
+         "the clustering parameters jaccard"),
+    ],
+)  # fmt: skip
+def test_a_mix_names_what_differs(company, versions, masked, differs):
+    two_sets(company)
+    reading(company, "named", headlines_sha256=V1, aliases_sha256="a", jaccard=0.3)
+    reading(company, "masked", **masked)
+    with pytest.raises(EvaluationError, match=f"differing in {differs}"):
+        backtest(company)
+
+
+def chosen(conn, version):
+    return run_backtest(conn, [case()], "sha", actuals_as_of=TODAY, today=TODAY, n_samples=N,
+                        headline_rule_version=version)  # fmt: skip
+
+
+def test_a_chosen_version_scores_its_cases_and_fails_the_others_with_a_reason(company, versions):
+    two_sets(company)
+    reading(company, "named", headlines_sha256=V1)
+    reading(company, "masked", headlines_sha256=V2)
+    batch = chosen(company, 2)
+    reason = company.execute("SELECT reason FROM eval_failures WHERE batch_id = ?", (batch,))
+    assert reason.fetchone()[0] == (
+        "read news under headline rule version 1, the batch scores headline rule version 2"
+    )
+    assert company.execute("SELECT COUNT(*) FROM eval_results").fetchone()[0] == 0
+    notes = json.loads(company.execute("SELECT notes FROM eval_batches").fetchone()[0])
+    assert notes["sets"] == {} and notes["headline_rules"] == {} and notes["news_params"] is None
+    assert "No case read news." in backtest_report.render(company, batch)
+    reading(company, "named", headlines_sha256=V2)
+    batch = chosen(company, 2)
+    assert company.execute(
+        "SELECT COUNT(*) FROM eval_failures WHERE batch_id = ?", (batch,)
+    ).fetchone()[0] == 0  # fmt: skip
+    with pytest.raises(EvaluationError, match="version 3 is not known"):
+        chosen(company, 3)
+
+
+def test_a_quiet_variant_reads_its_latest_event_run(company):
+    from domains.evaluation.backtest_batch import news_read
+
+    two_sets(company)
+    reading(company, "masked", headlines_sha256=V2)
+    named = company.execute("SELECT set_id FROM proposal_sets WHERE variant = 'named'")
+    read = news_read(company, case().case_id, {"named": named.fetchone()[0]})
+    assert read == {"named": {}, "masked": {"headlines_sha256": V2}}
+
+
+def test_a_changed_rule_fails_the_reproduce_check_and_old_batches_skip_it(company, versions):
+    two_sets(company)
+    reading(company, "named", headlines_sha256=V1)
+    reading(company, "masked", headlines_sha256=V1)
+    batch = backtest(company)
+    assert reproduce_batch(company, batch, [case()]).ok
+    reading(company, "masked", headlines_sha256=V2)
+    check = reproduce_batch(company, batch, [case()])
+    assert any("headline rules now" in m for m in check.mismatches)
+    reading(company, "masked", headlines_sha256=V1, extra=1)
+    check = reproduce_batch(company, batch, [case()])
+    assert any("news reading differs" in m for m in check.mismatches)
+    reading(company, "masked", headlines_sha256=V1)
+    notes = json.loads(company.execute("SELECT notes FROM eval_batches").fetchone()[0])
+    del notes["headline_rules"], notes["news_params"]  # a batch stored before #890
+    company.execute("UPDATE eval_batches SET notes = ?", (json.dumps(notes),))
+    company.commit()
+    reading(company, "masked", headlines_sha256=V2)
+    assert reproduce_batch(company, batch, [case()]).ok
+    assert "Headline rule not recorded (batch made before v0.10.149)." in backtest_report.render(
+        company, batch
+    )
+
+
+def test_the_cli_says_a_mix_was_refused(company, monkeypatch, tmp_path):
+    import domains.evaluation.__main__ as cli
+
+    two_sets(company)
+    reading(company, "named", headlines_sha256=V1)
+    reading(company, "masked", headlines_sha256=V2)
+
+    class Same:
+        def __init__(self, *a, **k):
+            pass
+
+        def __enter__(self):
+            return company
+
+        def __exit__(self, *a):
+            return False
+
+    monkeypatch.setattr(cli, "get_db_connection", Same)
+    monkeypatch.setattr(cli, "_cases", lambda args: [case()])
+    cases_file = tmp_path / "cases.csv"
+    cases_file.write_text("x")
+    with pytest.raises(SystemExit, match="backtest refused: the cases read news in 2 ways"):
+        main(["backtest", "--cases-file", str(cases_file), "--actuals-as-of", "2020-06-30"])
+    assert stored_batches(company) == 0

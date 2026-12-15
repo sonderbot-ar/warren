@@ -20,6 +20,7 @@ listing). It reads stored titles, so it never changes a match and never re-reads
 """
 
 import csv
+import functools
 import hashlib
 import json
 import re
@@ -234,11 +235,23 @@ def is_notice(rule: HeadlineRule, cik: str, title: str | None) -> bool:
     if not rule.notices or not title:
         return False
     text = normalise(title)
-    if not any(re.search(rf"(?<![a-z0-9]){p}(?![a-z0-9])", text) for p in rule.notices):
+    if not any(p.search(text) for p in _notice_patterns(rule.notices)):
         return False
-    return any(
-        re.search(rf"(?<![a-z0-9])(?:nyse|nasdaq)?{re.escape(t)}(?![a-z0-9])", text)
-        for c, t in rule.tickers
+    return any(p.search(text) for p in _ticker_patterns(rule.tickers, cik))
+
+
+@functools.lru_cache(maxsize=8)
+def _notice_patterns(notices: tuple[str, ...]) -> tuple[re.Pattern, ...]:
+    """The notice phrases compiled once per rule (backlog #890), each searched as before."""
+    return tuple(re.compile(rf"(?<![a-z0-9]){p}(?![a-z0-9])") for p in notices)
+
+
+@functools.lru_cache(maxsize=256)
+def _ticker_patterns(tickers: tuple[tuple[str, str], ...], cik: str) -> tuple[re.Pattern, ...]:
+    """A company's own ticker patterns, compiled once per rule and company (backlog #890)."""
+    return tuple(
+        re.compile(rf"(?<![a-z0-9])(?:nyse|nasdaq)?{re.escape(t)}(?![a-z0-9])")
+        for c, t in tickers
         if c == cik
     )
 
