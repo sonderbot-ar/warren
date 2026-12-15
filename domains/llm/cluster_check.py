@@ -413,3 +413,66 @@ def write_report(out: Path, sample_path: Path | None = None, pool_path: Path | N
     out.parent.mkdir(parents=True, exist_ok=True)
     out.write_text("\n".join(lines) + "\n")
     return out
+
+
+# -- what a headline rule change does to the chosen events (backlog #867) -------------------------
+
+
+def _chosen(cuts: list[Cut], as_of: date) -> list[Cut]:
+    described = [
+        {"event_id": c.items[0].article_id, "first_seen": iso(c.items[0].seen_at),
+         "last_seen": iso(c.items[-1].seen_at), "source_count": len({i.source for i in c.items}),
+         "cut": c}
+        for c in cuts
+    ]  # fmt: skip
+    return [d["cut"] for d in choose_events(described, window_start(as_of))]
+
+
+def rule_effect(
+    conn: sqlite3.Connection, aliases: AliasSet, old: HeadlineRule, new: HeadlineRule
+) -> dict[str, Counter]:
+    """Per company, what moving every stored run made under `old` to `new` would change in the
+    events M6 reads, without storing anything: runs, chosen events under each rule, articles of
+    the old chosen events that `new` drops, old chosen events that `new` drops most of (more than
+    half their articles), runs whose chosen stories change (compared by the articles both rules
+    keep), and new chosen events sharing no article with any old chosen one (a story that gains
+    a slot). Runs are those `population` would read under `old`; each company is clustered once
+    per rule and cut at each run's date."""
+    params = cluster.PARAMS | {"aliases_sha256": aliases.sha256, "headlines_sha256": old.sha256}
+    by_cik: dict[str, list[sqlite3.Row]] = defaultdict(list)
+    for r in conn.execute(
+        "SELECT r.*, c.ticker FROM event_runs r JOIN companies c ON c.cik = r.cik "
+        "ORDER BY c.ticker, r.as_of, r.event_run_id"
+    ):
+        if json.loads(r["params_json"]) == params and r["tz"] == str(CASE_TZ):
+            by_cik[r["cik"]].append(r)
+    out: dict[str, Counter] = {}
+    for cik, runs in by_cik.items():
+        last = max(date.fromisoformat(r["as_of"]) for r in runs)
+        words = cluster.company_words(aliases, cik)
+        old_items = cluster.items_as_of(conn, cik, last, CASE_TZ, old)
+        new_items = cluster.items_as_of(conn, cik, last, CASE_TZ, new)
+        kept = {i.article_id for i in new_items}
+        old_events = cluster.cluster(old_items, words)
+        new_events = cluster.cluster(new_items, words)
+        old_t = [[i.seen_at for i in e.items] for e in old_events]
+        new_t = [[i.seen_at for i in e.items] for e in new_events]
+        c = out.setdefault(runs[0]["ticker"], Counter())
+        for r in runs:
+            as_of = date.fromisoformat(r["as_of"])
+            cutoff = known_by(as_of, CASE_TZ)
+            before = _chosen(cut_events(old_events, cutoff, old_t), as_of)
+            after = _chosen(cut_events(new_events, cutoff, new_t), as_of)
+            c["runs"] += 1
+            c["chosen_old"] += len(before)
+            c["chosen_new"] += len(after)
+            c["articles_old"] += sum(len(x.items) for x in before)
+            old_sets = [{i.article_id for i in x.items} for x in before]
+            new_sets = [{i.article_id for i in x.items} for x in after]
+            c["articles_dropped"] += sum(len(s - kept) for s in old_sets)
+            c["events_mostly_dropped"] += sum(2 * len(s - kept) > len(s) for s in old_sets)
+            if sorted(map(sorted, (s & kept for s in old_sets))) != sorted(map(sorted, new_sets)):
+                c["runs_changed"] += 1
+            seen = set().union(*old_sets) if old_sets else set()
+            c["events_new"] += sum(not (s & seen) for s in new_sets)
+    return out
