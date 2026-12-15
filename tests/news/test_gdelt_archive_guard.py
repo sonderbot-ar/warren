@@ -9,7 +9,10 @@ grows.
 
 import ast
 import inspect
+import lzma
 import textwrap
+import zipfile
+import zlib
 
 import pytest
 
@@ -25,6 +28,9 @@ ALLOWED_CALLS = {
     "ValueError",
     "archive.read",
 }
+# Calls are checked by name; an attribute read (such as `entry.payload_name`) is not a call, so a
+# new property on `MasterEntry` that reads a file would not be caught here. It is a frozen
+# dataclass with no properties today.
 # Statements inside the `with`: the list, the one-member check, the read.
 MAX_WITH_STATEMENTS = 3
 
@@ -45,6 +51,8 @@ def guard_problems(source: str) -> list[str]:
         return [f"{len(guarded)} try blocks catch ARCHIVE_ERRORS, expected 1"]
     block = guarded[0]
     problems = []
+    if ast.unparse(block.handlers[0].type) != "ARCHIVE_ERRORS":
+        problems.append(f"the handler catches {ast.unparse(block.handlers[0].type)}")
     if len(block.handlers) != 1:
         problems.append(f"{len(block.handlers)} handlers, expected 1")
     if block.orelse or block.finalbody:
@@ -62,6 +70,14 @@ def guard_problems(source: str) -> list[str]:
         if isinstance(node, ast.Call)
     }
     problems += [f"call outside the unzip: {name}" for name in sorted(calls - ALLOWED_CALLS)]
+    opens = [
+        node
+        for statement in block.body
+        for node in ast.walk(statement)
+        if isinstance(node, ast.Call) and ast.unparse(node.func) == "zipfile.ZipFile"
+    ]
+    if [ast.unparse(node) for node in opens] != ["zipfile.ZipFile(io.BytesIO(content))"]:
+        problems.append("the zip is not opened once from the bytes in memory")
     return problems
 
 
@@ -82,6 +98,34 @@ def read_file(content, entry):
         raise BadArchive("x") from error
     text = raw.decode("utf-8", errors="replace")
 """
+
+
+def test_archive_errors_is_the_reviewed_list():
+    # The #879 list, each checked against `zipfile` on built archives; a broader error here
+    # (Exception, a GdeltError) would turn other faults into a false bad_zip.
+    assert gdelt.ARCHIVE_ERRORS == (
+        zipfile.BadZipFile,
+        zlib.error,
+        lzma.LZMAError,
+        OSError,
+        EOFError,
+        RuntimeError,
+        ValueError,
+    )
+
+
+def test_only_read_file_catches_archive_errors():
+    tree = ast.parse(inspect.getsource(gdelt))
+    catching = [
+        function.name
+        for function in ast.walk(tree)
+        if isinstance(function, ast.FunctionDef | ast.AsyncFunctionDef)
+        for node in ast.walk(function)
+        if isinstance(node, ast.ExceptHandler)
+        and node.type is not None
+        and "ARCHIVE_ERRORS" in ast.unparse(node.type)
+    ]
+    assert catching == ["read_file"]
 
 
 def test_the_guard_passes_the_shape_it_protects():
@@ -110,6 +154,16 @@ def test_the_guard_passes_the_shape_it_protects():
             '    text = raw.decode("utf-8", errors="replace")\n',
             "    try:\n        pass\n    except ARCHIVE_ERRORS:\n        pass\n",
             "2 try blocks catch ARCHIVE_ERRORS",
+        ),
+        (  # the zip opened from a path instead of the bytes
+            "zipfile.ZipFile(io.BytesIO(content))",
+            "zipfile.ZipFile(entry.url)",
+            "not opened once from the bytes in memory",
+        ),
+        (  # a broader handler
+            "    except ARCHIVE_ERRORS as error:\n",
+            "    except ARCHIVE_ERRORS + (Exception,) as error:\n",
+            "the handler catches",
         ),
         (  # a finally clause
             '        raise BadArchive("x") from error\n',
