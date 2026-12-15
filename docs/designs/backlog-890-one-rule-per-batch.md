@@ -67,4 +67,4 @@ Small, protective. The track record (brief Q6) and past events read the newest b
 - **Step 1.** Version 1 and version 2 pinned on a fixed input (`979a3d52…`, `306c50ab…`). Checked by hand: hashing version 1's excludes in reverse order fails both pins.
 - **Step 2.** Patterns compiled once. No measurable speed-up: `rule-effect --old-version 1` on the snapshot took 255–265 s with the change and 248–262 s without (two runs each); Python's own pattern cache already held them. Kept, since it is harmless and the hash is untouched; the time goes elsewhere.
 - Full suite: 4264 passed, 10 skipped; `ruff check .` and `ruff format --check .` clean.
-- Follow-up filed: a plan and a cost for classifying the stored cases again on version 2 (analyst blocker 2).
+- Follow-up filed as #892: a plan and a cost for classifying the stored cases again on version 2 (analyst blocker 2).
