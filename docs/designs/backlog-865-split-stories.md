@@ -1,6 +1,6 @@
 # Backlog #865: one story told twice in the events the AI reads
 
-Status: in progress (dec.15.2026). Branch `backlog-865-split-stories`. From the #859 check (`docs/designs/backlog-859-cluster-check.md`, Results).
+Status: stopped at design (dec.15.2026): a word rule between events is not precise enough, measured on stored runs; the next step waits on the owner's choice (Where the work stopped). Branch `backlog-865-split-stories`. From the #859 check (`docs/designs/backlog-859-cluster-check.md`, Results).
 
 ## Problem
 
@@ -17,20 +17,20 @@ Measured offline on the 160 titles-era split rows (26 `same`, 134 `different`), 
 | Jaccard of the two events' words ≥ 0.25 | 6 | 0 |
 | overlap coefficient ≥ 0.35, plain words | 7 | 2 |
 | overlap coefficient ≥ 0.30, light stemming and number words, ≥ 2 shared words | 13 | 7 |
-| the same, holding notices left out (rule version 2) | 13 | about 1 |
+| the same, holding notices left out (rule version 2) | 13 | about 1 (estimate, by reading the six notices) |
 
 Six of the seven false merges at 0.30 are holding notices ("…sells shares of Procter & Gamble Company (NYSE:PG)"), which version 2 drops before grouping. The remaining `same` pairs are paraphrases with no shared content word ("defies sector struggles with strong profit growth" against "guides FY26 in line with estimates"): no word rule finds them.
 
 So a word rule between whole events can fix about half of the splits without merging different stories; the rest needs meaning, not words (Alternatives).
 
-## Plan
+## Plan (first try, not built: see Review and Second try)
 
 **Step 0. This doc and its review.** Explainer, analyst and professor; the product lead on *Product impact*. Exit: review recorded below.
 
 **Step 1. A story pass after grouping, as a new parameter version (`domains/news/cluster.py`).**
 
-1. `story_words(event, words)`: the words of the event's first `SEED_ARTICLES` (5) titles, as `tokens` reads them (stop words and the company's alias words out), each then normalised by `light_stem`: a number 1–10 becomes its word ("2" → "two"); one suffix of `ing`, `ed`, `es`, `s` is cut when at least three letters remain, and then a doubled final consonant other than l, s, z is halved ("splitting" → "split", "shares" → "shar"). A word that becomes a stop word is dropped. This is a conservative suffix stripper in the spirit of Harman's S-stemmer (1991), not Porter's: it only folds inflections, so "breaking" and "split" stay apart.
-2. `same_story(a, b, params)`: true when the two word sets share at least `story_shared` (2) words and their overlap coefficient |A ∩ B| / min(|A|, |B|) is at least `story_overlap` (0.30). The overlap coefficient, not Jaccard, because a small event (two headlines) is compared with a large one (five), and Jaccard punishes the size gap (Manning, Raghavan & Schütze 2008, ch. 3.3, on set overlap measures).
+1. `story_words(event, words)`: the words of the event's first `SEED_ARTICLES` (5) titles, as `tokens` reads them (stop words and the company's alias words out), each then normalised by `light_stem`: a number 1–10 becomes its word ("2" → "two"); one suffix of `ing`, `ed`, `es`, `s` is cut when at least three letters remain, and then a doubled final consonant other than l, s, z is halved ("splitting" → "split", "shares" → "shar"). A word that becomes a stop word is dropped. This is a light inflectional stripper, close to step 1 of Porter (1980), stronger than Harman's S-stemmer (1991), which folds plurals only; Harman found stemming gives no significant gain in retrieval, but here it serves matching short titles. It only folds inflections, so "breaking" and "split" stay apart.
+2. `same_story(a, b, params)`: true when the two word sets share at least `story_shared` (2) words and their overlap coefficient |A ∩ B| / min(|A|, |B|) (the Szymkiewicz–Simpson coefficient) is at least `story_overlap` (0.30). The overlap coefficient, not Jaccard, because a small event (two headlines) is compared with a large one (five), and Jaccard punishes the size gap.
 3. `merge_stories(events, words, params)`: events in order of first sighting (then first article id); each joins the earliest earlier *story* whose span (its first to last sighting) comes within `window_hours` (48) of the event's span and whose words pass `same_story` with the event's; otherwise it starts a story. A story's words are its first event's story words and never grow, so one long story can't chain unrelated events (the same guard as `SEED_ARTICLES` for articles). The merged event holds every item of its events in time order; its tokens are the first event's; themes, `themed` and `joined_by_themes` are combined; it records how many events it merged (`merged`, in memory only). Its id is its first article's, as now, so `describe`, the stored fields and the event id rule are unchanged.
 4. `cluster(items, words, params)` runs the story pass only when `params` holds `story_overlap`. `PARAMS_V1` is today's dict; `PARAMS` gains `story_overlap`, `story_shared` and `params_version: 2` only if Step 3's bar is met (until then `PARAMS` stays version 1). Every stored run keeps its own `params_json`, so `rebuild` reclusters it with its own parameters and all 203 stored runs rebuild unchanged. A run under version 2 gets a new run id, as any parameter change does.
 
@@ -70,4 +70,27 @@ No screen, call, field, code or text the app reads changes. Brief Q5 (the shocke
 
 ## Review
 
-(Step 0, below.)
+dec.15.2026, Step 0.
+
+- **Analyst: NO-GO, two blockers, both accepted.** (1) The bar measured the wrong events: the pass merges every event of a run (about 6,275 a run, 1,786 with two or more sources), and `choose_events` (`domains/llm/extract.py:91-93`) then ranks the merged stories, so most events inside a chosen merged story were never chosen before (AAPL 2026-10-01: 133 of 142; MSFT 2025-05-15: 106 of 121; WMT 2025-11-15: 84 of 100). No split row of the CSV can see those merges; the precision bar must sit on a labelled sample of the merges the pass makes into chosen stories, as #859 did for merge rows. (2) Small events and template words make hub stories, and a story's span grew as events joined: on AAPL 2026-10-01 a story seeded by "Are you due £77 from Apple? … need to know" took four unrelated "need to know" events; on XOM 2026-08-01 "ExxonMobil misses Q2" took Imperial Oil's results and a dividend notice; on JNJ 2021-11-15 a court roundup bridged the baby-powder halt into the Oklahoma opioid story. Suggestions taken in the second try below: the best score wins (as `cluster` does for articles), the span is the first event's, `PARAMS_V1` must equal the stored dict byte for byte (all 203 stored runs carry one `params_json`, no `params_version`), and stored cases must keep version 1 so a reclassify can't pay for AI calls silently (`extract.py:265`, `:339`, `orchestration/nodes.py:286`, `news/__main__.py:93` call `run_events` with the default).
+- **Professor: sound, no blockers.** Citations fixed above (the overlap coefficient is Szymkiewicz–Simpson; IIR 3.3.4 covers Jaccard only; the stemmer is close to Porter's step 1, not Harman's S-stemmer). Intervals beside every held-out point rate; the "about 1" marked an estimate. Idea kept for the next design: IDF-weighted overlap or TF-IDF cosine (Yang, Pierce & Carbonell 1998), so "split" counts for more than "results".
+- **Explainer:** 13 points where a builder would guess, among them that `light_stem` as written turns "news" into "new" against its own test, an event with no story words, how the span grows, and the meaning of "version 2" (headline rule or parameters). Moot while the pass is not built; each goes into the next design.
+- **Product lead:** agrees no screen changes; objects to "about half as often" before a held-out result (brief.md line 135 is reworded only from a measured rate), and asks that a run's clustering version be readable from its `params_json`. Both carried into the next design.
+
+## Second try on stored runs (after the analyst's blockers)
+
+Prototype only (no code committed), on stored runs rebuilt under headline rule version 2, read-only: only events with two or more sources take part; a story's span is its first event's; the best score wins; both events need at least four story words; the overlap coefficient at least 0.30 *and* Jaccard at least 0.15; template words (need, know, watch, why, here, what, how, best, buy, top, stock, share, trading, price, today, week, news, new, report, says, update, live) left out.
+
+It fixes the stories the check found: J&J's break-up (2021-11-15) becomes one story of 11 events with 301 sources; Apple's $5.7 billion patent verdict (2026-10-01) one of 5; Apple Pay's India launch one of 11; Apple's new chief executive's overhaul one of 5; Coca-Cola's raised forecasts one each. But it still joins different stories: on AAPL 2026-10-01 a free Charlie Brown special and a Formula 1 stream ("free", "TV"), three different iPhone 18 items, two different apple-orchard pieces; on XOM 2026-08-01 Imperial Oil's results into Exxon and Chevron's profits; on KO 2026-08-01 a results preview into the results; on JNJ 2021-11-15 a baby-powder ruling into the opioid ruling, and a "what to watch today" market wrap into the break-up. By my reading (not labelled under the rubric, so indicative only) about 9 of some 70 joined events across four runs are another story: about 13%, far above the 2% bar this doc set. Different wordings of one story and different stories that share two topical words ("Apple TV", "quarterly profit") look the same to a word rule.
+
+**Conclusion.** No word rule between events was found that fixes the splits at an acceptable cost in wrong merges, so nothing is built and `PARAMS` stays as it is. Fixing the splits needs meaning, not shared words.
+
+## Where the work stopped
+
+Waiting on the owner's choice (decision card, dec.15.2026), between:
+
+1. **A free local sentence model** (a small open MiniLM-type encoder, Apache 2.0, run on the machine; no cost per run): group chosen events by meaning, scored on draw 20261214 and a held-out draw, with the precision bar on a labelled sample of the merges made into chosen stories. Needs a new dependency (an ONNX runtime and a downloaded model) in CI and every run; installing it in a cloud run was refused without the owner's approval.
+2. **The AI groups each date's chosen events into stories**: one short call per date, a fraction of a cent with Haiku, on every news run from then on; costs money.
+3. **Leave grouping as it is**: keep the note that one story can count twice (brief.md line 135), and revisit with #892.
+
+The next run starts from the owner's answer: option 1 or 2 gets its own design doc on this branch, using the review points above (best score, the first event's span, `PARAMS_V1` pinned, stored cases kept on version 1, the bar on merges into chosen stories).
