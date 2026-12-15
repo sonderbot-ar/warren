@@ -22,7 +22,7 @@ from datetime import date
 
 from domains.cases.library import CASES_PATH, load_cases
 from domains.news import cluster, gdelt, report, store
-from domains.news.matching import load_aliases, load_headline_rule
+from domains.news.matching import headline_rules, load_aliases, load_headline_rule
 from shared_kernel.config import REPORTS_DIR
 from shared_kernel.database import apply_migrations, get_db_connection
 
@@ -105,7 +105,7 @@ def cmd_rebuild(args) -> int:
     with get_db_connection() as conn:
         apply_migrations(conn)
         aliases = load_aliases(conn)
-        rule = load_headline_rule(conn, aliases)
+        rule = headline_rules(conn, aliases)  # each run rebuilds under its own rule version
         if not args.all:
             problems = cluster.rebuild(conn, args.event_run_id, aliases, rule)
             for p in problems:

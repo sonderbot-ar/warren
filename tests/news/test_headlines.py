@@ -1,6 +1,7 @@
 """The headline rule: which matched articles feed events (M5 Step 6). Headlines are real ones
 from draw 20261030 and the design review."""
 
+import hashlib
 import json
 from datetime import UTC, date, datetime
 
@@ -9,7 +10,7 @@ import pytest
 from domains.news import cluster, matching, report
 from domains.news.matching import AliasError, about_headline
 from tests.news.test_cluster import add
-from tests.news.test_store import AAPL, MSFT, WMT
+from tests.news.test_store import AAPL, KO, MSFT, WMT
 
 PG, JNJ, CAT = "0000080424", "0000200406", "0000018230"
 DAY = date(2022, 6, 2)
@@ -158,3 +159,114 @@ def test_agreement_reads_about_against_the_rest_with_raw_agreement():
     assert p["kappa"] < 0.6  # the three-label kappa still sinks, and is still reported
     [small] = report.precision(rows[:9])
     assert small["kappa_about"] is None and small["agree"] == 1.0  # under 10 shared rows
+
+
+# -- holdings notices: headline rule version 2 (backlog #867) -------------------------------------
+
+XOM = "0000034088"
+
+
+@pytest.mark.parametrize(
+    ("cik", "title"),
+    [  # every one from the #859 draw or the population scan in the design doc
+        (JNJ, "Sculati Wealth Management LLC Sells 372 Shares of Johnson & Johnson $JNJ"),
+        (KO, "Deutsche Bank AG Sells 1,050,455 Shares of The Coca-Cola Company (NYSE:KO)"),
+        (PG, "Trellis Advisors LLC Has $504,000 Stake in The Procter & Gamble Company (NYSE:PG)"),
+        (CAT, "Intech Investment Management LLC Has $41.66 Million Stake in Caterpillar Inc. $CAT"),
+        (CAT, "Caterpillar Inc. (NYSE:CAT) Position Decreased by Swiss National Bank"),
+        (CAT, "Caterpillar Inc. (NYSE:CAT) Stake Reduced by CCM Investment Advisers LLC"),
+        (CAT, "18,638 Shares in Caterpillar Inc. $CAT Purchased by Caprock Group LLC"),
+        (PG, "Everett Harris & Co. CA Cuts Stake in Procter & Gamble Co (NYSE:PG)"),
+        (XOM, "Redhawk Wealth Advisors Inc. Buys 5,705 Shares of Exxon Mobil Co. (NYSE:XOM)"),
+        (MSFT, "Microsoft Co. (NASDAQ:MSFT) Holdings Lifted by Sandy Spring Bank"),
+        # URL words: no punctuation, so the ticker as a word is the listing
+        (JNJ, "johnson johnson jnj stake decreased by sumitomo mitsui asset management co ltd"),
+        (AAPL, "apple inc nasdaqaapl stake decreased by logan capital management inc"),
+        (XOM, "steigerwald gordon koch inc has million stake in exxon mobil co xom"),
+    ],
+)
+def test_holdings_notices_fail(rule, cik, title):
+    assert matching.is_notice(rule, cik, title)
+    assert not about_headline(rule, cik, title, DAY)
+
+
+@pytest.mark.parametrize(
+    ("cik", "title"),
+    [
+        # a trade, but no listing: market news about a holder, kept as before
+        (AAPL, "Berkshire Hathaway trims stake in Apple, buys Google - filing"),
+        (MSFT, "Saudi PIF buys shares in Alphabet, Zoom and Microsoft in U.S. shopping spree"),
+        (AAPL, "Apple CEO Tim Cook Sells Shares Valued at About $88 Million"),
+        # the company is the actor
+        (XOM, "Exxon raises stake in Guyana oil block"),
+        # a listing, but no trade
+        (XOM, "Exxon Mobil Co. (NYSE:XOM) to Issue Quarterly Dividend of $0.95"),
+        (CAT, "Caterpillar Inc. (NYSE:CAT) Expected to Announce Quarterly Sales of $13.69 Billion"),
+        # another company's ticker is not this one's listing
+        (KO, "Coca-Cola sells 500 shares of bottler to PG"),
+    ],
+)
+def test_headlines_without_both_a_trade_and_a_listing_still_pass(rule, cik, title):
+    assert not matching.is_notice(rule, cik, title)
+    assert about_headline(rule, cik, title, DAY)
+
+
+def test_version_1_keeps_its_rule_and_its_hash(conn):
+    aliases = matching.load_aliases(conn)
+    v1 = matching.load_headline_rule(conn, aliases, version=1)
+    v2 = matching.load_headline_rule(conn, aliases)
+    assert (v1.version, v2.version) == (1, matching.HEADLINE_RULE_VERSION) == (1, 2)
+    title = "Sculati Wealth Management LLC Sells 372 Shares of Johnson & Johnson $JNJ"
+    assert about_headline(v1, JNJ, title, DAY) and not about_headline(v2, JNJ, title, DAY)
+    # the hash version 1 stored with every event run made before #867, computed as it was
+    names = sorted([cik, n, str(d)] for cik, v in v1.names.items() for n, d in v)
+    old = json.dumps([1, aliases.sha256, list(v1.excludes), names]).encode()
+    assert v1.sha256 == hashlib.sha256(old).hexdigest() != v2.sha256
+    assert v1.notices == () and v2.notices
+    with pytest.raises(ValueError, match="version 3"):
+        matching.load_headline_rule(conn, aliases, version=3)
+    assert set(matching.headline_rules(conn, aliases)) == {v1.sha256, v2.sha256}
+
+
+def test_a_notice_phrase_change_is_a_new_hash(conn, tmp_path):
+    aliases = matching.load_aliases(conn)
+    path = tmp_path / "notices.txt"
+    path.write_text("# a comment\nsells <n> shares\n")
+    one = matching.load_headline_rule(conn, aliases, notices_path=path)
+    path.write_text("sells|sold <n> shares\n")
+    two = matching.load_headline_rule(conn, aliases, notices_path=path)
+    assert one.sha256 != two.sha256
+    assert not matching.is_notice(one, CAT, "Fund Sold 5 Shares of Caterpillar (NYSE:CAT)")
+    assert matching.is_notice(two, CAT, "Fund Sold 5 Shares of Caterpillar (NYSE:CAT)")
+
+
+@pytest.mark.parametrize("line", ["<n>", "<n> <n>", "sells || shares", "sells a|b|"])
+def test_a_notice_line_without_a_word_or_with_an_empty_option_is_refused(tmp_path, line):
+    path = tmp_path / "notices.txt"
+    path.write_text(line + "\n")
+    with pytest.raises(AliasError, match="line 1"):
+        matching.load_notices(path)
+
+
+def test_rebuild_reads_each_run_under_its_own_rule_version(conn):
+    aliases = matching.load_aliases(conn)
+    v1 = matching.load_headline_rule(conn, aliases, version=1)
+    v2 = matching.load_headline_rule(conn, aliases)
+    add(conn, "https://a.com/1", "Caterpillar cuts outlook", T0, "f1", aliases)
+    add(conn, "https://b.com/2", "Fund Sells 99 Shares of Caterpillar Inc. (NYSE:CAT)", T0, "f2",
+        aliases)  # fmt: skip
+    old = cluster.run_events(conn, CAT, DAY, aliases, rule=v1)
+    new = cluster.run_events(conn, CAT, DAY, aliases, rule=v2)
+    assert old != new
+    assert [e["article_count"] for e in cluster.stored_events(conn, old)] == [1, 1]
+    assert [e["article_count"] for e in cluster.stored_events(conn, new)] == [1]
+    rules = matching.headline_rules(conn, aliases)
+    assert cluster.rebuild(conn, old, aliases, rules) == []
+    assert cluster.rebuild(conn, new, aliases, rules) == []
+    assert cluster.rebuild(conn, old, aliases, v2)[0].startswith("headline rule changed")
+    plain = cluster.run_events(conn, CAT, DAY, aliases)  # no rule at all
+    assert cluster.rebuild(conn, plain, aliases, rules) == []
+    gone = {k: v for k, v in rules.items() if k != v1.sha256}
+    assert cluster.rebuild(conn, old, aliases, gone) == [
+        "headline rule changed: the run used a rule no version gives today"
+    ]

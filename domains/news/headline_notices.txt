@@ -1,0 +1,24 @@
+# Holdings notices (backlog #867, headline rule version 2): templated headlines that report a
+# holder's trade in the stock, such as "Fund X Sells 372 Shares of Johnson & Johnson (NYSE:JNJ)".
+# A matched article whose headline contains one of these phrases, as whole words after
+# normalisation, AND names the stock by its listing (an exchange marker such as "(NYSE:CAT)" or
+# "$CAT", or the company's ticker as a word) doesn't feed events. Without the listing it still
+# passes, so "Berkshire Hathaway trims stake in Apple" is kept.
+#
+# `<n>` stands for a number ("1,873", "$41.66 Million", "1.2M"); `a|b` for either word.
+# Written from the #859 draw (20261214) and the population scan in
+# docs/designs/backlog-867-holding-notices.md. A change is a new rule version.
+
+# a holder buys or sells N shares
+sells|sold|buys|bought|acquires|acquired|purchases|purchased|adds|added <n> shares
+<n> shares in|of
+
+# a holder has a stake of N
+has <n> stake|position|holdings in
+
+# the stock's position at a holder moved (passive)
+stake|position|holdings|shares reduced|decreased|increased|raised|lowered|trimmed|boosted|cut|lifted|grown|upped|sold|bought|acquired|purchased by
+
+# a holder moved its position (active)
+cuts|lowers|trims|raises|boosts|increases|grows|lifts|reduces|decreases|ups stake|position|holdings in
+cuts|lowers|trims|raises|boosts|increases|grows|lifts|reduces|decreases|ups its|their stake|position|holdings in
