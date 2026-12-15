@@ -1,6 +1,6 @@
 # Backlog #890: one headline rule per scored batch
 
-Status: design (dec.15.2026). Branch `backlog-890-one-rule-per-batch`. From the #867 design review (analyst) and the PR #888 gatekeeper.
+Status: merged (dec.15.2026) as v0.10.149, PR #893 (merge `fde574c`), after CI and a gatekeeper GO. Branch `backlog-890-one-rule-per-batch`. From the #867 design review (analyst) and the PR #888 gatekeeper.
 
 ## Problem
 
@@ -68,3 +68,5 @@ Small, protective. The track record (brief Q6) and past events read the newest b
 - **Step 2.** Patterns compiled once. No measurable speed-up: `rule-effect --old-version 1` on the snapshot took 255–265 s with the change and 248–262 s without (two runs each); Python's own pattern cache already held them. Kept, since it is harmless and the hash is untouched; the time goes elsewhere.
 - Full suite: 4264 passed, 10 skipped; `ruff check .` and `ruff format --check .` clean.
 - Follow-up filed as #892: a plan and a cost for classifying the stored cases again on version 2 (analyst blocker 2).
+
+Gatekeeper (PR #893): GO. 4264 passed, 10 skipped, ruff clean; blockers in; no test weakened. Note not taken: `--headline-rule` says "version N is not known here" when the aliases can't be loaded; on a real database they load, and the batch is still refused rather than mixed.
