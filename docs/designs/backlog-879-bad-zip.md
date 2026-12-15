@@ -1,6 +1,6 @@
 # Backlog #879: a news file that passes its MD5 but won't unpack no longer stops the window
 
-Status: PR open (dec.15.2026). Branch `backlog-879-bad-zip`. From the #876 design review (analyst).
+Status: merged (dec.15.2026) as v0.10.146, PR #882 (merge `4b70f7d`), after CI and a gatekeeper GO. Branch `backlog-879-bad-zip`. From the #876 design review (analyst).
 
 ## Problem
 
@@ -68,3 +68,5 @@ Design review dec.15.2026 (explainer and analyst; the professor was not asked, a
 
 - Full suite: 4204 passed, 10 skipped; `ruff check .` and `ruff format --check .` clean. The three store tests that need the change fail on `main`'s `store.py` and `gdelt.py` (window, first download, kept rows) and pass on the branch.
 - No data needed: the change is to ingest logic and one table's CHECK; the migration is tested on a built version-27 database.
+
+Gatekeeper (PR #882): GO. 4204 passed, 10 skipped, ruff clean; the new store tests fail on `main` (4 failed) and pass on the branch; migration 0028 keeps every row and every other table's SQL. Ideas filed as #883 (guard the catch to the unzip lines; count repeat downloads of a broken file).
