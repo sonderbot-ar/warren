@@ -3,8 +3,12 @@
 A file is read once per alias set. Every Phase 1 company is matched on every pass, whatever case
 asked for the file, so overlapping windows share files without losing rows. A file missing from
 the master list or gone from the server is `missing` (GDELT's gap); one we failed to download is
-`fetch_error` (ours, read again on the next run); one failing its MD5 is `bad_md5`. None is
-skipped in silence. A file matched under an older alias set is read again and its rows replaced.
+`fetch_error` (ours, read again on the next run); one failing its MD5 is `bad_md5`; one that
+passes its MD5 but can't be unpacked is `bad_zip` (GDELT's own broken file, backlog #879), so it
+no longer stops the rest of the window. None is skipped in silence.
+A file matched under an older alias set is read again and its rows replaced, but only once the
+new download has been checked: a file read fine before keeps its rows when it can't be fetched,
+fails its MD5 or won't unpack (backlogs #876, #879).
 """
 
 import hashlib
@@ -20,7 +24,7 @@ from urllib.parse import parse_qsl, urlencode, urlsplit
 import requests
 
 from domains.news import gdelt
-from domains.news.gdelt import ArticleRecord, FileGone, GdeltError, MasterEntry
+from domains.news.gdelt import ArticleRecord, BadArchive, FileGone, GdeltError, MasterEntry
 from domains.news.matching import AliasSet, match
 from shared_kernel.calendar import CASE_TZ
 
@@ -47,7 +51,8 @@ def article_id(url: str) -> str:
 @dataclass(frozen=True)
 class FileResult:
     file_url: str
-    status: str  # ok | missing | fetch_error | bad_md5 | skipped (read under this alias set)
+    # ok | missing | fetch_error | bad_md5 | bad_zip | skipped (read under this alias set)
+    status: str
     rows_total: int = 0
     rows_kept: int = 0
     rows_bad: int = 0
@@ -123,8 +128,19 @@ def ingest_file(
         failed = "missing"
     except requests.RequestException:
         failed = "fetch_error"
+    records, bad = [], 0
+    if not failed:
+        # checked before anything is cleared (backlog #876); a file that passes its MD5 but
+        # won't unpack is recorded, so it no longer stops the window (backlog #879)
+        try:
+            records, bad = gdelt.read_file(content, entry)
+        except BadArchive:
+            failed = "bad_zip"
+        except GdeltError:
+            failed = "bad_md5"
     if failed and row is not None and row["status"] == "ok":
-        # read fine before, unreachable now: keep its rows; it stays stale for the next rematch
+        # read fine before, unusable now: keep its rows and stamp; it stays stale for the next
+        # rematch
         return FileResult(entry.url, failed)
     with conn:
         _clear_file(conn, entry.url)
@@ -132,12 +148,6 @@ def ingest_file(
             _record_file(conn, entry.url, entry.file_ts, entry.md5, failed, None, None,
                          aliases, now())  # fmt: skip
             return FileResult(entry.url, failed)
-        try:
-            records, bad = gdelt.read_file(content, entry)
-        except GdeltError:
-            _record_file(conn, entry.url, entry.file_ts, entry.md5, "bad_md5", None, None,
-                         aliases, now())  # fmt: skip
-            return FileResult(entry.url, "bad_md5")
         _record_file(conn, entry.url, entry.file_ts, entry.md5, "ok", len(records), 0,
                      aliases, now())  # fmt: skip
         kept = store_records(conn, records, aliases)
@@ -161,9 +171,17 @@ def _needs_read(row: sqlite3.Row | None, aliases: AliasSet) -> bool:
 def record_missing_slot(
     conn: sqlite3.Connection, ts: datetime, aliases: AliasSet, now: datetime
 ) -> FileResult:
-    """A 15-minute slot the master list has no file for."""
+    """A 15-minute slot the master list has no file for.
+
+    A file already stored as read (`ok`) stays as it is and is reported `skipped`: marking it
+    missing would restamp its `fetched_at` and drop its sightings from every vintage stamped
+    before (backlog #873). Its time is taken before its transaction, so it never writes a row a
+    vintage depends on."""
     url = FILE_URL.format(ts=ts)
     with conn:
+        row = _file_row(conn, url)
+        if row is not None and row["status"] == "ok":
+            return FileResult(url, "skipped")
         _record_file(conn, url, ts, None, "missing", None, None, aliases, now)
     return FileResult(url, "missing")
 

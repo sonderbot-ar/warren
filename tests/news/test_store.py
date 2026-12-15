@@ -217,6 +217,126 @@ def test_a_file_read_before_keeps_its_rows_when_it_cant_be_fetched_again(conn, a
     assert store.stale_files(conn, wider) == [URL1]  # still to be read again
 
 
+def _read_then_widen(conn, aliases, tmp_path):
+    """An `ok` file with one sighting, and a wider alias set that makes it stale."""
+    entry, content = gkg_file(URL1, [gkg_line("https://a.com/1", ["microsoft"], "t")])
+    store.ingest_file(conn, entry, aliases, lambda _: content, lambda: NOW)
+    extra = tmp_path / "aliases.csv"
+    extra.write_text(matching.ALIASES_PATH.read_text() + "MSFT,contoso,subsidiary,,made up\n")
+    return entry, content, matching.load_aliases(conn, extra)
+
+
+def _file_state(conn):
+    row = conn.execute("SELECT * FROM news_files WHERE file_url = ?", (URL1,)).fetchone()
+    sightings = conn.execute("SELECT * FROM article_sightings ORDER BY article_id").fetchall()
+    matches = conn.execute("SELECT * FROM article_companies ORDER BY article_id, cik").fetchall()
+    return tuple(row), [tuple(r) for r in sightings], [tuple(r) for r in matches]
+
+
+def test_a_corrupt_re_download_keeps_a_file_already_read(conn, aliases, tmp_path):
+    # backlog #876: the old code cleared the rows, then recorded bad_md5 with a new stamp
+    entry, content, wider = _read_then_widen(conn, aliases, tmp_path)
+    before = _file_state(conn)
+    later = NOW + timedelta(days=30)
+    result = store.ingest_file(conn, entry, wider, lambda _: content + b"x", lambda: later)
+    assert result.status == "bad_md5"
+    assert _file_state(conn) == before  # status, alias set, stamp, counts, sightings, matches
+    assert len(before[1]) == 1
+    assert store.stale_files(conn, wider) == [URL1]  # still to be read again
+
+
+def test_a_stale_file_kept_after_a_corrupt_download_is_read_on_the_next_good_one(
+    conn, aliases, tmp_path
+):
+    entry, _, wider = _read_then_widen(conn, aliases, tmp_path)
+    store.ingest_file(conn, entry, wider, lambda _: b"corrupt", lambda: NOW)
+    lines = [
+        gkg_line("https://a.com/1", ["microsoft"], "t"),
+        gkg_line("https://a.com/2", ["contoso"], "u"),
+    ]
+    good, content = gkg_file(URL1, lines)
+    later = NOW + timedelta(days=1)
+    result = store.ingest_file(conn, good, wider, lambda _: content, lambda: later)
+    assert (result.status, result.rows_kept) == ("ok", 2)
+    assert store.stale_files(conn, wider) == []
+    row = conn.execute("SELECT aliases_sha256, fetched_at FROM news_files").fetchone()
+    assert tuple(row) == (wider.sha256, store.iso(later))
+
+
+def test_a_corrupt_first_download_is_still_recorded_bad_md5(conn, aliases):
+    entry, content = gkg_file(URL1, [gkg_line("https://a.com/1", ["microsoft"], "t")])
+    result = store.ingest_file(conn, entry, aliases, lambda _: content + b"x", lambda: NOW)
+    assert result.status == "bad_md5"
+    row = conn.execute("SELECT status, fetched_at FROM news_files").fetchone()
+    assert tuple(row) == ("bad_md5", store.iso(NOW))
+
+
+def _two_file_zip() -> bytes:
+    buffer = io.BytesIO()
+    with zipfile.ZipFile(buffer, "w") as archive:
+        archive.writestr("a.gkg.csv", "")
+        archive.writestr("b.gkg.csv", "")
+    return buffer.getvalue()
+
+
+UNPACKABLE = {"not a zip": b"not a zip", "two files": _two_file_zip()}
+
+
+def _broken(url: str, content: bytes) -> MasterEntry:
+    return MasterEntry(url, len(content), hashlib.md5(content).hexdigest())  # noqa: S324
+
+
+@pytest.mark.parametrize("content", UNPACKABLE.values(), ids=UNPACKABLE.keys())
+def test_a_file_that_passes_its_md5_but_wont_unpack_is_bad_zip_and_keeps_the_rows(
+    conn, aliases, tmp_path, content
+):
+    # backlog #879 reverses #876's "raise": GDELT's own broken file is a recorded status, and a
+    # file read fine before still keeps everything it had (the same `rematch` path)
+    entry, _, wider = _read_then_widen(conn, aliases, tmp_path)
+    before = _file_state(conn)
+    later = NOW + timedelta(days=30)
+    result = store.ingest_file(
+        conn, _broken(URL1, content), wider, lambda _: content, lambda: later
+    )
+    assert result.status == "bad_zip"
+    assert _file_state(conn) == before  # status, alias set, stamp, counts, sightings, matches
+    assert store.stale_files(conn, wider) == [URL1]  # still to be read again
+
+
+def test_a_first_download_that_wont_unpack_is_recorded_bad_zip_with_its_stamp(conn, aliases):
+    content = b"not a zip"
+    result = store.ingest_file(
+        conn, _broken(URL1, content), aliases, lambda _: content, lambda: NOW
+    )
+    assert (result.status, result.rows_total, result.rows_kept) == ("bad_zip", 0, 0)
+    row = conn.execute("SELECT status, fetched_at, rows_total FROM news_files").fetchone()
+    assert tuple(row) == ("bad_zip", store.iso(NOW), None)
+    assert conn.execute("SELECT COUNT(*) FROM article_sightings").fetchone()[0] == 0
+    # it is read again on the next run, like bad_md5: GDELT may publish the file again
+    assert store._needs_read(store._file_row(conn, URL1), aliases)
+
+
+def test_a_window_with_a_file_that_wont_unpack_reads_every_other_file(conn, aliases):
+    # on main the broken middle file raised and stopped the window: the third was never read
+    entries, contents = {}, {}
+    for i in range(3):
+        ts = T0 + i * URL_STEP
+        url = f"http://data.gdeltproject.org/gdeltv2/{ts:%Y%m%d%H%M%S}.gkg.csv.zip"
+        entry, content = gkg_file(url, [gkg_line(f"https://a.com/{i}", ["microsoft"], f"t{i}")])
+        if i == 1:
+            content = _two_file_zip()
+            entry = _broken(url, content)
+        entries[ts], contents[url] = entry, content
+    start, end = T0, T0 + 3 * URL_STEP
+    results = store.ingest_window(
+        conn, entries, start, end, aliases, lambda u: contents[u], lambda: NOW, 2
+    )
+    assert [r.status for r in results] == ["ok", "bad_zip", "ok"]
+    rows = conn.execute("SELECT status FROM news_files ORDER BY file_ts").fetchall()
+    assert [r[0] for r in rows] == ["ok", "bad_zip", "ok"]
+    assert conn.execute("SELECT COUNT(*) FROM article_sightings").fetchone()[0] == 2
+
+
 def test_a_title_made_from_the_url_is_kept_but_doesnt_match_a_company(conn, aliases):
     line = gkg_line("https://a.com/news/microsoft-cuts-revenue-forecast-12345.html", [], "")
     line = line.rsplit("\t", 1)[0] + "\t"  # no PAGE_TITLE, as in GDELT files before oct.2019
@@ -376,3 +496,48 @@ def test_ingest_file_stamps_its_download_while_it_holds_the_write_lock(conn, ali
     assert store.ingest_file(conn, third, aliases, gone, locked_clock).status == "missing"
     assert store.ingest_file(conn, fourth, aliases, offline, locked_clock).status == "fetch_error"
     assert len(stamps) == 4
+
+
+def test_a_missing_slot_never_replaces_a_file_already_read(conn, aliases):
+    """Backlog #873: a slot the master list no longer names keeps its stored file. Marking it
+    missing would restamp `fetched_at` and drop its sightings from every earlier vintage."""
+    entry, content = gkg_file(URL1, [gkg_line("https://a.com/1", ["microsoft"], "Microsoft t")])
+    assert store.ingest_file(conn, entry, aliases, lambda _: content, lambda: NOW).status == "ok"
+
+    def stored():
+        row = conn.execute(
+            "SELECT status, md5, rows_total, rows_kept, aliases_sha256, fetched_at "
+            "FROM news_files WHERE file_url = ?",
+            (URL1,),
+        ).fetchone()
+        sightings = conn.execute(
+            "SELECT COUNT(*) FROM article_sightings WHERE file_url = ?", (URL1,)
+        ).fetchone()[0]
+        return tuple(row), sightings
+
+    before = stored()
+    assert before[0][0] == "ok" and before[1] == 1
+    later = NOW + timedelta(days=3)
+    assert store.record_missing_slot(conn, T0, aliases, later).status == "skipped"
+    # the same through a window whose master list has lost the file
+    [result] = store.ingest_window(conn, {}, T0, T0 + URL_STEP, aliases, lambda _: 1 / 0,
+                                   lambda: later)  # fmt: skip
+    assert (result.file_url, result.status) == (URL1, "skipped")
+    assert stored() == before
+    assert not conn.in_transaction
+
+
+def test_a_missing_slot_still_replaces_a_file_that_failed(conn, aliases):
+    """Only a read file is kept: a failed download or a bad checksum holds no sightings, and
+    becomes missing when the master list no longer names it."""
+    entry, content = gkg_file(URL1, [gkg_line("https://a.com/1", ["microsoft"], "t")])
+    wrong = MasterEntry(entry.url, entry.size, "0" * 32)
+    assert store.ingest_file(conn, wrong, aliases, lambda _: content, lambda: NOW).status == (
+        "bad_md5"
+    )
+    later = NOW + timedelta(days=3)
+    assert store.record_missing_slot(conn, T0, aliases, later).status == "missing"
+    row = conn.execute(
+        "SELECT status, fetched_at FROM news_files WHERE file_url = ?", (URL1,)
+    ).fetchone()
+    assert tuple(row) == ("missing", store.iso(later))

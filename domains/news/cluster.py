@@ -260,7 +260,11 @@ def read_vintage(
             conn.rollback()
             raise
         finally:
-            lock.execute("ROLLBACK")
+            try:
+                lock.execute("ROLLBACK")
+            except BaseException:
+                conn.rollback()  # the read must not outlive a failed let-go (backlog #873)
+                raise
     finally:
         lock.close()
     try:
