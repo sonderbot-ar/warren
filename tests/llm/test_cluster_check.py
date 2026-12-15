@@ -255,3 +255,43 @@ def test_the_committed_draw_is_labelled_and_reads_as_the_design_doc_says():
     assert (merge["n"], merge["errors"]) == (280, 19)
     assert (split["n"], split["errors"]) == (160, 26)
     assert split["low"] > 0.10  # the retune trigger fixed before the draw fires for splits
+
+
+# -- what a headline rule change does (backlog #867) --------------------------------------------
+
+
+def test_rule_effect_counts_notice_events_that_leave_and_stories_that_take_their_slot(conn):
+    """Under version 1 two holdings notices from two outlets make a chosen event; version 2 drops
+    both, so the event leaves and nothing replaces it (no other story has two sources)."""
+    aliases = matching.load_aliases(conn)
+    v1 = matching.load_headline_rule(conn, aliases, version=1)
+    v2 = matching.load_headline_rule(conn, aliases)
+    for n, title, hours, source in [
+        (1, "Microsoft cuts revenue forecast on dollar", 0, "a.com"),
+        (2, "Microsoft cuts revenue forecast on dollar", 1, "b.com"),
+        (3, "Fund Sells 99 Shares of Microsoft Co. (NASDAQ:MSFT)", 2, "c.com"),
+        (4, "Bank Sells 42 Shares of Microsoft Co. (NASDAQ:MSFT)", 3, "d.com"),
+        (5, "Microsoft hires chef", 4, "e.com"),
+    ]:
+        add(conn, n, title, T0 + timedelta(hours=hours), source, aliases)
+    cluster.run_events(conn, MSFT, AS_OF, aliases, rule=v1)
+    cluster.run_events(conn, MSFT, AS_OF, aliases, rule=v2)  # not a version 1 run: not read
+    [(ticker, c)] = cc.rule_effect(conn, aliases, v1, v2).items()
+    assert ticker == "MSFT"
+    assert c == {"runs": 1, "chosen_old": 2, "chosen_new": 1, "articles_old": 4,
+                 "articles_dropped": 2, "events_mostly_dropped": 1, "runs_changed": 1,
+                 "events_new": 0}  # fmt: skip
+    same = cc.rule_effect(conn, aliases, v1, v1)["MSFT"]
+    assert +same == {"runs": 1, "chosen_old": 2, "chosen_new": 2, "articles_old": 4}
+
+
+def test_the_commands_default_to_the_current_rule_version():
+    from domains.llm.__main__ import build_parser
+
+    p = build_parser()
+    effect = p.parse_args(["rule-effect", "--old-version", "1"])
+    assert (effect.old, effect.new) == (1, matching.HEADLINE_RULE_VERSION)
+    assert p.parse_args(["cluster-sample", "--seed", "1"]).rule_version == 2
+    assert p.parse_args(["cluster-sample", "--seed", "1", "--rule-version", "1"]).rule_version == 1
+    with pytest.raises(SystemExit):
+        p.parse_args(["rule-effect", "--old-version", "3"])

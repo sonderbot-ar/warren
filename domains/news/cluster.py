@@ -345,15 +345,23 @@ def stored_events(conn: sqlite3.Connection, run_id: str) -> list[dict]:
 
 
 def rebuild(
-    conn: sqlite3.Connection, run_id: str, aliases: AliasSet, rule: HeadlineRule | None = None
+    conn: sqlite3.Connection,
+    run_id: str,
+    aliases: AliasSet,
+    rule: HeadlineRule | dict[str, HeadlineRule] | None = None,
 ) -> list[str]:
     """Differences between a stored run and clustering its sightings again; empty means equal.
-    Only files downloaded by the run's `created_at` are read (backlog #866)."""
+    Only files downloaded by the run's `created_at` are read (backlog #866). `rule` may be every
+    known rule by hash (`matching.headline_rules`): the run's own is used (backlog #867)."""
     run = conn.execute("SELECT * FROM event_runs WHERE event_run_id = ?", (run_id,)).fetchone()
     if run is None:
         return [f"no event run {run_id}"]
     as_of, tz = date.fromisoformat(run["as_of"]), ZoneInfo(run["tz"])
     params = json.loads(run["params_json"])
+    if isinstance(rule, dict):
+        rule = rule.get(params.get("headlines_sha256") or "")
+        if rule is None and params.get("headlines_sha256"):
+            return ["headline rule changed: the run used a rule no version gives today"]
     if params.get("aliases_sha256") != aliases.sha256:
         return ["aliases changed: the run used another alias set"]
     if params.get("headlines_sha256") != (rule.sha256 if rule else None):

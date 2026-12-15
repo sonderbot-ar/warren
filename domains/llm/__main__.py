@@ -8,6 +8,7 @@
     python -m domains.llm report
     python -m domains.llm cluster-sample --seed 20261214
     python -m domains.llm cluster-report
+    python -m domains.llm rule-effect --old-version 1 --new-version 2
 
 `classify`, `propose` and `check-headlines` call the model (key in WARREN_ANTHROPIC_API_KEY, or
 ANTHROPIC_API_KEY locally) and stop cleanly when the batch has used `--max-tokens-total`. With
@@ -16,7 +17,9 @@ print calls and estimated tokens per node.
 `review --auto` records every proposal as auto-approved (eval cases: a person today knows what
 happened next). The report goes to data/reports/llm/. `cluster-sample` draws pairs from the events
 the AI reads, to count stories the news grouping merged or split wrongly; `cluster-report` scores
-their labels (backlog #859).
+their labels (backlog #859). `rule-effect` shows what moving the stored event runs from one
+headline rule version to another would change in the events the AI reads, storing nothing
+(backlog #867).
 """
 
 import argparse
@@ -32,7 +35,12 @@ from domains.analysis.runs import run_baseline
 from domains.cases.library import CASES_PATH, Case, load_cases
 from domains.llm import calls, cluster_check, extract, headlines, propose, report, review
 from domains.llm.client import AnthropicClient, LLMError, Reply
-from domains.news.matching import load_aliases, load_headline_rule
+from domains.news.matching import (
+    HEADLINE_RULE_VERSION,
+    HEADLINE_RULE_VERSIONS,
+    load_aliases,
+    load_headline_rule,
+)
 from domains.news.report import read_sample
 from shared_kernel.config import DB_PATH, REPORTS_DIR, ConfigError, anthropic_api_key
 from shared_kernel.database import apply_migrations, get_db_connection
@@ -236,11 +244,32 @@ def cmd_report(args) -> int:
     return 0
 
 
+RULE_EFFECT_COLUMNS = ("runs", "chosen_old", "chosen_new", "articles_old", "articles_dropped",
+                       "events_mostly_dropped", "runs_changed", "events_new")  # fmt: skip
+
+
+def cmd_rule_effect(args) -> int:
+    with get_db_connection() as conn:
+        apply_migrations(conn)
+        aliases = load_aliases(conn)
+        old = load_headline_rule(conn, aliases, version=args.old)
+        new = load_headline_rule(conn, aliases, version=args.new)
+        out = cluster_check.rule_effect(conn, aliases, old, new)
+    print("ticker  " + "  ".join(RULE_EFFECT_COLUMNS))
+    total: Counter = Counter()
+    for ticker, c in sorted(out.items()):
+        total += c
+        print(f"{ticker:6}  " + "  ".join(str(c[k]) for k in RULE_EFFECT_COLUMNS))
+    print("all     " + "  ".join(str(total[k]) for k in RULE_EFFECT_COLUMNS))
+    return 0
+
+
 def cmd_cluster_sample(args) -> int:
     with get_db_connection() as conn:
         apply_migrations(conn)
         aliases = load_aliases(conn)
-        rows, counts = cluster_check.population(conn, aliases, load_headline_rule(conn, aliases))
+        rule = load_headline_rule(conn, aliases, version=args.rule_version)
+        rows, counts = cluster_check.population(conn, aliases, rule)
     picked, pool = cluster_check.draw(rows, args.seed, skip=cluster_check.drawn())
     cluster_check.append_draw(picked, pool)
     print(", ".join(f"{k} {v}" for k, v in sorted(counts.items())))
@@ -278,8 +307,21 @@ def build_parser() -> argparse.ArgumentParser:
     calling(sub.add_parser("check-headlines"))
     calling(sub.add_parser("stability"))
     sub.add_parser("report")
-    sub.add_parser("cluster-sample").add_argument("--seed", type=int, required=True)
+    cs = sub.add_parser("cluster-sample")
+    cs.add_argument("--seed", type=int, required=True)
+    cs.add_argument(
+        "--rule-version",
+        type=int,
+        default=HEADLINE_RULE_VERSION,
+        choices=HEADLINE_RULE_VERSIONS,
+        help="draw from the stored runs made under this headline rule version",
+    )
     sub.add_parser("cluster-report")
+    re_ = sub.add_parser("rule-effect")
+    re_.add_argument("--old-version", dest="old", type=int, required=True,
+                     choices=HEADLINE_RULE_VERSIONS)  # fmt: skip
+    re_.add_argument("--new-version", dest="new", type=int, default=HEADLINE_RULE_VERSION,
+                     choices=HEADLINE_RULE_VERSIONS)  # fmt: skip
     return parser
 
 
@@ -288,7 +330,8 @@ def main(argv: list[str] | None = None) -> int:
     commands = {"classify": cmd_classify, "propose": cmd_propose, "review": cmd_review,
                 "check-headlines": cmd_check_headlines, "stability": cmd_stability,
                 "report": cmd_report, "cluster-sample": cmd_cluster_sample,
-                "cluster-report": cmd_cluster_report}  # fmt: skip
+                "cluster-report": cmd_cluster_report,
+                "rule-effect": cmd_rule_effect}  # fmt: skip
     return commands[args.command](args)
 
 
