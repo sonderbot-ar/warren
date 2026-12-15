@@ -60,3 +60,11 @@ Design review dec.15.2026 (explainer and analyst; no professor, as no method or 
 ## Product impact
 
 Small, protective. The track record (brief Q6) and past events read the newest backtest batch (`track_record.grid_batch`, `past_events.case_runs`). Refusing a mixed batch means a new batch never silently mixes rules in what students see; with `--headline-rule`, a left-out case shows as a failed case. No output is added, renamed or removed; new batches' notes gain two keys; no stored run, number, hash or stamp changes.
+
+## Results
+
+- **Step 0.** On the dec.10 snapshot every case reads one news reading: the 26 event cases and the 176 grid cases all have current sets on event runs under headline rule version 1 (`462b07b1…`, which today's version 1 code gives), one alias set and the same clustering parameters, so the next batch passes the check and records it; with version 2 chosen, all 176 grid cases would be stored as failures ("read news under headline rule version 1, …"), as they should. No batch was run (scoring is unchanged), and the five stored batches reproduce as before, without the new keys. 9 new tests in `tests/evaluation/test_backtest_batch.py`.
+- **Step 1.** Version 1 and version 2 pinned on a fixed input (`979a3d52…`, `306c50ab…`). Checked by hand: hashing version 1's excludes in reverse order fails both pins.
+- **Step 2.** Patterns compiled once. No measurable speed-up: `rule-effect --old-version 1` on the snapshot took 255–265 s with the change and 248–262 s without (two runs each); Python's own pattern cache already held them. Kept, since it is harmless and the hash is untouched; the time goes elsewhere.
+- Full suite: 4264 passed, 10 skipped; `ruff check .` and `ruff format --check .` clean.
+- Follow-up filed: a plan and a cost for classifying the stored cases again on version 2 (analyst blocker 2).
