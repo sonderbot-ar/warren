@@ -1,6 +1,6 @@
 # Backlog #867: stock-holding notices no longer feed the news events
 
-Status: in progress (dec.15.2026). Branch `backlog-867-holding-notices`. From the #859 check (PR #864, `docs/designs/backlog-859-cluster-check.md`, Results).
+Status: merged (dec.15.2026) as v0.10.148, PR #888 (merge `1852c0c`), after CI and a gatekeeper GO. Branch `backlog-867-holding-notices`. From the #859 check (PR #864, `docs/designs/backlog-859-cluster-check.md`, Results).
 
 ## Problem
 
@@ -112,3 +112,7 @@ Design review dec.15.2026: explainer, analyst and professor in parallel. The pro
 | All | 203 | 2,253 | 2,179 | 40,649 | 329 | 87 | 42 | 12 |
 
 Read: 87 of the 2,253 events the AI read (3.9%) were mostly notices, a quarter of P&G's (27 of 110) and about one in eight of Caterpillar's and J&J's. Version 2 removes them; 42 of 203 dates read a different set of stories. Few real stories gain a slot (12), because on most of the affected dates fewer than 15 events have two sources: the notice event's slot is simply left empty, so the AI reads fewer, cleaner events. Apple and Microsoft are untouched (their notices rarely reach two sources inside a chosen event). No stored run, AI answer or number changed.
+
+Exit of Step 2: `python -m domains.news rebuild-events --all` on the dec.10 snapshot with the branch's code: "203 of 203 event runs rebuilt: same events; 0 differ" (30 minutes).
+
+Gatekeeper (PR #888): GO. 4252 passed, 10 skipped, ruff clean; version 1's hash equals `main`'s (`462b07b1…`, the only one in the stored runs); the notice tests fail on `main` and pass on the branch. Ideas filed as #889 (fresh draw, congressional trades) and #890 (record the rule version beside scored results; pin version 1's hash; precompile the patterns).
