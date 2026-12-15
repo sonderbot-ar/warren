@@ -6,6 +6,11 @@ the guidance shocks where they exist (M4) and both sets of the AI's shocks (M6).
 notes record what is needed to score it again: the guidance file's hash, the actuals' as-of date
 and the set ids per case. `reproduce_batch` re-scores a stored batch from stored data only and
 checks every row to the cent. Design: docs/designs/m8-backtest.md.
+
+One news reading per batch (backlog #890): every scored case's AI shocks come from event runs
+made under one headline rule, one alias set and one set of clustering parameters, recorded in
+the notes; a mix is refused, or the cases on other rules are stored as failures when a rule
+version is chosen. Design: docs/designs/backlog-890-one-rule-per-batch.md.
 """
 
 import json
@@ -29,6 +34,7 @@ from domains.evaluation.harness import (
     scoring_errors,
 )
 from domains.llm import propose, review
+from domains.news.matching import AliasError, headline_rules, load_aliases
 from shared_kernel.calendar import case_today, last_ended_day
 
 LLM_VARIANTS = {"named": "llm_named", "masked": "llm_masked"}
@@ -82,6 +88,120 @@ def current_sets(conn: sqlite3.Connection, case: Case) -> tuple[str, dict[str, i
     return runs.pop(), {v: s["set_id"] for v, s in sets.items() if s is not None}
 
 
+def news_read(conn: sqlite3.Connection, case_id: str, set_ids: dict[str, int]) -> dict[str, dict]:
+    """The news reading of each classified variant of a case: the parameters (headline rule hash,
+    alias set hash, clustering parameters) of the event run it read. A set's own event run, or,
+    for a quiet variant with no set, the case's latest event run (whose events were found empty).
+    A variant never classified reads no news and is left out."""
+    out = {}
+    for variant in LLM_VARIANTS:
+        if variant in set_ids:
+            row = conn.execute(
+                "SELECT event_run_id FROM proposal_sets WHERE set_id = ?", (set_ids[variant],)
+            ).fetchone()
+            run = row["event_run_id"] if row else None
+        else:
+            run = propose.latest_event_run(conn, case_id, variant)
+            if run is None:
+                continue
+        params = conn.execute(
+            "SELECT params_json FROM event_runs WHERE event_run_id = ?", (run,)
+        ).fetchone()
+        if params is None:
+            raise EvaluationError(f"{case_id}: {variant} read event run {run}, which is missing")
+        out[variant] = json.loads(params["params_json"])
+    return out
+
+
+def rule_versions(conn: sqlite3.Connection) -> dict[str, int]:
+    """Today's headline rule versions by hash; {} when the aliases can't be loaded here (names
+    then fall back to a short hash: the record and the refusal never depend on this)."""
+    try:
+        return {sha: r.version for sha, r in headline_rules(conn, load_aliases(conn)).items()}
+    except AliasError:
+        return {}
+
+
+def rule_name(sha: str | None, versions: dict[str, int]) -> str:
+    if sha is None:
+        return "no headline rule"
+    if sha in versions:
+        return f"headline rule version {versions[sha]}"
+    return f"headline rule {sha[:12]}"
+
+
+def _reading_key(params: dict) -> str:
+    return json.dumps(params, sort_keys=True)
+
+
+def _differs_in(readings: list[dict]) -> str:
+    every = sorted({k for p in readings for k in p})
+    keys = [k for k in every if len({_reading_key({k: q.get(k)}) for q in readings}) > 1]
+    if "headlines_sha256" in keys:
+        return "the headline rule"
+    if "aliases_sha256" in keys:
+        return "the alias set"
+    return "the clustering parameters " + ", ".join(keys)
+
+
+def _mix_message(by_case: dict[str, dict[str, dict]], versions: dict[str, int]) -> str:
+    groups: dict[str, list[str]] = {}
+    for case_id in sorted(by_case):
+        for params in by_case[case_id].values():
+            ids = groups.setdefault(_reading_key(params), [])
+            if case_id not in ids:
+                ids.append(case_id)
+    readings = [json.loads(k) for k in groups]
+    parts = []
+    for key, ids in groups.items():
+        name = rule_name(json.loads(key).get("headlines_sha256"), versions)
+        shown = ", ".join(ids[:5]) + (", …" if len(ids) > 5 else "")
+        parts.append(f"{name}: {len(ids)} case{'s' if len(ids) != 1 else ''} ({shown})")
+    return (
+        f"the cases read news in {len(groups)} ways, differing in {_differs_in(readings)}: "
+        + "; ".join(parts)
+        + ". Classify the other cases again on one reading, or choose a headline rule version "
+        "to score only its cases"
+    )
+
+
+def _one_reading(
+    conn: sqlite3.Connection,
+    plans: dict[str, tuple[str, dict[str, int]]],
+    failures: dict[str, str],
+    version: int | None,
+) -> tuple[dict | None, dict[str, dict[str, dict]]]:
+    """The batch's one news reading and each kept case's (`news_read`). Cases on another rule join
+    `failures` when a version is chosen; a mix is refused otherwise. Raises `EvaluationError`
+    before anything is stored."""
+    versions = rule_versions(conn) if plans else {}
+    by_case = {}
+    for case_id, (_, set_ids) in plans.items():
+        try:
+            by_case[case_id] = news_read(conn, case_id, set_ids)
+        except EvaluationError as e:
+            failures[case_id] = str(e)
+    if version is not None:
+        wanted = {sha for sha, v in versions.items() if v == version}
+        if not wanted:
+            raise EvaluationError(f"headline rule version {version} is not known here")
+        for case_id, reading in list(by_case.items()):
+            other = {p.get("headlines_sha256") for p in reading.values()} - wanted
+            if other:
+                names = ", ".join(sorted(rule_name(s, versions) for s in other))
+                failures[case_id] = (
+                    f"read news under {names}, the batch scores headline rule version {version}"
+                )
+                del by_case[case_id]
+    for case_id in failures:
+        plans.pop(case_id, None)
+        by_case.pop(case_id, None)
+    keys = {_reading_key(p) for reading in by_case.values() for p in reading.values()}
+    if len(keys) > 1:
+        raise EvaluationError(_mix_message(by_case, versions))
+    return (json.loads(keys.pop()) if keys else None), by_case
+
+
 def _shock_sets(conn: sqlite3.Connection, set_ids: dict[str, int]) -> dict:
     return {LLM_VARIANTS[v]: review.approved_shocks(conn, i) for v, i in set_ids.items()}
 
@@ -95,8 +215,13 @@ def run_backtest(
     actuals_as_of: date | None = None,
     today: date | None = None,
     n_samples: int = DEFAULT_SAMPLES,
+    headline_rule_version: int | None = None,
 ) -> str:
-    """Score every case in all five variants; the batch id. Failures are stored with a reason."""
+    """Score every case in all five variants; the batch id. Failures are stored with a reason.
+
+    The scored cases must share one news reading (`news_read`); a mix raises `EvaluationError`
+    and stores nothing. With `headline_rule_version`, the cases on another rule are stored as
+    failures instead."""
     now = datetime.now(UTC)
     actuals_as_of = actuals_as_of or today or last_ended_day(now)
     today = today or case_today(now)
@@ -106,12 +231,17 @@ def run_backtest(
             plans[case.case_id] = current_sets(conn, case)
         except EvaluationError as e:
             failures[case.case_id] = str(e)
+    reading, by_case = _one_reading(conn, plans, failures, headline_rule_version)
     notes = {
         "kind": "backtest",
         "guidance_sha256": guidance_sha256,
         "actuals_as_of": actuals_as_of.isoformat(),
         "n_samples": n_samples,
         "sets": {c: s for c, (_, s) in plans.items()},
+        "headline_rules": {
+            c: {v: p.get("headlines_sha256") for v, p in by_case[c].items()} for c in plans
+        },
+        "news_params": reading,
     }
     batch_id = new_batch(conn, cases, cases_sha256, json.dumps(notes, sort_keys=True), today)
     for case in cases:
@@ -208,6 +338,22 @@ def reproduce_batch(
         if sets_now != set_ids:
             out.mismatches.append(f"{case_id}: current sets {sets_now}, batch scored {set_ids}")
             continue
+        if "headline_rules" in notes:  # recorded since backlog #890
+            then_rules = notes["headline_rules"].get(case_id)
+            try:
+                read = news_read(conn, case_id, set_ids)
+            except EvaluationError as e:
+                out.mismatches.append(str(e))
+                continue
+            now_rules = {v: p.get("headlines_sha256") for v, p in read.items()}
+            if now_rules != then_rules:
+                out.mismatches.append(
+                    f"{case_id}: headline rules now {now_rules}, batch read {then_rules}"
+                )
+                continue
+            if any(p != notes["news_params"] for p in read.values()):
+                out.mismatches.append(f"{case_id}: news reading differs from the batch's")
+                continue
         try:
             _, rows = evaluate_case(
                 conn, case, actuals_as_of=actuals_as_of,
@@ -247,4 +393,5 @@ def reproduce_batch(
     return out
 
 
-__all__ = ["LLM_VARIANTS", "SHOCKED", "current_sets", "reproduce_batch", "run_backtest"]
+__all__ = ["LLM_VARIANTS", "SHOCKED", "current_sets", "news_read", "reproduce_batch",
+           "rule_name", "rule_versions", "run_backtest"]  # fmt: skip
