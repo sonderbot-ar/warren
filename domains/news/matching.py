@@ -43,10 +43,6 @@ NUMBER = (
     r"(?:[0-9]+(?: [0-9]+)*(?:k|m|mn|b|bn)?(?: (?:thousand|million|billion))?"
     r"|thousand|million|billion)"
 )
-# A stock named by its listing, read on the raw headline: "(NYSE:CAT)", "(NASDAQ: AAPL)", "$JNJ".
-EXCHANGE_MARKER = re.compile(
-    r"\((?:NYSE|NASDAQ|AMEX|OTC)[A-Za-z]*\s*:\s*[A-Za-z.\-]+\)|\$[A-Z]{1,5}\b", re.IGNORECASE
-)
 MIN_ALIAS_LENGTH = 4  # keeps `pg`, `ko`, `cat` out: they are common words
 LEGAL_SUFFIXES = {"inc", "corp", "corporation", "co", "company", "ltd", "plc", "et", "al"}
 METHODS = ("org_exact", "org_subsidiary", "title_alias")  # strongest first
@@ -191,7 +187,8 @@ def load_headline_rule(
     if version == 1:  # exactly what version 1 hashed, so its stored runs still rebuild
         return HeadlineRule(frozen, tuple(excludes), _sha(parts), version=1)
     notices = load_notices(notices_path)
-    tickers = tuple(sorted((cik, normalise(t)) for t, cik in ciks.items()))
+    # a ticker shorter than two letters would be a common word or initial: never a listing
+    tickers = tuple(sorted((cik, normalise(t)) for t, cik in ciks.items() if len(t) >= 2))
     digest = _sha([*parts, list(notices), [list(t) for t in tickers]])
     return HeadlineRule(frozen, tuple(excludes), digest, notices, tickers, version)
 
@@ -229,16 +226,16 @@ def load_notices(path: Path = HEADLINE_NOTICES_PATH) -> tuple[str, ...]:
 
 
 def is_notice(rule: HeadlineRule, cik: str, title: str | None) -> bool:
-    """A holdings notice (version 2 on): the headline reports a trade in the stock (a phrase
-    from `headline_notices.txt`) and names the stock by its listing, an exchange marker or the
-    company's ticker as a word ("Caterpillar Inc. (NYSE:CAT) Position Decreased by ...")."""
+    """A holdings or insider notice (version 2 on): the headline reports a trade in the stock (a
+    phrase from `headline_notices.txt`) and names the stock by the company's own ticker, as a word
+    once normalised: "(NYSE:CAT)" and "$CAT" become "nyse cat" and "cat", URL words glue it to
+    the exchange ("nysecat"). Another company's ticker is not this company's listing: "Johnson &
+    Johnson Sells 52,332 Shares of CVRx (NASDAQ:CVRX)" is J&J acting, and passes."""
     if not rule.notices or not title:
         return False
     text = normalise(title)
     if not any(re.search(rf"(?<![a-z0-9]){p}(?![a-z0-9])", text) for p in rule.notices):
         return False
-    if EXCHANGE_MARKER.search(title):
-        return True
     return any(
         re.search(rf"(?<![a-z0-9])(?:nyse|nasdaq)?{re.escape(t)}(?![a-z0-9])", text)
         for c, t in rule.tickers

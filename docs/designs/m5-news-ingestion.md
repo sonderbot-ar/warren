@@ -188,6 +188,8 @@ Read on real GKG files from 2019-04-23 to 2025-09-19 before any case window was 
 
 ## Step 6: the headline rule (design amendment, oct.30.2026)
 
+*Version 2 (dec.15.2026, backlog #867, `docs/designs/backlog-867-holding-notices.md`): templated holdings and insider notices that carry the company's ticker (`domains/news/headline_notices.txt`) no longer feed events. Version 1, below, stays loadable, so every run made under it rebuilds.*
+
 **Problem.** Draw 20261030 showed what a GDELT organisation tag really means: the company is mentioned somewhere on the page, not that the page is about the company. Precision of `org_exact` was 0.06–0.40 against a 0.80 gate. Alias fixes can't cure it, because most failures are the right company in the wrong role. Other studies have found GDELT noisy too (Hammond & Weidmann 2014, *Research & Politics*).
 
 **Idea.** This is *entity salience*: whether a document is about an entity, not just whether it mentions one. Appearing in the title is among the strongest signs of it (Dunietz & Gillick 2014, EACL). Finance research filters news the same way:

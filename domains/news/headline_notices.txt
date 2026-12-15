@@ -1,9 +1,11 @@
 # Holdings notices (backlog #867, headline rule version 2): templated headlines that report a
 # holder's trade in the stock, such as "Fund X Sells 372 Shares of Johnson & Johnson (NYSE:JNJ)".
-# A matched article whose headline contains one of these phrases, as whole words after
-# normalisation, AND names the stock by its listing (an exchange marker such as "(NYSE:CAT)" or
-# "$CAT", or the company's ticker as a word) doesn't feed events. Without the listing it still
-# passes, so "Berkshire Hathaway trims stake in Apple" is kept.
+# Also templated insider (Form 4) notices: "Caterpillar Inc. (NYSE:CAT) Insider Sells $7.8M in
+# Stock". A matched article whose headline contains one of these phrases, as whole words after
+# normalisation, AND names the stock by its own ticker ("(NYSE:CAT)", "$CAT", "nysecat" in URL
+# words, or "cat" as a word) doesn't feed events. Without the ticker it still passes, so
+# "Berkshire Hathaway trims stake in Apple" and "Tim Cook Sells Shares Valued at $88 Million" are
+# kept.
 #
 # `<n>` stands for a number ("1,873", "$41.66 Million", "1.2M"); `a|b` for either word.
 # Written from the #859 draw (20261214) and the population scan in
@@ -11,13 +13,20 @@
 
 # a holder buys or sells N shares
 sells|sold|buys|bought|acquires|acquired|purchases|purchased|adds|added <n> shares
-<n> shares in|of
+<n> shares in
+
+# an insider (Form 4) sells or buys N dollars of stock
+sells|sold|buys|bought <n> in stock
+insider selling|buying|sells|buys|sold|bought
 
 # a holder has a stake of N
 has <n> stake|position|holdings in
 
+# a holder's Nth largest position or holding
+largest position|holding
+
 # the stock's position at a holder moved (passive)
-stake|position|holdings|shares reduced|decreased|increased|raised|lowered|trimmed|boosted|cut|lifted|grown|upped|sold|bought|acquired|purchased by
+stake|position|holdings|shares reduced|decreased|increased|raised|lowered|trimmed|boosted|cut|lifted|grown|upped|lessened|sold|bought|acquired|purchased by
 
 # a holder moved its position (active)
 cuts|lowers|trims|raises|boosts|increases|grows|lifts|reduces|decreases|ups stake|position|holdings in

@@ -289,9 +289,9 @@ def test_the_commands_default_to_the_current_rule_version():
     from domains.llm.__main__ import build_parser
 
     p = build_parser()
-    effect = p.parse_args(["rule-effect", "--from", "1"])
+    effect = p.parse_args(["rule-effect", "--old-version", "1"])
     assert (effect.old, effect.new) == (1, matching.HEADLINE_RULE_VERSION)
     assert p.parse_args(["cluster-sample", "--seed", "1"]).rule_version == 2
     assert p.parse_args(["cluster-sample", "--seed", "1", "--rule-version", "1"]).rule_version == 1
     with pytest.raises(SystemExit):
-        p.parse_args(["rule-effect", "--from", "3"])
+        p.parse_args(["rule-effect", "--old-version", "3"])

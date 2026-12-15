@@ -183,6 +183,12 @@ XOM = "0000034088"
         (JNJ, "johnson johnson jnj stake decreased by sumitomo mitsui asset management co ltd"),
         (AAPL, "apple inc nasdaqaapl stake decreased by logan capital management inc"),
         (XOM, "steigerwald gordon koch inc has million stake in exxon mobil co xom"),
+        # from the design review (analyst): 13F rank, "lessened", insider (Form 4) notices
+        (XOM, "Exxon Mobil Co. (NYSE:XOM) is Beaton Management Co. Inc.'s 5th Largest Position"),
+        (AAPL, "apple inc nasdaqaapl is sevenbridge financial group llcs largest position"),
+        (KO, "The Coca-Cola Company (NYSE:KO) Stake Lessened by SWS Partners"),
+        (CAT, "Caterpillar Inc. (NYSE:CAT) Insider Sells $7,797,194.30 in Stock"),
+        (JNJ, "Insider Selling: Johnson & Johnson (NYSE:JNJ) EVP Sells 59,397 Shares of Stock"),
     ],
 )
 def test_holdings_notices_fail(rule, cik, title):
@@ -202,8 +208,12 @@ def test_holdings_notices_fail(rule, cik, title):
         # a listing, but no trade
         (XOM, "Exxon Mobil Co. (NYSE:XOM) to Issue Quarterly Dividend of $0.95"),
         (CAT, "Caterpillar Inc. (NYSE:CAT) Expected to Announce Quarterly Sales of $13.69 Billion"),
-        # another company's ticker is not this one's listing
+        # another company's ticker is not this one's listing: here the company acts
         (KO, "Coca-Cola sells 500 shares of bottler to PG"),
+        (JNJ, "& Johnson Johnson Sells 52,332 Shares of CVRx (NASDAQ:CVRX) Stock"),
+        # the company buys back its own shares (design review, professor)
+        (CAT, "Caterpillar (NYSE:CAT) to repurchase 20 million shares of stock"),
+        (AAPL, "Apple Inc. (NASDAQ:AAPL) buys back 90 billion of shares"),
     ],
 )
 def test_headlines_without_both_a_trade_and_a_listing_still_pass(rule, cik, title):

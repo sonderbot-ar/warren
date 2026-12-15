@@ -8,7 +8,7 @@
     python -m domains.llm report
     python -m domains.llm cluster-sample --seed 20261214
     python -m domains.llm cluster-report
-    python -m domains.llm rule-effect --from 1 --to 2
+    python -m domains.llm rule-effect --old-version 1 --new-version 2
 
 `classify`, `propose` and `check-headlines` call the model (key in WARREN_ANTHROPIC_API_KEY, or
 ANTHROPIC_API_KEY locally) and stop cleanly when the batch has used `--max-tokens-total`. With
@@ -318,8 +318,9 @@ def build_parser() -> argparse.ArgumentParser:
     )
     sub.add_parser("cluster-report")
     re_ = sub.add_parser("rule-effect")
-    re_.add_argument("--from", dest="old", type=int, required=True, choices=HEADLINE_RULE_VERSIONS)
-    re_.add_argument("--to", dest="new", type=int, default=HEADLINE_RULE_VERSION,
+    re_.add_argument("--old-version", dest="old", type=int, required=True,
+                     choices=HEADLINE_RULE_VERSIONS)  # fmt: skip
+    re_.add_argument("--new-version", dest="new", type=int, default=HEADLINE_RULE_VERSION,
                      choices=HEADLINE_RULE_VERSIONS)  # fmt: skip
     return parser
 
