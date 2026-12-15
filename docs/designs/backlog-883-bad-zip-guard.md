@@ -1,6 +1,6 @@
 # Backlog #883: the `bad_zip` catch stays around the unzip, and repeat downloads of a broken file
 
-Status: in progress (dec.15.2026). Branch `backlog-883-bad-zip-guard`. From the PR #882 gatekeeper (backlog #879).
+Status: merged (dec.15.2026) as v0.10.147, PR #886 (merge `c4b77cd`), after CI and a gatekeeper GO. Branch `backlog-883-bad-zip-guard`. From the PR #882 gatekeeper (backlog #879).
 
 ## Problem
 
@@ -51,3 +51,5 @@ Design review dec.15.2026 (explainer and analyst; no professor, as no method or 
 
 - `tests/news/test_gdelt_archive_guard.py`: 11 passed. Full suite: 4215 passed, 10 skipped; `ruff check .` and `ruff format --check .` clean.
 - Item 2 stays open on #883 as a watch.
+
+Gatekeeper (PR #886): GO. 4215 passed, 10 skipped, ruff clean; the pinned tuple matches `gdelt.py`; both review blockers are in the test. Notes not taken: the handler check reads only the first handler (a second one is still caught by the handler count); a hand-written broad catch elsewhere in `gdelt.py` (already turned down above).
