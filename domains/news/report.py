@@ -79,7 +79,8 @@ def coverage(conn: sqlite3.Connection, case_date: date, days: int = 7) -> dict:
     ).fetchone()
     return {"expected": expected, "ok": ok, "missing": counts.get("missing", 0),
             "fetch_error": counts.get("fetch_error", 0),
-            "bad_md5": counts.get("bad_md5", 0), "share": ok / expected,
+            "bad_md5": counts.get("bad_md5", 0), "bad_zip": counts.get("bad_zip", 0),
+            "share": ok / expected,
             "sightings": sightings, "url_titles": url_titles}  # fmt: skip
 
 
@@ -225,18 +226,21 @@ def write_report(
     rule: HeadlineRule | None = None,
 ) -> Path:
     lines = ["# News data report (M5)", "", "## Coverage per case window", "",
-             "| Case | Expected files | Read | Missing | Fetch errors | Bad MD5 | Share "
+             "| Case | Expected files | Read | Missing | Fetch errors | Bad MD5 | Bad zip | Share "
              "| Sightings | URL words |",
-             "|---|---|---|---|---|---|---|---|---|"]  # fmt: skip
+             "|---|---|---|---|---|---|---|---|---|---|"]  # fmt: skip
     for ticker, case_date in windows:
         c = coverage(conn, case_date)
         flag = "" if c["share"] >= 0.98 else " ⚠"
         lines.append(f"| {ticker}_{case_date} | {c['expected']} | {c['ok']} | {c['missing']} | "
-                     f"{c['fetch_error']} | {c['bad_md5']} | {c['share']:.1%}{flag} | "
+                     f"{c['fetch_error']} | {c['bad_md5']} | {c['bad_zip']} | "
+                     f"{c['share']:.1%}{flag} | "
                      f"{c['sightings']} | {c['url_titles']} |")  # fmt: skip
     lines += ["", "Missing: GDELT has no file for the slot, or no longer serves it. Fetch errors: "
-              "we failed to download it; `ingest` again reads them. Either lowers the share, and "
-              "a window under 98% is flagged ⚠.",
+              "we failed to download it; `ingest` again reads them. Bad MD5: the download doesn't "
+              "match GDELT's checksum. Bad zip: it matches, but GDELT's file can't be unpacked. "
+              "Both are read again on the next `ingest`. Any of these lowers the share, and a "
+              "window under 98% is flagged ⚠.",
               ""]  # fmt: skip
     if rule is not None:
         lines += ["## Headline rule per case window", "",

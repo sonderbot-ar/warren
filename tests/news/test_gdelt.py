@@ -10,7 +10,7 @@ import pytest
 import requests
 
 from domains.news import gdelt
-from domains.news.gdelt import GdeltError, MasterEntry
+from domains.news.gdelt import BadArchive, BadChecksum, GdeltError, MasterEntry
 from shared_kernel import calendar
 
 FIXTURES = Path(__file__).parent / "fixtures"
@@ -62,8 +62,72 @@ def test_a_file_is_read_only_when_its_md5_matches():
     records, bad = gdelt.read_file(content, entry_for(content))
     assert [r.source for r in records] == ["reuters.com", "example.com"] and bad == 0
     wrong = MasterEntry(FILE_URL, len(content), "0" * 32)
-    with pytest.raises(GdeltError, match="MD5"):
+    with pytest.raises(BadChecksum, match="MD5"):
         gdelt.read_file(content, wrong)
+
+
+def _zip_of(members: dict[str, str], method=zipfile.ZIP_DEFLATED) -> bytes:
+    buffer = io.BytesIO()
+    with zipfile.ZipFile(buffer, "w", compression=method) as archive:
+        for name, text in members.items():
+            archive.writestr(name, text)
+    return buffer.getvalue()
+
+
+def _with_method(content: bytes, method: int) -> bytes:
+    """The one member's compression method rewritten in both headers (local and central)."""
+    data = bytearray(content)
+    local = data.index(b"PK\x03\x04")
+    central = data.index(b"PK\x01\x02")
+    data[local + 8 : local + 10] = method.to_bytes(2, "little")
+    data[central + 10 : central + 12] = method.to_bytes(2, "little")
+    return bytes(data)
+
+
+def _bad_crc() -> bytes:
+    data = bytearray(_zip_of({"f.gkg.csv": GKG.read_text()}, zipfile.ZIP_STORED))
+    at = data.index(b"reuters.com")
+    data[at] = ord("R")  # the stored bytes change, their CRC doesn't
+    return bytes(data)
+
+
+def _bad_deflate() -> bytes:
+    data = bytearray(_zip_of({"f.gkg.csv": GKG.read_text() * 20}))
+    data[data.index(b"f.gkg.csv") + len("f.gkg.csv")] ^= 0xFF  # the stream's first byte
+    return bytes(data)
+
+
+def _bad_utf8_name() -> bytes:
+    data = bytearray(_zip_of({"f.gkg.csv": "x"}))
+    for header, flag_at, name_at in ((b"PK\x03\x04", 6, 30), (b"PK\x01\x02", 8, 46)):
+        start = data.index(header)
+        data[start + flag_at + 1] |= 0x08  # bit 11: the name is UTF-8
+        data[start + name_at] = 0xFF  # not valid UTF-8
+    return bytes(data)
+
+
+BROKEN_ARCHIVES = {
+    "not a zip": b"not a zip",
+    "two files": _zip_of({"a.gkg.csv": "", "b.gkg.csv": ""}),
+    "no file": _zip_of({}),
+    "a failed CRC": _bad_crc(),
+    "a damaged deflate stream": _bad_deflate(),
+    "a bzip2 method over deflate bytes": _with_method(_zip_of({"f.gkg.csv": "x" * 5000}), 12),
+    "an LZMA method over deflate bytes": _with_method(_zip_of({"f.gkg.csv": "x" * 5000}), 14),
+    "an unknown method": _with_method(_zip_of({"f.gkg.csv": "x"}), 99),
+    "a name that isn't UTF-8": _bad_utf8_name(),
+}
+
+
+@pytest.mark.parametrize("content", BROKEN_ARCHIVES.values(), ids=BROKEN_ARCHIVES.keys())
+def test_a_file_that_passes_its_md5_but_wont_unpack_is_a_bad_archive(content):
+    # backlog #879: these stopped a whole window; each is now one error the store records.
+    # Underneath: BadZipFile, ValueError, zlib.error, OSError, NotImplementedError and
+    # UnicodeDecodeError (the LZMA case fails its CRC on Python 3.13)
+    with pytest.raises(BadArchive, match="passes its MD5 but can't be unpacked"):
+        gdelt.read_file(content, entry_for(content))
+    assert issubclass(BadArchive, GdeltError) and issubclass(BadChecksum, GdeltError)
+    assert not issubclass(BadArchive, BadChecksum)
 
 
 def test_a_bad_row_is_counted_and_the_rest_of_the_file_kept():

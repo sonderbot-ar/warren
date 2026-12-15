@@ -3,10 +3,12 @@
 A file is read once per alias set. Every Phase 1 company is matched on every pass, whatever case
 asked for the file, so overlapping windows share files without losing rows. A file missing from
 the master list or gone from the server is `missing` (GDELT's gap); one we failed to download is
-`fetch_error` (ours, read again on the next run); one failing its MD5 is `bad_md5`. None is
-skipped in silence. A file matched under an older alias set is read again and its rows replaced,
-but only once the new download has been checked: a file read fine before keeps its rows when it
-can't be fetched or fails its MD5 (backlog #876).
+`fetch_error` (ours, read again on the next run); one failing its MD5 is `bad_md5`; one that
+passes its MD5 but can't be unpacked is `bad_zip` (GDELT's own broken file, backlog #879), so it
+no longer stops the rest of the window. None is skipped in silence.
+A file matched under an older alias set is read again and its rows replaced, but only once the
+new download has been checked: a file read fine before keeps its rows when it can't be fetched,
+fails its MD5 or won't unpack (backlogs #876, #879).
 """
 
 import hashlib
@@ -22,7 +24,7 @@ from urllib.parse import parse_qsl, urlencode, urlsplit
 import requests
 
 from domains.news import gdelt
-from domains.news.gdelt import ArticleRecord, FileGone, GdeltError, MasterEntry
+from domains.news.gdelt import ArticleRecord, BadArchive, FileGone, GdeltError, MasterEntry
 from domains.news.matching import AliasSet, match
 from shared_kernel.calendar import CASE_TZ
 
@@ -49,7 +51,8 @@ def article_id(url: str) -> str:
 @dataclass(frozen=True)
 class FileResult:
     file_url: str
-    status: str  # ok | missing | fetch_error | bad_md5 | skipped (read under this alias set)
+    # ok | missing | fetch_error | bad_md5 | bad_zip | skipped (read under this alias set)
+    status: str
     rows_total: int = 0
     rows_kept: int = 0
     rows_bad: int = 0
@@ -127,10 +130,12 @@ def ingest_file(
         failed = "fetch_error"
     records, bad = [], 0
     if not failed:
-        # checked before anything is cleared (backlog #876); only a GdeltError is a recorded
-        # status: any other error from a file that passed its MD5 stops the run, as before
+        # checked before anything is cleared (backlog #876); a file that passes its MD5 but
+        # won't unpack is recorded, so it no longer stops the window (backlog #879)
         try:
             records, bad = gdelt.read_file(content, entry)
+        except BadArchive:
+            failed = "bad_zip"
         except GdeltError:
             failed = "bad_md5"
     if failed and row is not None and row["status"] == "ok":
