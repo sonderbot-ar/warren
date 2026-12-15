@@ -14,9 +14,11 @@ fundamentals.
 import hashlib
 import html
 import io
+import lzma
 import re
 import time as clock
 import zipfile
+import zlib
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, time, timedelta
@@ -42,6 +44,31 @@ Downloader = Callable[[str], bytes]
 
 class GdeltError(RuntimeError):
     """A GDELT file or row can't be used as it is."""
+
+
+class BadChecksum(GdeltError):
+    """The file's bytes don't match the MD5 in GDELT's master list: a damaged download."""
+
+
+class BadArchive(GdeltError):
+    """The bytes match GDELT's MD5 but aren't one readable zipped file: GDELT's own broken file
+    (backlog #879)."""
+
+
+# What `zipfile` raises on broken bytes held in memory (checked on built archives, #879 review):
+# not a zip or a failed CRC (BadZipFile), a damaged deflate, bzip2 or LZMA stream (zlib.error,
+# OSError, LZMAError, EOFError), encryption or an unknown method (RuntimeError, which includes
+# NotImplementedError), and a bad member name or other than one member (ValueError, which
+# includes UnicodeDecodeError).
+ARCHIVE_ERRORS = (
+    zipfile.BadZipFile,
+    zlib.error,
+    lzma.LZMAError,
+    OSError,
+    EOFError,
+    RuntimeError,
+    ValueError,
+)
 
 
 class FileGone(RuntimeError):
@@ -116,7 +143,7 @@ def window_files(
 def check_md5(content: bytes, entry: MasterEntry) -> None:
     digest = hashlib.md5(content).hexdigest()  # noqa: S324 - GDELT publishes MD5, not a security use
     if digest != entry.md5:
-        raise GdeltError(f"{entry.url}: MD5 {digest} does not match the master list's {entry.md5}")
+        raise BadChecksum(f"{entry.url}: MD5 {digest} does not match the master list's {entry.md5}")
 
 
 def _distinct(items: Iterator[str]) -> tuple[str, ...]:
@@ -169,12 +196,23 @@ def parse_row(line: str, file_url: str) -> ArticleRecord | None:
 def read_file(content: bytes, entry: MasterEntry) -> tuple[list[ArticleRecord], int]:
     """(every article in a zipped GKG file, rows that couldn't be parsed), after the MD5 check.
 
+    Raises `BadChecksum` when the MD5 fails and `BadArchive` when the bytes pass it but can't be
+    unpacked as one file.
+
     A bad row is counted and skipped, never allowed to drop the rest of the file.
     """
     check_md5(content, entry)
-    with zipfile.ZipFile(io.BytesIO(content)) as archive:
-        [name] = archive.namelist()
-        text = archive.read(name).decode("utf-8", errors="replace")
+    try:  # only the unzip, which reads bytes in memory: no other error is caught as BadArchive
+        with zipfile.ZipFile(io.BytesIO(content)) as archive:
+            names = archive.namelist()
+            if len(names) != 1:
+                raise ValueError(f"{len(names)} files in the zip, expected 1")
+            raw = archive.read(names[0])
+    except ARCHIVE_ERRORS as error:
+        raise BadArchive(
+            f"{entry.url}: passes its MD5 but can't be unpacked ({type(error).__name__}: {error})"
+        ) from error
+    text = raw.decode("utf-8", errors="replace")
     records, bad = [], 0
     for line in text.splitlines():
         if not line.strip():

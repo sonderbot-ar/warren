@@ -1,5 +1,6 @@
 """Precision with intervals, labeller agreement, coverage and the CLI end to end (M5 Step 4)."""
 
+import hashlib
 import json
 from datetime import UTC, date, datetime, timedelta
 
@@ -143,9 +144,51 @@ def test_coverage_counts_a_fetch_error_apart_from_a_missing_slot(db_path, tmp_pa
         now = lambda: datetime(2026, 10, 30, tzinfo=UTC)  # noqa: E731
         store.ingest_file(conn, MasterEntry(url, 1, "0" * 32), aliases, offline, now)
         store.record_missing_slot(conn, slot + timedelta(minutes=15), aliases, now())
+        # backlog #879: a file that passes its MD5 but won't unpack has its own column
+        later = slot + timedelta(minutes=30)
+        broken = f"http://data.gdeltproject.org/gdeltv2/{later:%Y%m%d%H%M%S}.gkg.csv.zip"
+        md5 = hashlib.md5(b"not a zip").hexdigest()  # noqa: S324
+        store.ingest_file(conn, MasterEntry(broken, 9, md5), aliases, lambda _: b"not a zip", now)
         cov = report.coverage(conn, date(2022, 6, 2))
-        assert (cov["ok"], cov["missing"], cov["fetch_error"], cov["share"]) == (0, 1, 1, 0.0)
+        counts = (cov["ok"], cov["missing"], cov["fetch_error"], cov["bad_zip"], cov["share"])
+        assert counts == (0, 1, 1, 1, 0.0)
         path = report.write_report(conn, [("MSFT", date(2022, 6, 2))], tmp_path / "r.md")
     text = path.read_text()
-    assert "| Missing | Fetch errors | Bad MD5 |" in text
-    assert "| MSFT_2022-06-02 | 672 | 0 | 1 | 1 | 0 | 0.0% ⚠ |" in text
+    assert "| Missing | Fetch errors | Bad MD5 | Bad zip | Share |" in text
+    assert "| MSFT_2022-06-02 | 672 | 0 | 1 | 1 | 0 | 1 | 0.0% ⚠ |" in text
+    assert "Bad zip: it matches, but GDELT's file can't be unpacked." in text
+
+
+def test_rematch_prints_a_file_it_could_not_read_again(tmp_path, monkeypatch, db_path, capsys):
+    # backlog #879 review: rematch said "N files matched again" even when a file kept its old rows
+    from domains.news import matching
+
+    monkeypatch.setattr("shared_kernel.database.DB_PATH", db_path)
+    with get_db_connection(db_path) as conn:
+        apply_migrations(conn)
+        for cik, ticker, names in COMPANIES:
+            conn.execute(
+                "INSERT INTO companies (cik, ticker, name, aliases_json) VALUES (?, ?, ?, ?)",
+                (cik, ticker, names[0], json.dumps(names)),
+            )
+        conn.commit()
+    slot = datetime(2022, 6, 2, 15, tzinfo=UTC)
+    url = f"http://data.gdeltproject.org/gdeltv2/{slot:%Y%m%d%H%M%S}.gkg.csv.zip"
+    entry, content = gkg_file(url, [gkg_line("https://a.com/msft", ["microsoft"], "t")])
+    files = {"master": f"{entry.size} {entry.md5} {url}\n".encode(), url: content}
+    monkeypatch.setattr(
+        gdelt, "http_download", lambda u: files["master" if u == gdelt.MASTER_LIST_URL else u]
+    )
+    assert cli.main(["ingest", "--case", "MSFT_2022-06-02"]) == 0
+    assert "'ok': 1" in capsys.readouterr().out
+
+    wider = tmp_path / "aliases.csv"
+    wider.write_text(matching.ALIASES_PATH.read_text() + "MSFT,contoso,subsidiary,,made up\n")
+    monkeypatch.setattr(cli, "load_aliases", lambda conn: matching.load_aliases(conn, wider))
+    broken = b"not a zip"  # GDELT now serves a broken file whose MD5 matches its list
+    files["master"] = f"{len(broken)} {hashlib.md5(broken).hexdigest()} {url}\n".encode()  # noqa: S324
+    files[url] = broken
+    assert cli.main(["rematch"]) == 0
+    out = capsys.readouterr().out
+    assert out.startswith("1 stale files read again: ") and "'bad_zip': 1" in out
+    assert "'ok': 0" in out

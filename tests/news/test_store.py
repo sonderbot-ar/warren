@@ -279,19 +279,62 @@ def _two_file_zip() -> bytes:
     return buffer.getvalue()
 
 
-@pytest.mark.parametrize(
-    ("content", "error"), [(b"not a zip", zipfile.BadZipFile), (_two_file_zip(), ValueError)]
-)
-def test_a_file_that_passes_its_md5_but_wont_unpack_stops_the_read_and_keeps_the_rows(
-    conn, aliases, tmp_path, content, error
+UNPACKABLE = {"not a zip": b"not a zip", "two files": _two_file_zip()}
+
+
+def _broken(url: str, content: bytes) -> MasterEntry:
+    return MasterEntry(url, len(content), hashlib.md5(content).hexdigest())  # noqa: S324
+
+
+@pytest.mark.parametrize("content", UNPACKABLE.values(), ids=UNPACKABLE.keys())
+def test_a_file_that_passes_its_md5_but_wont_unpack_is_bad_zip_and_keeps_the_rows(
+    conn, aliases, tmp_path, content
 ):
-    # GDELT's own broken file is loud, never a recorded status (analyst, #876 review)
+    # backlog #879 reverses #876's "raise": GDELT's own broken file is a recorded status, and a
+    # file read fine before still keeps everything it had (the same `rematch` path)
     entry, _, wider = _read_then_widen(conn, aliases, tmp_path)
     before = _file_state(conn)
-    broken = MasterEntry(URL1, len(content), hashlib.md5(content).hexdigest())  # noqa: S324
-    with pytest.raises(error):
-        store.ingest_file(conn, broken, wider, lambda _: content, lambda: NOW)
-    assert _file_state(conn) == before
+    later = NOW + timedelta(days=30)
+    result = store.ingest_file(
+        conn, _broken(URL1, content), wider, lambda _: content, lambda: later
+    )
+    assert result.status == "bad_zip"
+    assert _file_state(conn) == before  # status, alias set, stamp, counts, sightings, matches
+    assert store.stale_files(conn, wider) == [URL1]  # still to be read again
+
+
+def test_a_first_download_that_wont_unpack_is_recorded_bad_zip_with_its_stamp(conn, aliases):
+    content = b"not a zip"
+    result = store.ingest_file(
+        conn, _broken(URL1, content), aliases, lambda _: content, lambda: NOW
+    )
+    assert (result.status, result.rows_total, result.rows_kept) == ("bad_zip", 0, 0)
+    row = conn.execute("SELECT status, fetched_at, rows_total FROM news_files").fetchone()
+    assert tuple(row) == ("bad_zip", store.iso(NOW), None)
+    assert conn.execute("SELECT COUNT(*) FROM article_sightings").fetchone()[0] == 0
+    # it is read again on the next run, like bad_md5: GDELT may publish the file again
+    assert store._needs_read(store._file_row(conn, URL1), aliases)
+
+
+def test_a_window_with_a_file_that_wont_unpack_reads_every_other_file(conn, aliases):
+    # on main the broken middle file raised and stopped the window: the third was never read
+    entries, contents = {}, {}
+    for i in range(3):
+        ts = T0 + i * URL_STEP
+        url = f"http://data.gdeltproject.org/gdeltv2/{ts:%Y%m%d%H%M%S}.gkg.csv.zip"
+        entry, content = gkg_file(url, [gkg_line(f"https://a.com/{i}", ["microsoft"], f"t{i}")])
+        if i == 1:
+            content = _two_file_zip()
+            entry = _broken(url, content)
+        entries[ts], contents[url] = entry, content
+    start, end = T0, T0 + 3 * URL_STEP
+    results = store.ingest_window(
+        conn, entries, start, end, aliases, lambda u: contents[u], lambda: NOW, 2
+    )
+    assert [r.status for r in results] == ["ok", "bad_zip", "ok"]
+    rows = conn.execute("SELECT status FROM news_files ORDER BY file_ts").fetchall()
+    assert [r[0] for r in rows] == ["ok", "bad_zip", "ok"]
+    assert conn.execute("SELECT COUNT(*) FROM article_sightings").fetchone()[0] == 2
 
 
 def test_a_title_made_from_the_url_is_kept_but_doesnt_match_a_company(conn, aliases):

@@ -44,6 +44,13 @@ def _master() -> dict:
     return gdelt.parse_master_list(gdelt.http_download(gdelt.MASTER_LIST_URL).decode())
 
 
+STATUSES = ("ok", "skipped", "missing", "fetch_error", "bad_md5", "bad_zip")
+
+
+def _by_status(results) -> dict[str, int]:
+    return {s: sum(r.status == s for r in results) for s in STATUSES}
+
+
 def cmd_ingest(args) -> int:
     windows = _cases(args)
     if not windows:
@@ -56,8 +63,7 @@ def cmd_ingest(args) -> int:
         for ticker, case_date in windows:
             start, end = gdelt.window_bounds(case_date, args.days)
             results = store.ingest_window(conn, master, start, end, aliases)
-            statuses = ("ok", "skipped", "missing", "fetch_error", "bad_md5")
-            by = {s: sum(r.status == s for r in results) for s in statuses}
+            by = _by_status(results)
             kept = sum(r.rows_kept for r in results)
             print(f"{ticker}_{case_date}  files {by}  articles kept {kept}", flush=True)
     return 0
@@ -69,9 +75,9 @@ def cmd_rematch(args) -> int:
         apply_migrations(conn)
         aliases = load_aliases(conn)
         stale = store.stale_files(conn, aliases)
-        for url in stale:
-            store.ingest_file(conn, master[url], aliases)
-    print(f"{len(stale)} files matched again")
+        results = [store.ingest_file(conn, master[url], aliases) for url in stale]
+    # a stale file that can't be read again keeps its old rows and says so (backlog #879 review)
+    print(f"{len(stale)} stale files read again: {_by_status(results)}")
     return 0
 
 
