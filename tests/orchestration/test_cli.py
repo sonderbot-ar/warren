@@ -50,7 +50,18 @@ def test_reproduce_passes_and_fails_after_a_stored_output_changes(wired, capsys)
     wired.conn.execute("UPDATE simulation_outputs SET p50 = p50 + 1 WHERE name = 'revenue'")
     wired.conn.commit()
     assert cli.main(["reproduce", "--pipeline-id", "TST_2020-06-30_p1"]) == 1
-    assert "MISMATCH" in capsys.readouterr().out
+    out = capsys.readouterr().out
+    assert "MISMATCH" in out and "revenue" in out and "p50: stored" in out  # says why (#93)
+
+
+def test_reproduce_names_a_rate_check_line_that_changed(wired, capsys):
+    # backlog #93: a stored rate-check line that today's code would not write fails the check
+    assert cli.main(ARGS) == 0
+    wired.conn.execute("UPDATE simulations SET notes = notes || char(10) || 'edited line'")
+    wired.conn.commit()
+    capsys.readouterr()
+    assert cli.main(["reproduce", "--pipeline-id", "TST_2020-06-30_p1"]) == 1
+    assert "rate check stored: edited line" in capsys.readouterr().out
 
 
 def test_reproduce_names_misses_that_changed_after_the_report(wired, capsys):

@@ -176,6 +176,8 @@ def cmd_reproduce(args) -> int:
             elsewhere = "" if sized_on == state.run_id else f", sized on {sized_on}"
             print(f"{'OK' if ok else 'MISMATCH'} {variant} {sim.sim_id} {r.outputs_checked} "
                   f"outputs{elsewhere}")  # fmt: skip
+            for line in r.mismatches:  # backlog #93: say why
+                print(f"         {line}")
             bad += not ok
         if state.range_errors_sha256 is not None:  # backlog #167
             now = graph.range_errors_sha256(conn, state.as_of)

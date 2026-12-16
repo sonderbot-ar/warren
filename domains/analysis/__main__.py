@@ -334,6 +334,8 @@ def cmd_reproduce_sim(args: argparse.Namespace) -> int:
         apply_migrations(conn)
         result = reproduce_simulation(conn, args.sim_id)
     print(f"{'OK' if result.ok else 'MISMATCH'} {result.sim_id} {result.outputs_checked} outputs")
+    if not result.rates_checked:
+        print("         rate check not stored (simulated before v0.5.5): numbers only")
     for line in result.mismatches:
         print(f"         {line}")
     return 0 if result.ok else 1
