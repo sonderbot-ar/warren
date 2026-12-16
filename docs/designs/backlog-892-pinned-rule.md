@@ -26,7 +26,7 @@ There is also no way to start a pipeline on a chosen rule, so a new grid or case
 4. `cluster_events` and `extract_events` use `pipeline_rule` (each with `load_aliases(conn)` as now). `cluster_events` also returns `headline_rule: rule.version`, so an older pipeline's state records the version it used from then on. The guard at `nodes.py:338` stays: it still catches news that really changed between steps.
 5. Command line: `python main.py run --headline-rule {1,2}` (default: today's rule) and the same option on `run-grid`, passed to `graph.start` for cases that start fresh. A resumed case keeps its own rule whatever the option says; the option's help says so. (A log line for a resumed case on another rule was dropped when built: an older pipeline that already clustered never re-runs `cluster_events`, so its state can't say which rule it read without a second lookup; the event run in the report is the record.)
 
-Tests (`tests/orchestration/test_nodes.py`, `test_graph.py`, `test_cli.py`, `test_run_grid_cli.py`):
+Tests (`tests/orchestration/test_pinned_rule.py`, and the two command-line ones in `test_cli.py`):
 - a new pipeline records today's version; with `headline_rule=1` its event run stores the version 1 hash; an unknown version is refused with no pipeline row;
 - a pipeline that clustered on version 1 and failed at `extract_events` resumes and finishes with today's default at 2: its classifications point at the same event run, no "news changed" error (this test fails on the old code);
 - `pipeline_rule` on a state with an event run whose stored hash no version gives raises `PipelineError`; on an event run stored with no rule it returns `None`;
@@ -68,3 +68,7 @@ Step 2, dec.16.2026, on the dec.10 snapshot (read-only, no AI call, nothing resu
 - No case is left on a version 2 row: for every pipeline and variant, the newest `case_llm_status` event run is the pipeline's own (0 of 363 pipeline variants differ).
 - Tests: `tests/orchestration/test_pinned_rule.py` (13) and two in `test_cli.py`. The resume test fails on the old `nodes.py` (the resume ends `failed`) and passes now. Full suite: 4,301 passed, 10 skipped.
 
+
+## Gatekeeper
+
+dec.16.2026: GO, no blocker (ruff clean, 392 orchestration, news and LLM tests passed). Follow-ups taken: the test list above names the real files; a comment in `cluster_events` on a run with no rule; the analyst's suggestion filed as #899.

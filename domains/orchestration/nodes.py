@@ -354,6 +354,7 @@ def cluster_events(state: PipelineState, deps: Deps) -> dict:
     run = cluster.run_events(conn, state.cik, state.as_of, aliases, rule=rule)
     events = cluster.stored_events(conn, run)
     in_window = extract.choose_events(events, extract.window_start(state.as_of))
+    # a run with no rule keeps the state's version; the event run itself is the record
     return {"event_run_id": run, "events_total": len(events), "events_chosen": len(in_window),
             "headline_rule": rule.version if rule is not None else state.headline_rule}  # fmt: skip
 
