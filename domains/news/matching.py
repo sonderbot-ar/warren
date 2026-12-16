@@ -26,7 +26,7 @@ import json
 import re
 import sqlite3
 from dataclasses import dataclass
-from datetime import date
+from datetime import UTC, date, datetime
 from pathlib import Path
 
 ALIASES_PATH = Path(__file__).parent / "aliases.csv"
@@ -38,6 +38,9 @@ HEADLINE_NOTICES_PATH = Path(__file__).parent / "headline_notices.txt"
 # 1: names and boilerplate phrases (M5 Step 6). 2: also holdings notices (backlog #867).
 HEADLINE_RULE_VERSION = 2
 HEADLINE_RULE_VERSIONS = (1, 2)
+# When version 2 became the default (the merge of v0.10.148): a pipeline started before it, and
+# checkpointed before it recorded its rule, read version 1 (backlog #892).
+HEADLINE_RULE_2_FROM = datetime(2026, 12, 15, 11, 12, 7, tzinfo=UTC)
 # A number in a notice phrase (`<n>`), after `normalise`: "1,873" is "1 873", "$41.66 Million" is
 # "41 66 million", "$1.2M" is "1 2m"; URL words keep no digits, so a bare unit counts too.
 NUMBER = (
@@ -198,6 +201,31 @@ def headline_rules(conn: sqlite3.Connection, aliases: AliasSet) -> dict[str, Hea
     """Every rule version under these aliases, by hash: a stored run rebuilds under its own."""
     rules = (load_headline_rule(conn, aliases, version=v) for v in HEADLINE_RULE_VERSIONS)
     return {r.sha256: r for r in rules}
+
+
+class RuleNotFound(ValueError):
+    """An event run that is not stored, or whose headline rule no version gives today."""
+
+
+def run_rule(conn: sqlite3.Connection, event_run_id: str, aliases: AliasSet) -> HeadlineRule | None:
+    """The headline rule a stored event run read: the version whose hash it stored, or None for
+    a run clustered with no rule (as `cluster.rebuild` reads it). One lookup for the pipeline
+    (backlog #892) and the commands that run outside it (backlog #899)."""
+    row = conn.execute(
+        "SELECT params_json FROM event_runs WHERE event_run_id = ?", (event_run_id,)
+    ).fetchone()
+    if row is None:
+        raise RuleNotFound(f"no event run {event_run_id[:12]}")
+    sha = json.loads(row["params_json"]).get("headlines_sha256")
+    if sha is None:
+        return None
+    rule = headline_rules(conn, aliases).get(sha)
+    if rule is None:
+        raise RuleNotFound(
+            f"event run {event_run_id[:12]} read a headline rule no version gives "
+            "today (the alias set or a rule file changed), so its news can't be read again"
+        )
+    return rule
 
 
 def _sha(parts: list) -> str:

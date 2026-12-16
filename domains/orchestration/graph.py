@@ -202,10 +202,13 @@ def start(
     budget: int = calls.DEFAULT_BUDGET,
     offline: bool = False,
     refresh: bool = False,
+    headline_rule: int | None = None,
 ) -> Outcome:
-    """Start a pipeline and run it until it ends or pauses for review."""
+    """Start a pipeline and run it until it ends or pauses for review. `headline_rule` is the
+    news headline rule version it reads from start to end (default: today's; backlog #892)."""
     check_tracing_off()
     nodes.check_closed(as_of, deps.now())  # refused before a pipeline row or download exists
+    headline_rule = nodes.check_rule_version(headline_rule)
     conn, ticker = deps.conn, ticker.upper()
     variants = variants or (["named", "masked"] if is_case(ticker, as_of) else ["named"])
     review = review or default_review(as_of, deps.today())
@@ -214,7 +217,8 @@ def start(
     telemetry_path = folders.telemetry / f"{pipeline_id}.jsonl"
     state = PipelineState(pipeline_id=pipeline_id, ticker=ticker, as_of=as_of, variants=variants,
                           review=review, seed=seed, n_samples=n_samples, budget=budget,
-                          offline=offline, refresh=refresh, started_at=deps.now())  # fmt: skip
+                          offline=offline, refresh=refresh, started_at=deps.now(),
+                          headline_rule=headline_rule)  # fmt: skip
     with conn:
         conn.execute(
             "INSERT INTO pipeline_runs (pipeline_id, ticker, as_of, variants, review, seed, "

@@ -1,25 +1,7 @@
 """The LLM command line end to end with recorded answers, the dry run and the report (Step 7)."""
 
-import pytest
-
 from domains.llm import __main__ as cli
-from domains.llm.client import FakeClient
-from shared_kernel.database import get_db_connection
-from tests.llm.test_extract import answer, story
-
-
-@pytest.fixture
-def wired(conn, db_path, tmp_path, monkeypatch):
-    """The CLI on the test database, with a fake model and a report folder in tmp."""
-    monkeypatch.setattr(
-        cli, "get_db_connection", lambda path=None: get_db_connection(path or db_path)
-    )
-    monkeypatch.setattr(cli, "DB_PATH", db_path)
-    monkeypatch.setattr(cli, "REPORTS_DIR", tmp_path / "reports")
-    monkeypatch.setenv("ANTHROPIC_API_KEY", "sk-test")
-    fake = FakeClient(answer())
-    monkeypatch.setattr(cli, "AnthropicClient", lambda key: fake)
-    return fake
+from tests.llm.test_extract import story
 
 
 def test_classify_then_report_end_to_end(conn, wired, tmp_path, capsys):

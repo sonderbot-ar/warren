@@ -1,10 +1,15 @@
 """The command line end to end on Test Corp with a fake model (M7 Step 5)."""
 
+import json
+
 import pytest
 
+from domains.evaluation import grid_run
+from domains.news.matching import load_aliases, load_headline_rule
 from domains.orchestration import __main__ as cli
 from domains.orchestration import graph
 from shared_kernel.database import get_db_connection
+from tests.analysis.conftest import AS_OF
 
 
 @pytest.fixture
@@ -110,3 +115,31 @@ def test_run_without_a_date_takes_the_last_day_ended_in_new_york(wired, capsys):
     row = wired.conn.execute("SELECT pipeline_id, as_of FROM pipeline_runs").fetchone()
     assert tuple(row) == ("TST_2026-10-31_p1", "2026-10-31")
     assert "no EDGAR download from after 2026-10-31" in out
+
+
+# the headline rule version (backlog #892; the rest in tests/orchestration/test_pinned_rule.py)
+
+
+def test_run_takes_the_rule_version(wired, capsys):
+    assert cli.main([*ARGS, "--headline-rule", "1"]) == 0
+    conn = wired.conn
+    (params,) = [json.loads(r[0]) for r in conn.execute("SELECT params_json FROM event_runs")]
+    v1 = load_headline_rule(conn, load_aliases(conn), version=1).sha256
+    assert params["headlines_sha256"] == v1
+
+
+def test_run_grid_passes_the_version_to_cases_that_start_fresh(wired, monkeypatch, capsys):
+    seen = {}
+
+    def fake_start(deps, folders, ticker, as_of, **kwargs):
+        seen["start"] = kwargs["headline_rule"]
+        raise SystemExit(0)
+
+    def fake_run_grid(conn, cases, max_usd, start, resume, since=None):
+        start("TST", AS_OF, 7, 1000)
+
+    monkeypatch.setattr(cli.graph, "start", fake_start)
+    monkeypatch.setattr(grid_run, "run_grid", fake_run_grid)
+    with pytest.raises(SystemExit):
+        cli.main(["run-grid", "--max-usd", "1", "--headline-rule", "1"])
+    assert seen == {"start": 1}
