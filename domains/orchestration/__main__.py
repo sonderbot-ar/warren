@@ -32,6 +32,7 @@ from domains.analysis.runs import reproduce
 from domains.fundamentals.edgar_client import EdgarClient
 from domains.llm import calls
 from domains.llm.client import AnthropicClient
+from domains.news.matching import HEADLINE_RULE_VERSIONS
 from domains.orchestration import graph, nodes, report
 from shared_kernel.calendar import last_ended_day
 from shared_kernel.cli import day, utc_instant
@@ -124,7 +125,8 @@ def cmd_run(args) -> int:
             out = graph.start(deps, FOLDERS, args.ticker, as_of, variants=variants,
                               review=args.review, seed=args.seed, n_samples=args.n,
                               budget=args.max_tokens_total, offline=args.offline,
-                              refresh=args.refresh)  # fmt: skip
+                              refresh=args.refresh,
+                              headline_rule=args.headline_rule)  # fmt: skip
         except Exception as e:  # tracing on: refused before anything runs
             print(e, file=sys.stderr)
             return 2
@@ -280,7 +282,8 @@ def cmd_run_grid(args) -> int:
 
         def start(ticker, as_of, seed, budget):
             return graph.start(deps, FOLDERS, ticker, as_of, variants=["named", "masked"],
-                               review="auto", seed=seed, budget=budget)  # fmt: skip
+                               review="auto", seed=seed, budget=budget,
+                               headline_rule=args.headline_rule)  # fmt: skip
 
         def resume(pipeline_id, budget):
             return graph.resume(deps, FOLDERS, pipeline_id, budget=budget)
@@ -312,6 +315,8 @@ def build_parser() -> argparse.ArgumentParser:
     run.add_argument("--refresh", action="store_true", help="download every source again")
     run.add_argument("--offline", action="store_true", help="download nothing")
     run.add_argument("--max-tokens-total", type=int, default=calls.DEFAULT_BUDGET)
+    run.add_argument("--headline-rule", type=int, choices=HEADLINE_RULE_VERSIONS,
+                     help="the news headline rule version (default: today's)")  # fmt: skip
     run.set_defaults(func=cmd_run)
     res = sub.add_parser("resume", help="continue a failed or paused pipeline")
     res.add_argument("--pipeline-id", required=True)
@@ -336,6 +341,9 @@ def build_parser() -> argparse.ArgumentParser:
     rgr.add_argument("--from", dest="start", type=day, help="first grid date, YYYY-MM-DD")
     rgr.add_argument("--to", dest="end", type=day, help="last grid date, YYYY-MM-DD")
     rgr.add_argument("--dry-run", action="store_true", help="list what would run and its cost")
+    rgr.add_argument("--headline-rule", type=int, choices=HEADLINE_RULE_VERSIONS,
+                     help="the news headline rule for cases that start fresh (default: today's); "
+                     "a resumed case keeps its own")  # fmt: skip
     rgr.add_argument("--since", type=utc_instant, help="count AI spend from this UTC time "
                      "(YYYY-MM-DDTHH:MM:SSZ), so a restarted run stays under the same cap; "
                      "default: now")  # fmt: skip

@@ -36,7 +36,16 @@ from domains.market.prices import MARKET_INDEX, MARKET_INDEX_HISTORY_START, load
 from domains.market.store import MarketDataError, require_coverage, selected_fetch
 from domains.market.yields import RISK_FREE_SERIES, load_yields
 from domains.news import cluster, gdelt, store
-from domains.news.matching import load_aliases, load_headline_rule
+from domains.news.matching import (
+    HEADLINE_RULE_2_FROM,
+    HEADLINE_RULE_VERSION,
+    HEADLINE_RULE_VERSIONS,
+    AliasSet,
+    HeadlineRule,
+    headline_rules,
+    load_aliases,
+    load_headline_rule,
+)
 from domains.orchestration.state import PipelineState, SimSummary
 from domains.orchestration.telemetry import batch_id
 from shared_kernel.calendar import case_today, known_by
@@ -299,14 +308,55 @@ def fetch_news(state: PipelineState, deps: Deps) -> dict:
     }
 
 
+def check_rule_version(version: int | None) -> int:
+    """The headline rule version a new pipeline reads: today's by default (backlog #892)."""
+    version = HEADLINE_RULE_VERSION if version is None else version
+    if version not in HEADLINE_RULE_VERSIONS:
+        known = ", ".join(str(v) for v in HEADLINE_RULE_VERSIONS)
+        raise PipelineError(f"unknown headline rule version {version} (known: {known})")
+    return version
+
+
+def pipeline_rule(
+    conn: sqlite3.Connection, state: PipelineState, aliases: AliasSet
+) -> HeadlineRule | None:
+    """The headline rule this pipeline reads, the same from start to end (backlog #892).
+
+    Its event run, once it has one, is the record: the rule whose hash the run stored (None for
+    a run clustered with no rule, as `cluster.rebuild` reads it). Before that, the version fixed
+    at start; a pipeline started before that was recorded read the default of its start time."""
+    if state.event_run_id is not None:
+        row = conn.execute(
+            "SELECT params_json FROM event_runs WHERE event_run_id = ?", (state.event_run_id,)
+        ).fetchone()
+        if row is None:
+            raise PipelineError(f"no event run {state.event_run_id[:12]}")
+        sha = json.loads(row["params_json"]).get("headlines_sha256")
+        if sha is None:
+            return None
+        rule = headline_rules(conn, aliases).get(sha)
+        if rule is None:
+            raise PipelineError(
+                f"event run {state.event_run_id[:12]} read a headline rule no version gives "
+                "today (the alias set or a rule file changed), so its news can't be read again"
+            )
+        return rule
+    version = state.headline_rule
+    if version is None:
+        version = 1 if state.started_at < HEADLINE_RULE_2_FROM else 2
+    return load_headline_rule(conn, aliases, version=version)
+
+
 def cluster_events(state: PipelineState, deps: Deps) -> dict:
     conn = deps.conn
     aliases = load_aliases(conn)
-    run = cluster.run_events(conn, state.cik, state.as_of, aliases,
-                             rule=load_headline_rule(conn, aliases))  # fmt: skip
+    rule = pipeline_rule(conn, state, aliases)
+    run = cluster.run_events(conn, state.cik, state.as_of, aliases, rule=rule)
     events = cluster.stored_events(conn, run)
     in_window = extract.choose_events(events, extract.window_start(state.as_of))
-    return {"event_run_id": run, "events_total": len(events), "events_chosen": len(in_window)}
+    # a run with no rule keeps the state's version; the event run itself is the record
+    return {"event_run_id": run, "events_total": len(events), "events_chosen": len(in_window),
+            "headline_rule": rule.version if rule is not None else state.headline_rule}  # fmt: skip
 
 
 # -- LLM steps ------------------------------------------------------------------------------------
@@ -315,7 +365,7 @@ def cluster_events(state: PipelineState, deps: Deps) -> dict:
 def extract_events(state: PipelineState, deps: Deps) -> dict:
     conn = deps.conn
     aliases = load_aliases(conn)
-    rule = load_headline_rule(conn, aliases)
+    rule = pipeline_rule(conn, state, aliases)
     chosen = extract.choose_events(
         cluster.stored_events(conn, state.event_run_id), extract.window_start(state.as_of)
     )

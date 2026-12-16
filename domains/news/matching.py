@@ -26,7 +26,7 @@ import json
 import re
 import sqlite3
 from dataclasses import dataclass
-from datetime import date
+from datetime import UTC, date, datetime
 from pathlib import Path
 
 ALIASES_PATH = Path(__file__).parent / "aliases.csv"
@@ -38,6 +38,9 @@ HEADLINE_NOTICES_PATH = Path(__file__).parent / "headline_notices.txt"
 # 1: names and boilerplate phrases (M5 Step 6). 2: also holdings notices (backlog #867).
 HEADLINE_RULE_VERSION = 2
 HEADLINE_RULE_VERSIONS = (1, 2)
+# When version 2 became the default (the merge of v0.10.148): a pipeline started before it, and
+# checkpointed before it recorded its rule, read version 1 (backlog #892).
+HEADLINE_RULE_2_FROM = datetime(2026, 12, 15, 11, 12, 7, tzinfo=UTC)
 # A number in a notice phrase (`<n>`), after `normalise`: "1,873" is "1 873", "$41.66 Million" is
 # "41 66 million", "$1.2M" is "1 2m"; URL words keep no digits, so a bare unit counts too.
 NUMBER = (
