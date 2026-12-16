@@ -295,3 +295,16 @@ def test_the_value_table_shows_the_mean_and_a_skewed_variant_is_warned(world, fo
     body = report.render(world.conn, final)
     assert f"- {variant} simulation warning: The average value per share" in body
     assert "25.0% above the middle value" in body
+
+
+def test_a_report_on_a_simulation_not_stored_names_it(world, folders):
+    # backlog #907: the currency read names the missing simulation instead of a bare TypeError
+    from shared_kernel.database import MissingRow
+
+    out = go(world, folders)
+    final = graph.resume(world.deps(), folders, out.pipeline_id).state
+    first = next(v for v, s in final.sim.items() if s is not None)
+    sims = dict(final.sim)
+    sims[first] = sims[first].model_copy(update={"sim_id": "sim_not_stored"})
+    with pytest.raises(MissingRow, match="^no simulation sim_not_stored$"):
+        report.render(world.conn, final.model_copy(update={"sim": sims}))

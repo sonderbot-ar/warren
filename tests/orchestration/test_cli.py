@@ -154,3 +154,18 @@ def test_run_grid_passes_the_version_to_cases_that_start_fresh(wired, monkeypatc
     with pytest.raises(SystemExit):
         cli.main(["run-grid", "--max-usd", "1", "--headline-rule", "1"])
     assert seen == {"start": 1}
+
+
+def test_reproduce_names_a_proposal_set_no_longer_stored(wired):
+    # backlog #907: a state naming a set that is gone fails naming it, not with a TypeError
+    from shared_kernel.database import MissingRow
+
+    assert cli.main(ARGS) == 0
+    conn = wired.conn
+    conn.commit()
+    conn.execute("PRAGMA foreign_keys = OFF")  # only a hand edit can remove a referenced set
+    conn.execute("DELETE FROM proposal_sets")
+    conn.commit()
+    conn.execute("PRAGMA foreign_keys = ON")
+    with pytest.raises(MissingRow, match=r"^no proposal set \d+$"):
+        cli.main(["reproduce", "--pipeline-id", "TST_2020-06-30_p1"])

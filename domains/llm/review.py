@@ -14,6 +14,7 @@ from datetime import UTC, datetime
 from typing import Literal
 
 from domains.analysis.shocks import Shock
+from shared_kernel.database import one_row
 
 Decision = tuple[Literal["approve", "edit", "reject"], dict | str | None]
 EDITABLE = ("low", "base", "high", "start_period", "horizon", "decay")
@@ -70,7 +71,7 @@ def review_set(
     if not auto and ask is None:
         raise ValueError("a manual review needs a way to ask")
     run_id = conn.execute("SELECT run_id FROM proposal_sets WHERE set_id = ?", (set_id,))
-    run_id = run_id.fetchone()["run_id"]
+    run_id = one_row(run_id, f"proposal set {set_id}")["run_id"]
     counts: dict[str, int] = {}
     rows = conn.execute(
         "SELECT * FROM shock_proposals WHERE set_id = ? AND status = 'proposed' "

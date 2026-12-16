@@ -81,7 +81,7 @@ from domains.market.store import MarketDataError
 from shared_kernel.calendar import known_by, last_ended_day
 from shared_kernel.cli import day
 from shared_kernel.config import PROJECT_ROOT
-from shared_kernel.database import apply_migrations, get_db_connection
+from shared_kernel.database import apply_migrations, get_db_connection, one_row
 
 
 def _code(e: Exception) -> str:
@@ -180,9 +180,10 @@ def cmd_reproduce(args: argparse.Namespace) -> int:
             if result.stored_code_version != result.current_code_version:
                 print(f"         code {result.stored_code_version} → {result.current_code_version}")
             bad += not result.ok
-            parent = conn.execute(
-                "SELECT parent_run_id FROM runs WHERE run_id = ?", (run_id,)
-            ).fetchone()["parent_run_id"]
+            parent = one_row(
+                conn.execute("SELECT parent_run_id FROM runs WHERE run_id = ?", (run_id,)),
+                f"run {run_id}",
+            )["parent_run_id"]
             if args.rebuild and parent is not None:
                 print(f"         rebuild skipped: a what-if of {parent} (rebuild the parent)")
                 whatifs += 1

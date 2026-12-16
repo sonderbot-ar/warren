@@ -24,20 +24,6 @@ _FORBIDDEN = re.compile(
 _PRAGMAS = {"journal_mode", "database_list", "user_version", "foreign_keys"}
 _PRAGMA = re.compile(r"PRAGMA\s+(\w+)\s*;?", re.IGNORECASE)
 
-# Step 1 only: today's keyed reads, by file and function, emptied in Step 2
-KNOWN = Counter(
-    {
-        ("domains/evaluation/backtest_batch.py", "reproduce_batch"): 1,
-        ("domains/orchestration/report.py", "render"): 2,
-        ("domains/orchestration/nodes.py", "simulate"): 1,
-        ("domains/llm/review.py", "review_set"): 1,
-        ("domains/orchestration/__main__.py", "cmd_reproduce"): 1,
-        ("domains/news/__main__.py", "cmd_events"): 1,
-        ("domains/analysis/__main__.py", "cmd_reproduce"): 1,
-        ("domains/analysis/math_engine.py", "_price_sources"): 1,
-    }
-)
-
 
 def _sql_parts(node: ast.expr) -> tuple[str, list[str]] | None:
     """(the text the prefix rule reads, every constant part) of a literal query, else None."""
@@ -104,14 +90,12 @@ def test_no_new_keyed_fetchone_reads():
         for line, func in keyed_reads(path.read_text(encoding="utf-8"), rel):
             seen[(rel, func)] += 1
             where.setdefault((rel, func), []).append(line)
-    new = seen - KNOWN
+    new = seen
     assert not new, (
         "a fetchone() subscript that may find no row; use shared_kernel.database.one_row "
         "or check for None: "
         + ", ".join(f"{rel}:{ln} ({func})" for (rel, func) in new for ln in where[(rel, func)])
     )
-    gone = KNOWN - seen
-    assert not gone, f"fixed, so remove from KNOWN: {sorted(gone)}"
 
 
 # the guard's own tests: source fed as strings
