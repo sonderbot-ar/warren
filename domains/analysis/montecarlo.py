@@ -130,6 +130,12 @@ RATES_CLEAN = (
 P90_SHARE, P50_SHARE = 0.10, 0.50  # past these shares, samples in the upper tail set p90 / p50
 
 
+def simulation_notes(warnings: list[str]) -> str:
+    """A simulation's stored notes: the band note, then the rate-check lines or the clean line.
+    `save_simulation` stores it and `reproduce_simulation` rebuilds it (backlog #93)."""
+    return "\n".join([BAND_NOTE, *(warnings or [RATES_CLEAN])])
+
+
 def rate_warnings(shocked: Inputs, n: int) -> list[str]:
     """One line per rate check that some sample fails, in any forecast period (backlog #90).
 
@@ -329,7 +335,7 @@ def save_simulation(
                 code_version(),
                 shocks.shocks_sha256(shock_list),
                 _currency(conn),
-                "\n".join([BAND_NOTE, *(warnings or [RATES_CLEAN])]),
+                simulation_notes(warnings),
             ),
         )
         for position, s in enumerate(shock_list):
@@ -397,6 +403,8 @@ class SimReproduction:
     sim_id: str
     outputs_checked: int
     mismatches: list[str]
+    # False for a simulation stored before v0.5.5, whose notes hold no rate check (backlog #93)
+    rates_checked: bool = True
 
     @property
     def ok(self) -> bool:
@@ -413,7 +421,9 @@ def reproduce_simulation(conn: sqlite3.Connection, sim_id: str) -> SimReproducti
     if shocks.shocks_sha256(shock_list) != sim["shocks_sha256"]:
         mismatches.append("shocks differ from the ones simulated (hash)")
     stored = load_bands(conn, sim_id)
-    now = simulate(load_assumptions(conn, sim["run_id"]), shock_list, sim["n_samples"], sim["seed"])
+    now, warnings = simulate_checked(
+        load_assumptions(conn, sim["run_id"]), shock_list, sim["n_samples"], sim["seed"]
+    )
     if set(stored) != set(now):
         mismatches.append("different outputs")
     for key in sorted(set(stored) & set(now)):
@@ -421,4 +431,24 @@ def reproduce_simulation(conn: sqlite3.Connection, sim_id: str) -> SimReproducti
             a, b = getattr(stored[key], field), getattr(now[key], field)
             if abs(a - b) > CENT:
                 mismatches.append(f"{key[0]} {key[1]} {field}: stored {a}, now {b}")
-    return SimReproduction(sim_id, len(stored), mismatches)
+    rates_checked = _rate_lines_stored(sim["notes"])
+    if rates_checked:
+        mismatches += _notes_mismatches(sim["notes"], simulation_notes(warnings))
+    return SimReproduction(sim_id, len(stored), mismatches, rates_checked)
+
+
+def _rate_lines_stored(notes: str | None) -> bool:
+    """Whether stored notes hold a rate check: any line after the band note (v0.5.5 on). The rule
+    `sim_report._warnings` uses for "Not checked"."""
+    return any((notes or "").split("\n")[1:])
+
+
+def _notes_mismatches(stored: str, now: str) -> list[str]:
+    """One line per note line only in the stored text, then one per line only in today's. The
+    texts are compared whole and in order first, so a reorder alone still fails."""
+    if stored == now:
+        return []
+    a, b = stored.split("\n"), now.split("\n")
+    out = [f"rate check stored: {line}" for line in dict.fromkeys(a) if line not in b]
+    out += [f"rate check now: {line}" for line in dict.fromkeys(b) if line not in a]
+    return out or ["rate check: the stored note lines are in another order or repeated"]

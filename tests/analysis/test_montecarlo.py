@@ -515,3 +515,113 @@ def test_report_warnings_put_the_skew_note_before_rate_lines_and_the_not_checked
         "- Not checked: this simulation was stored before Warren checked its rates. Run it "
         "again to check."
     ]
+
+
+# -- backlog #93: reproduce reads the stored rate-check lines -----------------------------------
+
+
+def _notes(conn, sim_id):
+    return conn.execute("SELECT notes FROM simulations WHERE sim_id = ?", (sim_id,)).fetchone()[0]
+
+
+def _set_notes(conn, sim_id, notes):
+    conn.execute("UPDATE simulations SET notes = ? WHERE sim_id = ?", (notes, sim_id))
+
+
+def test_save_stores_the_notes_reproduce_rebuilds(company):
+    run_id = run_baseline(company, "TST", AS_OF, choices=CHOICES, today=AS_OF)
+    deep = montecarlo.save_simulation(company, run_id, [shock(**DEEP)], n=500, seed=3)
+    warnings = montecarlo.simulate_checked(
+        montecarlo.load_assumptions(company, run_id), [shock(**DEEP)], n=500, seed=3
+    )[1]
+    assert warnings and _notes(company, deep) == montecarlo.simulation_notes(warnings)
+    assert montecarlo.simulation_notes([]).split("\n") == [
+        montecarlo.BAND_NOTE,
+        montecarlo.RATES_CLEAN,
+    ]
+
+
+def test_clean_and_warned_simulations_reproduce_with_their_rate_check(company):
+    run_id = run_baseline(company, "TST", AS_OF, choices=CHOICES, today=AS_OF)
+    for shocks_ in ([shock(**RANGE)], [shock(**DEEP)]):
+        sim_id = montecarlo.save_simulation(company, run_id, shocks_, n=300, seed=4)
+        result = montecarlo.reproduce_simulation(company, sim_id)
+        assert result.ok and result.rates_checked, result.mismatches
+
+
+def test_an_edited_warning_count_fails_and_names_both_lines(company):
+    run_id = run_baseline(company, "TST", AS_OF, choices=CHOICES, today=AS_OF)
+    sim_id = montecarlo.save_simulation(company, run_id, [shock(**DEEP)], n=500, seed=3)
+    band, first, *rest = _notes(company, sim_id).split("\n")
+    count = first.split(" of ")[0]
+    edited = first.replace(count, "1", 1)
+    _set_notes(company, sim_id, "\n".join([band, edited, *rest]))
+    result = montecarlo.reproduce_simulation(company, sim_id)
+    assert not result.ok
+    assert result.mismatches == [f"rate check stored: {edited}", f"rate check now: {first}"]
+
+
+def test_a_clean_line_stored_where_today_warns_fails(company):
+    run_id = run_baseline(company, "TST", AS_OF, choices=CHOICES, today=AS_OF)
+    sim_id = montecarlo.save_simulation(company, run_id, [shock(**DEEP)], n=500, seed=3)
+    now = _notes(company, sim_id).split("\n")[1:]
+    _set_notes(company, sim_id, montecarlo.simulation_notes([]))
+    mismatches = montecarlo.reproduce_simulation(company, sim_id).mismatches
+    assert mismatches == [
+        f"rate check stored: {montecarlo.RATES_CLEAN}",
+        *[f"rate check now: {line}" for line in now],
+    ]
+
+
+def test_reordered_lines_fail_too(company):
+    run_id = run_baseline(company, "TST", AS_OF, choices=CHOICES, today=AS_OF)
+    sim_id = montecarlo.save_simulation(company, run_id, [shock(**DEEP)], n=500, seed=3)
+    band, *lines = _notes(company, sim_id).split("\n")
+    assert len(lines) == 2  # the premium line and the zero-rate line
+    _set_notes(company, sim_id, "\n".join([band, *reversed(lines)]))
+    [line] = montecarlo.reproduce_simulation(company, sim_id).mismatches
+    assert "another order" in line
+
+
+@pytest.mark.parametrize("notes", [montecarlo.BAND_NOTE, None, montecarlo.BAND_NOTE + "\n"])
+def test_a_simulation_stored_before_the_rate_check_reproduces_numbers_only(company, notes):
+    run_id = run_baseline(company, "TST", AS_OF, choices=CHOICES, today=AS_OF)
+    sim_id = montecarlo.save_simulation(company, run_id, [shock(**DEEP)], n=300, seed=3)
+    _set_notes(company, sim_id, notes)
+    result = montecarlo.reproduce_simulation(company, sim_id)
+    assert result.ok and not result.rates_checked  # today's code would warn: not compared
+
+
+def test_reproduce_sim_says_when_the_rate_check_was_not_stored(company, monkeypatch, capsys):
+    @contextmanager
+    def same_connection(*args):
+        yield company
+
+    run_id = run_baseline(company, "TST", AS_OF, choices=CHOICES, today=AS_OF)
+    sim_id = montecarlo.save_simulation(company, run_id, [shock(**RANGE)], n=200, seed=2)
+    monkeypatch.setattr(cli, "get_db_connection", same_connection)
+    assert cli.main(["reproduce-sim", "--sim-id", sim_id]) == 0
+    assert "rate check not stored" not in capsys.readouterr().out
+    _set_notes(company, sim_id, montecarlo.BAND_NOTE)
+    assert cli.main(["reproduce-sim", "--sim-id", sim_id]) == 0
+    assert "rate check not stored (simulated before v0.5.5): numbers only" in (
+        capsys.readouterr().out
+    )
+
+
+def test_a_what_if_child_stored_before_212_with_a_cost_of_equity_line_fails(company):
+    # before backlog #212 a run with WACC set was still checked on its cost of equity; today it
+    # is not, so a stored line of that check is a real change and reproduce says so
+    _, child = _set_wacc_child(company)
+    sim_id = montecarlo.save_simulation(company, child, [shock(**RANGE)], n=200, seed=1)
+    old_line = (
+        "200 of 200 samples (100.0%) put the cost of equity at or below the risk-free rate, "
+        "a negative risk premium, in Y5. CAPM rules that out for a company with a beta above "
+        "zero: check the beta and the ERP first."
+    )
+    _set_notes(company, sim_id, montecarlo.simulation_notes([old_line]))
+    result = montecarlo.reproduce_simulation(company, sim_id)
+    assert result.mismatches == [
+        f"rate check stored: {old_line}",
+        f"rate check now: {montecarlo.RATES_CLEAN}",
+    ]
