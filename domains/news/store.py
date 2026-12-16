@@ -164,6 +164,22 @@ def _file_row(conn: sqlite3.Connection, url: str) -> sqlite3.Row | None:
     ).fetchone()
 
 
+def _is_stale(row: sqlite3.Row | None, aliases: AliasSet) -> bool:
+    return row is not None and row["status"] == "ok" and row["aliases_sha256"] != aliases.sha256
+
+
+def stored_entry(conn: sqlite3.Connection, url: str) -> MasterEntry | None:
+    """An `ok` file's master-list entry rebuilt from its own row (backlog #877).
+
+    The MD5 is the master list's when the file was first read, so a download checks against the
+    same bytes; the size is not stored, and no check reads it. `None` for any other row, or a row
+    with no MD5."""
+    row = conn.execute("SELECT status, md5 FROM news_files WHERE file_url = ?", (url,)).fetchone()
+    if row is None or row["status"] != "ok" or not row["md5"]:
+        return None
+    return MasterEntry(url, 0, row["md5"])
+
+
 def _needs_read(row: sqlite3.Row | None, aliases: AliasSet) -> bool:
     return row is None or row["status"] != "ok" or row["aliases_sha256"] != aliases.sha256
 
@@ -204,6 +220,8 @@ def ingest_window(
     (a stopped run resumes).
     """
     found, missing = gdelt.window_files(master, start, end)
+    # a slot the master list lacks whose file was read under an older alias set is read again
+    # from its own stored checksum, one at a time after the listed files (backlog #877)
     fetch = download or gdelt.http_download
     to_read = [e for e in found if _needs_read(_file_row(conn, e.url), aliases)]
     queue = iter(to_read)
@@ -221,7 +239,14 @@ def ingest_window(
             got = (lambda _, f=future: f.result()) if future else fetch
             results.append(ingest_file(conn, e, aliases, got, now))
             top_up()
-    return results + [record_missing_slot(conn, ts, aliases, now()) for ts in missing]
+    for ts in missing:
+        url = FILE_URL.format(ts=ts)
+        entry = stored_entry(conn, url) if _is_stale(_file_row(conn, url), aliases) else None
+        if entry is not None:
+            results.append(ingest_file(conn, entry, aliases, fetch, now))
+        else:
+            results.append(record_missing_slot(conn, ts, aliases, now()))
+    return results
 
 
 def stale_files(conn: sqlite3.Connection, aliases: AliasSet) -> list[str]:

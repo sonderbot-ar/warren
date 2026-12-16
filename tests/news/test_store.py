@@ -541,3 +541,116 @@ def test_a_missing_slot_still_replaces_a_file_that_failed(conn, aliases):
         "SELECT status, fetched_at FROM news_files WHERE file_url = ?", (URL1,)
     ).fetchone()
     assert tuple(row) == ("missing", store.iso(later))
+
+
+# -- backlog #877: a stale file the master list no longer names ------------------------------
+
+
+def _contoso_file():
+    """The same slot's file with a second article that only the wider alias set matches."""
+    lines = [
+        gkg_line("https://a.com/1", ["microsoft"], "t"),
+        gkg_line("https://a.com/2", ["contoso"], "u"),
+    ]
+    return gkg_file(URL1, lines)
+
+
+def test_stored_entry_is_rebuilt_from_an_ok_rows_own_checksum(conn, aliases):
+    entry, content = gkg_file(URL1, [gkg_line("https://a.com/1", ["microsoft"], "t")])
+    assert store.stored_entry(conn, URL1) is None  # no row
+    store.ingest_file(conn, entry, aliases, lambda _: content, lambda: NOW)
+    assert store.stored_entry(conn, URL1) == MasterEntry(URL1, 0, entry.md5)
+    store.ingest_file(conn, MasterEntry(URL2, 1, "0" * 32), aliases, lambda _: content,
+                      lambda: NOW)  # fmt: skip
+    assert store.stored_entry(conn, URL2) is None  # bad_md5: not a file that was read
+
+
+def test_a_stale_unlisted_file_is_read_again_from_its_stored_checksum(conn, aliases, tmp_path):
+    """Before #877 the slot was `skipped` forever, so the window never counted as read under
+    the new alias set."""
+    lines = [
+        gkg_line("https://a.com/1", ["microsoft"], "t"),
+        gkg_line("https://a.com/2", ["contoso"], "u"),
+    ]
+    entry, content = gkg_file(URL1, lines)
+    store.ingest_file(conn, entry, aliases, lambda _: content, lambda: NOW)
+    assert conn.execute("SELECT COUNT(*) FROM article_sightings").fetchone()[0] == 1
+    extra = tmp_path / "aliases.csv"
+    extra.write_text(matching.ALIASES_PATH.read_text() + "MSFT,contoso,subsidiary,,made up\n")
+    wider = matching.load_aliases(conn, extra)
+    later = NOW + timedelta(days=3)
+    asked = []
+
+    def serve(url):
+        asked.append(url)
+        return content
+
+    [result] = store.ingest_window(conn, {}, T0, T0 + URL_STEP, wider, serve, lambda: later)
+    assert (result.file_url, result.status, result.rows_kept) == (URL1, "ok", 2)
+    assert asked == [URL1]  # the slot's fixed URL, without the master list
+    row = conn.execute("SELECT status, md5, aliases_sha256, fetched_at FROM news_files").fetchone()
+    assert tuple(row) == ("ok", entry.md5, wider.sha256, store.iso(later))
+    assert store.stale_files(conn, wider) == []
+    # read under this alias set now: skipped without a download
+    [again] = store.ingest_window(conn, {}, T0, T0 + URL_STEP, wider, lambda _: 1 / 0,
+                                  lambda: later)  # fmt: skip
+    assert again.status == "skipped"
+
+
+@pytest.mark.parametrize("failure", ["changed bytes", "gone", "fetch error", "broken zip"])
+def test_a_stale_unlisted_file_that_cant_be_read_keeps_its_rows(conn, aliases, tmp_path, failure):
+    import requests
+
+    from domains.news.gdelt import FileGone
+
+    entry, content, wider = _read_then_widen(conn, aliases, tmp_path)
+    before = _file_state(conn)
+
+    def serve(_):
+        if failure == "gone":
+            raise FileGone(URL1)
+        if failure == "fetch error":
+            raise requests.ConnectionError("offline")
+        return content + b"x"
+
+    expected = {"changed bytes": "bad_md5", "gone": "missing", "fetch error": "fetch_error"}
+    if failure == "broken zip":  # bytes whose MD5 is the stored one but won't unpack
+        conn.execute("UPDATE news_files SET md5 = ?", (hashlib.md5(b"no").hexdigest(),))  # noqa: S324
+        conn.commit()
+        before = _file_state(conn)
+        serve = lambda _: b"no"  # noqa: E731
+        expected[failure] = "bad_zip"
+    later = NOW + timedelta(days=3)
+    [result] = store.ingest_window(conn, {}, T0, T0 + URL_STEP, wider, serve, lambda: later)
+    assert result.status == expected[failure]
+    assert _file_state(conn) == before  # status, alias set, stamp, counts, sightings, matches
+    assert store.stale_files(conn, wider) == [URL1]  # still to be read again
+
+
+def test_a_current_or_failed_unlisted_slot_is_unchanged_by_877(conn, aliases):
+    entry, content = gkg_file(URL1, [gkg_line("https://a.com/1", ["microsoft"], "t")])
+    store.ingest_file(conn, entry, aliases, lambda _: content, lambda: NOW)
+    store.ingest_file(conn, MasterEntry(URL2, 1, "0" * 32), aliases, lambda _: content,
+                      lambda: NOW)  # fmt: skip
+    results = store.ingest_window(conn, {}, T0, T0 + 2 * URL_STEP, aliases, lambda _: 1 / 0,
+                                  lambda: NOW)  # fmt: skip
+    assert [(r.file_url, r.status) for r in results] == [(URL1, "skipped"), (URL2, "missing")]
+
+
+def test_a_stale_unlisted_file_read_again_is_a_changed_input_for_a_run_that_read_it(
+    conn, aliases, tmp_path
+):
+    """Analyst, #877 review: as for any `rematch` (#866), the re-read clears the old sightings
+    and moves the stamp, so a run that read them says so loudly."""
+    from domains.news import cluster
+
+    entry, content = _contoso_file()
+    store.ingest_file(conn, entry, aliases, lambda _: content, lambda: NOW)
+    extra = tmp_path / "aliases.csv"
+    extra.write_text(matching.ALIASES_PATH.read_text() + "MSFT,contoso,subsidiary,,made up\n")
+    wider = matching.load_aliases(conn, extra)
+    run = cluster.run_events(conn, MSFT, date(2022, 6, 2), wider)
+    assert cluster.rebuild(conn, run, wider) == []
+    later = datetime.now(UTC) + timedelta(days=1)
+    store.ingest_window(conn, {}, T0, T0 + URL_STEP, wider, lambda _: content, lambda: later)
+    assert cluster.rebuild(conn, run, wider)[0].startswith("input changed")
