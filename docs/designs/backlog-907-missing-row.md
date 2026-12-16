@@ -1,6 +1,6 @@
 # Backlog #907: a missing database row is named, not a `TypeError`
 
-Status: built, PR open (dec.16.2026). Branch `backlog-907-missing-row`. From the analyst's paper review of scout #905 (mypy in CI).
+Status: merged (dec.16.2026) as v0.10.154, PR #908, merge `9c8612a`. Branch `backlog-907-missing-row`. From the analyst's paper review of scout #905 (mypy in CI).
 
 ## Problem
 
