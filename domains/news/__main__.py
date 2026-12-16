@@ -30,7 +30,7 @@ from domains.news.matching import (
     load_headline_rule,
 )
 from shared_kernel.config import REPORTS_DIR
-from shared_kernel.database import apply_migrations, get_db_connection
+from shared_kernel.database import apply_migrations, get_db_connection, one_row
 
 
 def _cases(args) -> list[tuple[str, date]]:
@@ -98,9 +98,11 @@ def cmd_events(args) -> int:
         aliases = load_aliases(conn)
         rule = load_headline_rule(conn, aliases, version=args.headline_rule)
         for ticker, case_date in _cases(args):
-            cik = conn.execute("SELECT cik FROM companies WHERE ticker = ?", (ticker,)).fetchone()[
-                0
-            ]
+            # load_aliases has already refused a company that is not ingested (#907)
+            cik = one_row(
+                conn.execute("SELECT cik FROM companies WHERE ticker = ?", (ticker,)),
+                f"company {ticker}",
+            )["cik"]
             run = cluster.run_events(conn, cik, case_date, aliases, rule=rule)
             print(f"{ticker}_{case_date}  event run {run}  rule v{rule.version}")
             for e in cluster.stored_events(conn, run):

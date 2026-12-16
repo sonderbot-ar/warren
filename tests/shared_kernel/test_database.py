@@ -3,10 +3,12 @@ import sqlite3
 import pytest
 
 from shared_kernel.database import (
+    MissingRow,
     apply_migrations,
     current_schema_version,
     get_db_connection,
     list_migrations,
+    one_row,
 )
 
 
@@ -110,3 +112,25 @@ def test_a_foreign_keys_off_migration_that_breaks_a_key_rolls_back(db_path, tmp_
         assert current_schema_version(conn) == 1
         assert conn.execute("SELECT COUNT(*) FROM parent").fetchone()[0] == 1
         assert conn.execute("PRAGMA foreign_keys;").fetchone()[0] == 1
+
+
+# backlog #907: a missing row is named, not a bare TypeError
+
+
+def test_one_row_returns_the_row(db_path):
+    with get_db_connection(db_path) as conn:
+        conn.execute("CREATE TABLE t (k TEXT, v INTEGER)")
+        conn.execute("INSERT INTO t VALUES ('a', NULL)")
+        row = one_row(conn.execute("SELECT v FROM t WHERE k = ?", ("a",)), "t a")
+        assert row["v"] is None  # a NULL column in a row that exists is returned as is
+
+
+def test_one_row_names_a_missing_row(db_path):
+    with get_db_connection(db_path) as conn:
+        conn.execute("CREATE TABLE t (k TEXT)")
+        with pytest.raises(MissingRow, match=r"^no t b$"):
+            one_row(conn.execute("SELECT k FROM t WHERE k = ?", ("b",)), "t b")
+
+
+def test_missing_row_is_a_lookup_error():
+    assert issubclass(MissingRow, LookupError)

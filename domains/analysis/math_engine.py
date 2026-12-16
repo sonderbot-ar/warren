@@ -65,6 +65,7 @@ from domains.market.prices import split_factor as price_split_factor
 from domains.market.store import MarketDataError, selected_fetch
 from domains.market.yields import RISK_FREE_SERIES, risk_free_rate
 from shared_kernel.calendar import case_today
+from shared_kernel.database import one_row
 
 USER_ASSUMPTIONS_PATH = Path(__file__).parent / "user_assumptions.csv"
 # A choice added later needs a rule for runs made before it: see CHOICES_ADDED_LATER in runs.py.
@@ -1729,9 +1730,10 @@ def _price_sources(conn: sqlite3.Connection, ticker: str, price: PricePoint) -> 
     back on that day's basis (`raw_close`): its window runs to the download's last date, after
     the as-of date, but it only undoes a later restatement of the same public close."""
     out = [src.market("yahoo", ticker, "close", price.date, price.date)]
-    last = conn.execute(
-        "SELECT last_date FROM market_fetches WHERE fetch_id = ?", (price.fetch_id,)
-    ).fetchone()["last_date"]
+    last = one_row(
+        conn.execute("SELECT last_date FROM market_fetches WHERE fetch_id = ?", (price.fetch_id,)),
+        f"market fetch {price.fetch_id}",
+    )["last_date"]
     if price_split_factor(conn, ticker, price.date, date.fromisoformat(last)) != 1:
         out.append(src.market("yahoo", ticker, "splits", price.date, date.fromisoformat(last)))
     return out

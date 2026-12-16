@@ -37,7 +37,7 @@ from domains.orchestration import graph, nodes, report
 from shared_kernel.calendar import last_ended_day
 from shared_kernel.cli import day, utc_instant
 from shared_kernel.config import DATA_DIR, REPORTS_DIR, ConfigError, anthropic_api_key
-from shared_kernel.database import apply_migrations, get_db_connection
+from shared_kernel.database import apply_migrations, get_db_connection, one_row
 
 FOLDERS = graph.Folders(reports=REPORTS_DIR / "pipeline", telemetry=DATA_DIR / "telemetry")
 
@@ -169,8 +169,9 @@ def cmd_reproduce(args) -> int:
         for variant, sim in state.sim.items():
             if sim is None:
                 continue
-            sized_on = conn.execute("SELECT run_id FROM proposal_sets WHERE set_id = ?",
-                                    (state.proposal_set[variant],)).fetchone()[0]  # fmt: skip
+            set_id = state.proposal_set[variant]
+            sized_on = one_row(conn.execute("SELECT run_id FROM proposal_sets WHERE set_id = ?",
+                                            (set_id,)), f"proposal set {set_id}")[0]  # fmt: skip
             r = reproduce_simulation(conn, sim.sim_id)
             ok = r.ok and sized_on == state.run_id
             elsewhere = "" if sized_on == state.run_id else f", sized on {sized_on}"
