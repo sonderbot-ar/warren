@@ -40,6 +40,11 @@ class PipelineState(BaseModel):
     offline: bool = False
     refresh: bool = False
     started_at: datetime = Field(..., description="UTC; with refresh, data fetched after counts")
+    headline_rule: int | None = Field(
+        None,
+        description="the headline rule version the news nodes read, fixed at start; None on a "
+        "pipeline started before backlog #892 (`nodes.pipeline_rule` then decides)",
+    )
 
     # load_fundamentals, load_market
     cik: str | None = None
