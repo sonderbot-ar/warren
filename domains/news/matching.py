@@ -203,6 +203,31 @@ def headline_rules(conn: sqlite3.Connection, aliases: AliasSet) -> dict[str, Hea
     return {r.sha256: r for r in rules}
 
 
+class RuleNotFound(ValueError):
+    """An event run that is not stored, or whose headline rule no version gives today."""
+
+
+def run_rule(conn: sqlite3.Connection, event_run_id: str, aliases: AliasSet) -> HeadlineRule | None:
+    """The headline rule a stored event run read: the version whose hash it stored, or None for
+    a run clustered with no rule (as `cluster.rebuild` reads it). One lookup for the pipeline
+    (backlog #892) and the commands that run outside it (backlog #899)."""
+    row = conn.execute(
+        "SELECT params_json FROM event_runs WHERE event_run_id = ?", (event_run_id,)
+    ).fetchone()
+    if row is None:
+        raise RuleNotFound(f"no event run {event_run_id[:12]}")
+    sha = json.loads(row["params_json"]).get("headlines_sha256")
+    if sha is None:
+        return None
+    rule = headline_rules(conn, aliases).get(sha)
+    if rule is None:
+        raise RuleNotFound(
+            f"event run {event_run_id[:12]} read a headline rule no version gives "
+            "today (the alias set or a rule file changed), so its news can't be read again"
+        )
+    return rule
+
+
 def _sha(parts: list) -> str:
     return hashlib.sha256(json.dumps(parts).encode()).hexdigest()
 
