@@ -581,9 +581,14 @@ def test_reordered_lines_fail_too(company):
     _set_notes(company, sim_id, "\n".join([band, *reversed(lines)]))
     [line] = montecarlo.reproduce_simulation(company, sim_id).mismatches
     assert "another order" in line
+    _set_notes(company, sim_id, "\n".join([band, *lines, lines[0]]))  # a line repeated
+    [line] = montecarlo.reproduce_simulation(company, sim_id).mismatches
+    assert "another order or repeated" in line
 
 
-@pytest.mark.parametrize("notes", [montecarlo.BAND_NOTE, None, montecarlo.BAND_NOTE + "\n"])
+@pytest.mark.parametrize(
+    "notes", [montecarlo.BAND_NOTE, None, montecarlo.BAND_NOTE + "\n", "\n" + montecarlo.BAND_NOTE]
+)
 def test_a_simulation_stored_before_the_rate_check_reproduces_numbers_only(company, notes):
     run_id = run_baseline(company, "TST", AS_OF, choices=CHOICES, today=AS_OF)
     sim_id = montecarlo.save_simulation(company, run_id, [shock(**DEEP)], n=300, seed=3)

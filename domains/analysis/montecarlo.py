@@ -444,7 +444,7 @@ def reproduce_simulation(conn: sqlite3.Connection, sim_id: str) -> SimReproducti
 def _rate_lines_stored(notes: str | None) -> bool:
     """Whether stored notes hold a rate check: any line after the band note (v0.5.5 on). The rule
     `sim_report._warnings` uses for "Not checked"."""
-    return any((notes or "").split("\n")[1:])
+    return bool([line for line in (notes or "").split("\n") if line][1:])
 
 
 def _notes_mismatches(stored: str, now: str) -> list[str]:
