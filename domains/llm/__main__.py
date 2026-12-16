@@ -38,8 +38,11 @@ from domains.llm.client import AnthropicClient, LLMError, Reply
 from domains.news.matching import (
     HEADLINE_RULE_VERSION,
     HEADLINE_RULE_VERSIONS,
+    HeadlineRule,
+    RuleNotFound,
     load_aliases,
     load_headline_rule,
+    run_rule,
 )
 from domains.news.report import read_sample
 from shared_kernel.config import DB_PATH, REPORTS_DIR, ConfigError, anthropic_api_key
@@ -83,8 +86,25 @@ def _baseline_run(conn: sqlite3.Connection, case: Case) -> str:
     return row["run_id"] if row else run_baseline(conn, case.ticker, case.event_date)
 
 
+class Refused(Exception):
+    """A command refused before any AI call; each argument is one line to print."""
+
+
 def _with_client(args, work) -> int:
-    """Run `work(conn, client)` for real, or on a copy of the database with a dry-run client."""
+    """Run `work(conn, client)` for real, or on a copy of the database with a dry-run client.
+
+    `work` may raise `Refused` before its first call: the command then prints why and exits 2.
+    For a real run the database is opened, and `work`'s checks run, only after the key is read;
+    a check that must come first goes in the command before `_with_client` (backlog #899)."""
+    try:
+        return _run_work(args, work)
+    except Refused as e:
+        for line in e.args:
+            print(line, file=sys.stderr)
+        return 2
+
+
+def _run_work(args, work) -> int:
     if not args.dry_run:
         try:
             client = AnthropicClient(anthropic_api_key())
@@ -120,22 +140,70 @@ def _with_client(args, work) -> int:
     return 0
 
 
+def _label(rule: HeadlineRule | None) -> str:
+    return f"v{rule.version}" if rule is not None else "none"
+
+
+def case_rules(conn: sqlite3.Connection, cases: list[Case],
+               version: int | None) -> dict[str, HeadlineRule | None]:  # fmt: skip
+    """The headline rule `classify` reads for each case (backlog #899): the version asked for;
+    else the rule of the case's latest event run in every variant that has one (not only the
+    variants selected, so classifying one variant can't leave the other on another rule); else,
+    for a case never classified, today's default. Raises `Refused`, before any AI call, for
+    every case whose variants read different rules or whose rule no version gives today."""
+    aliases = load_aliases(conn)
+    if version is not None:
+        rule = load_headline_rule(conn, aliases, version=version)
+        return {c.case_id: rule for c in cases}
+    out: dict[str, HeadlineRule | None] = {}
+    problems = []
+    for c in cases:
+        runs = {v: r for v in extract.VARIANTS
+                if (r := propose.latest_event_run(conn, c.case_id, v)) is not None}  # fmt: skip
+        if not runs:
+            out[c.case_id] = load_headline_rule(conn, aliases)
+            continue
+        try:
+            rules = {v: run_rule(conn, r, aliases) for v, r in runs.items()}
+        except RuleNotFound as e:
+            problems.append(f"{c.case_id}: {e}")
+            continue
+        if len({r.sha256 if r else None for r in rules.values()}) > 1:
+            read = ", ".join(f"{v} {_label(r)}" for v, r in rules.items())
+            problems.append(f"{c.case_id}: its variants read different headline rules ({read})")
+            continue
+        out[c.case_id] = next(iter(rules.values()))
+    if problems:
+        raise Refused(*problems, "No case classified: pass --headline-rule to choose a version.")
+    return out
+
+
 def cmd_classify(args) -> int:
     cases = _cases(args)
     if not cases:
         print("No cases selected")
         return 2
+    if not args.dry_run:  # a refusal comes before the key is read (#899 analyst)
+        with get_db_connection() as conn:
+            apply_migrations(conn)
+            try:
+                case_rules(conn, cases, args.headline_rule)
+            except Refused as e:
+                for line in e.args:
+                    print(line, file=sys.stderr)
+                return 2
 
     def work(conn, client):
         aliases = load_aliases(conn)
-        rule = load_headline_rule(conn, aliases)
+        rules = case_rules(conn, cases, args.headline_rule)  # every case before any call
         batch = _batch("classify")
         for c in cases:
+            rule = rules[c.case_id]
             out = extract.classify_case(conn, client, c.case_id, c.ticker, c.event_date, aliases,
                                         rule, _variants(args), batch,
                                         args.max_tokens_total)  # fmt: skip
-            print(f"{c.case_id}  " + "  ".join(f"{v} {len(ids)}" for v, ids in out.items()),
-                  flush=True)  # fmt: skip
+            print(f"{c.case_id}  " + "  ".join(f"{v} {len(ids)}" for v, ids in out.items())
+                  + f"  rule {_label(rule)}", flush=True)  # fmt: skip
 
     return _with_client(args, work)
 
@@ -220,7 +288,10 @@ def cmd_check_headlines(args) -> int:
 def cmd_stability(args) -> int:
     def work(conn, client):
         aliases = load_aliases(conn)
-        rule = load_headline_rule(conn, aliases)
+        rule = load_headline_rule(
+            conn, aliases, version=args.headline_rule or HEADLINE_RULE_VERSION
+        )
+        print(f"headline rule v{rule.version}", flush=True)  # M6 measured stability on v1 (#899)
         rows = extract.stability(conn, client, load_cases(CASES_PATH), aliases, rule,
                                  _batch("stability"), args.max_tokens_total)  # fmt: skip
         for r in rows:
@@ -297,15 +368,29 @@ def build_parser() -> argparse.ArgumentParser:
         group.add_argument("--all-cases", action="store_true")
         p.add_argument("--variant", choices=("named", "masked", "both"), default="both")
         calling(p)
+        return p
 
-    with_cases(sub.add_parser("classify"))
+    def rule_option(p, default_help):
+        p.add_argument(
+            "--headline-rule",
+            type=int,
+            choices=HEADLINE_RULE_VERSIONS,
+            default=None,
+            help=f"the headline rule version to read (default: {default_help})",
+        )
+        return p
+
+    rule_option(with_cases(sub.add_parser("classify")),
+                "the rule of the case's latest event run, or today's for a new case")  # fmt: skip
     with_cases(sub.add_parser("propose"))
     p = sub.add_parser("review")
     p.add_argument("--case", required=True)
     p.add_argument("--auto", action="store_true")
     p.add_argument("--reviewer", default="owner")
     calling(sub.add_parser("check-headlines"))
-    calling(sub.add_parser("stability"))
+    stab = sub.add_parser("stability")
+    calling(stab)
+    rule_option(stab, f"today's, v{HEADLINE_RULE_VERSION}")
     sub.add_parser("report")
     cs = sub.add_parser("cluster-sample")
     cs.add_argument("--seed", type=int, required=True)

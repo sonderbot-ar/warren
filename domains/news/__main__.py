@@ -22,7 +22,13 @@ from datetime import date
 
 from domains.cases.library import CASES_PATH, load_cases
 from domains.news import cluster, gdelt, report, store
-from domains.news.matching import headline_rules, load_aliases, load_headline_rule
+from domains.news.matching import (
+    HEADLINE_RULE_VERSION,
+    HEADLINE_RULE_VERSIONS,
+    headline_rules,
+    load_aliases,
+    load_headline_rule,
+)
 from shared_kernel.config import REPORTS_DIR
 from shared_kernel.database import apply_migrations, get_db_connection
 
@@ -90,13 +96,13 @@ def cmd_events(args) -> int:
     with get_db_connection() as conn:
         apply_migrations(conn)
         aliases = load_aliases(conn)
-        rule = load_headline_rule(conn, aliases)
+        rule = load_headline_rule(conn, aliases, version=args.headline_rule)
         for ticker, case_date in _cases(args):
             cik = conn.execute("SELECT cik FROM companies WHERE ticker = ?", (ticker,)).fetchone()[
                 0
             ]
             run = cluster.run_events(conn, cik, case_date, aliases, rule=rule)
-            print(f"{ticker}_{case_date}  event run {run}")
+            print(f"{ticker}_{case_date}  event run {run}  rule v{rule.version}")
             for e in cluster.stored_events(conn, run):
                 print(f"  {e['first_seen']}  {e['article_count']:4} articles  "
                       f"{e['source_count']:3} sources  {e['label']}")  # fmt: skip
@@ -170,9 +176,11 @@ def build_parser() -> argparse.ArgumentParser:
     commands.add_parser("rematch", help="re-read files matched under older aliases").set_defaults(
         func=cmd_rematch
     )
-    with_cases(commands.add_parser("events", help="cluster as of case dates")).set_defaults(
-        func=cmd_events
-    )
+    evs = with_cases(commands.add_parser("events", help="cluster as of case dates"))
+    evs.add_argument("--headline-rule", type=int, choices=HEADLINE_RULE_VERSIONS,
+                     default=HEADLINE_RULE_VERSION,
+                     help="the headline rule version to read (default: today's)")  # fmt: skip
+    evs.set_defaults(func=cmd_events)
     reb = commands.add_parser("rebuild-events", help="check a stored event run")
     reb.add_argument("event_run_id", nargs="?")
     reb.add_argument("--all", action="store_true", help="every stored event run")
