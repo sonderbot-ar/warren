@@ -25,25 +25,27 @@ _PRAGMAS = {"journal_mode", "database_list", "user_version", "foreign_keys"}
 _PRAGMA = re.compile(r"PRAGMA\s+(\w+)\s*;?", re.IGNORECASE)
 
 
-def _sql_parts(node: ast.expr) -> tuple[str, list[str]] | None:
-    """(the text the prefix rule reads, every constant part) of a literal query, else None."""
+def _sql_parts(node: ast.expr) -> tuple[str, list[str], bool] | None:
+    """(the text the prefix rule reads, every constant part, whether it has a placeholder) of a
+    literal query, else None."""
     if isinstance(node, ast.Constant) and isinstance(node.value, str):
-        return node.value, [node.value]
+        return node.value, [node.value], False
     if isinstance(node, ast.JoinedStr):
         parts = [v.value for v in node.values if isinstance(v, ast.Constant)]
         first = node.values[0] if node.values else None
         lead = first.value if isinstance(first, ast.Constant) else ""
-        return lead, parts
+        return lead, parts, len(parts) < len(node.values)
     return None
 
 
-def always_one_row(sql: tuple[str, list[str]]) -> bool:
-    lead, parts = sql
+def always_one_row(sql: tuple[str, list[str], bool]) -> bool:
+    lead, parts, placeholder = sql
     lead = lead.lstrip()
     if _AGGREGATE.match(lead):
         return not any(_FORBIDDEN.search(p) for p in parts)
     pragma = _PRAGMA.fullmatch(lead.strip())
-    return len(parts) == 1 and pragma is not None and pragma.group(1).lower() in _PRAGMAS
+    # a PRAGMA must be the whole literal: an f-string's placeholder could add anything
+    return not placeholder and pragma is not None and pragma.group(1).lower() in _PRAGMAS
 
 
 def _allowed(fetch: ast.Call) -> bool:
@@ -90,11 +92,10 @@ def test_no_new_keyed_fetchone_reads():
         for line, func in keyed_reads(path.read_text(encoding="utf-8"), rel):
             seen[(rel, func)] += 1
             where.setdefault((rel, func), []).append(line)
-    new = seen
-    assert not new, (
+    assert not seen, (
         "a fetchone() subscript that may find no row; use shared_kernel.database.one_row "
         "or check for None: "
-        + ", ".join(f"{rel}:{ln} ({func})" for (rel, func) in new for ln in where[(rel, func)])
+        + ", ".join(f"{rel}:{ln} ({func})" for (rel, func) in seen for ln in where[(rel, func)])
     )
 
 
@@ -114,6 +115,7 @@ def test_no_new_keyed_fetchone_reads():
         'conn.execute(sql="SELECT COUNT(*) FROM t").fetchone()[0]',
         'conn.execute(f"SELECT COUNT(*) FROM {t} GROUP BY y").fetchone()[0]',
         'conn.execute(f"{q} FROM t").fetchone()[0]',
+        'conn.execute(f"PRAGMA journal_mode{x}").fetchone()[0]',
         'conn.execute("SELECT run_id FROM runs").fetchone()["run_id"]',
     ],
 )

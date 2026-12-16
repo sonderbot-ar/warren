@@ -72,10 +72,14 @@ dec.16.2026, Step 0.
 - **`cmd_events` gets `one_row`, not a message.** The review planned a printed message, a skip and exit 2 for a case whose company is not ingested. Writing the test showed the case can't be reached: `load_aliases` refuses first, naming the company (`domains/news/matching.py`, `AliasError`: "AAPL is not an ingested company"). A message branch would be dead code, so the read uses `one_row` like the other unreachable ones, and the command's output and exit codes are unchanged.
 - **The reading rules' log gains a row.** `math_engine.py` is in the reading rules' fingerprint, so its one-line change is logged in `domains/analysis/reading_rules.md` under the same version (19): the value read is the same.
 
+## Gatekeeper
+
+dec.16.2026: **GO** (440 tests in the touched folders, ruff clean). Taken: an f-string PRAGMA is now flagged (the PRAGMA rule read only the text before a placeholder), with a test; the Step 1 leftover `new = seen` removed. Admitted limits of the scan, filed as a follow-up: a placeholder after an aggregate's `FROM` can carry a `GROUP BY` (the scan reads constant parts only, and `shared_kernel/snapshot.py` needs a placeholder there for the table name); `.fetchone().__getitem__(0)` and `.fetchall()[0]` are not looked for. Today's code has none of these shapes.
+
 ## Results
 
 dec.16.2026.
 
-- Tests: 3 new in `tests/shared_kernel/test_database.py` (`one_row` returns a row with a NULL column as is, names a missing row, is a `LookupError`); `tests/shared_kernel/test_fetchone_guard.py`, the scan over every first-party file plus 20 cases of its own (11 flagged shapes, 8 allowed, the function named); 3 reachable missing rows (`review_set` with an unknown set, the pipeline report with its first simulation not stored, `python main.py reproduce` after a set is removed by hand). Full suite: 4,361 passed, 10 skipped.
+- Tests: 3 new in `tests/shared_kernel/test_database.py` (`one_row` returns a row with a NULL column as is, names a missing row, is a `LookupError`); `tests/shared_kernel/test_fetchone_guard.py`, the scan over every first-party file plus 21 cases of its own (12 flagged shapes, 8 allowed, the function named); 3 reachable missing rows (`review_set` with an unknown set, the pipeline report with its first simulation not stored, `python main.py reproduce` after a set is removed by hand). Full suite: 4,362 passed, 10 skipped.
 - The scan now finds no keyed `fetchone()[...]` in `main.py`, `domains/`, `shared_kernel/` or `webapp/`: the 15 always-one-row reads stay as they are, the 9 keyed reads use `one_row`.
 - No real data needed: no number, stored row or command output changes.
