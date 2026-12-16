@@ -1,6 +1,6 @@
 # Backlog #93: a simulation's reproduce check reads its rate warnings too
 
-Status: built (dec.16.2026). Branch `backlog-93-sim-rate-lines`. From the gatekeeper's and analyst's review of PR #92 (backlog #90, v0.5.5).
+Status: merged (dec.16.2026) as v0.10.153, PR #903, merge `2f1f7c1`. Branch `backlog-93-sim-rate-lines`. From the gatekeeper's and analyst's review of PR #92 (backlog #90, v0.5.5).
 
 ## Problem
 
