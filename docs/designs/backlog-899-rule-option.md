@@ -1,6 +1,6 @@
 # Backlog #899: a headline rule option on classify, stability and events
 
-Status: design (dec.16.2026). Branch `backlog-899-rule-option`. From the #892 item 2 design review (analyst, PR #898).
+Status: built (dec.16.2026), PR #901. Branch `backlog-899-rule-option`. From the #892 item 2 design review (analyst, PR #898).
 
 ## Problem
 
@@ -19,7 +19,7 @@ Since v0.10.151 a pipeline fixes its headline rule at start (`--headline-rule` o
 1. `matching.run_rule(conn, event_run_id, aliases) -> HeadlineRule | None`: the rule whose hash the event run stored (`params_json["headlines_sha256"]`), looked up in `headline_rules(conn, aliases)`; `None` for a run stored with no rule (as `cluster.rebuild` reads it). A missing run, or a hash no version gives today (the alias set or a rule file changed), raises `matching.RuleNotFound` (a `ValueError`) with the two messages `pipeline_rule` gives today: `no event run <id12>`, and `event run <id12> read a headline rule no version gives today (the alias set or a rule file changed), so its news can't be read again`. A run with no rule has no `headlines_sha256` key (`cluster.py`, the key is only written with a rule).
 2. `nodes.pipeline_rule` uses it and turns `RuleNotFound` into `PipelineError` with the same message. No behaviour change.
 
-Tests (`tests/news/test_run_rule.py`): a run stored on version 1 and on version 2 gives that version; a run with no rule gives `None`; an unknown run and an unknown hash raise `RuleNotFound`. The pipeline tests of #892 pass unchanged.
+Tests (`tests/llm/test_rule_option.py`, beside Step 2's, to share the news fixture): a run stored on version 1 and on version 2 gives that version; a run with no rule gives `None`; an unknown run and an unknown hash raise `RuleNotFound`. The pipeline tests of #892 pass unchanged.
 
 **Step 2. `--headline-rule {1,2}` on the three commands (`domains/llm/__main__.py`, `domains/news/__main__.py`).** Default `None`.
 
@@ -32,7 +32,7 @@ Tests (`tests/news/test_run_rule.py`): a run stored on version 1 and on version 
    Each case's line ends `  rule v<N>` (`  rule none` for no rule).
 2. `stability` and `events`: the option's version, or today's default. `events` ends each case line with `  rule v<N>`; `stability` prints `headline rule v<N>` first, so a run on version 2 is not compared by mistake with the M6 result, measured on version 1.
 
-Tests (`tests/llm/test_cli.py`, `tests/news/test_report.py`): a case classified on version 1 is classified again on version 1 with no option (its new `case_llm_status` row points at the version 1 event run, and no version 2 run is made); with `--headline-rule 2` it moves to version 2; a new case takes today's default; `--variant masked` on a case whose `named` answers are on version 1 classifies `masked` on version 1; a case whose variants are on different rules is refused with exit 2 and no AI call, for real and in the dry run, and with the option it runs on the option's version; a case on a run with no rule runs with no rule; an unknown version is refused by argparse; `events --headline-rule 1` stores a run with the version 1 hash; `stability --headline-rule 1` passes version 1 to `extract.stability`.
+Tests (`tests/llm/test_rule_option.py`; the `wired` fixture moved from `tests/llm/test_cli.py` to `tests/llm/conftest.py`, by the fixture homes rule): a case classified on version 1 is classified again on version 1 with no option (its new `case_llm_status` row points at the version 1 event run, and no version 2 run is made); with `--headline-rule 2` it moves to version 2; a new case takes today's default; `--variant masked` on a case whose `named` answers are on version 1 classifies `masked` on version 1; a case whose variants are on different rules is refused with exit 2 and no AI call, for real and in the dry run, and with the option it runs on the option's version; a case on a run with no rule runs with no rule; an unknown version is refused by argparse; `events --headline-rule 1` stores a run with the version 1 hash; `stability --headline-rule 1` passes version 1 to `extract.stability`.
 
 Exit: none of the three commands can move a stored case to another headline rule unless the option asks for it.
 
@@ -58,3 +58,12 @@ dec.16.2026, Step 0.
 - **Explainer:** 14 points. Answered in the text: what a variant is and how it is selected, whole-command refusal, "never classified", no-rule runs and how they are stored, the option over a mismatch, the messages, the default's constant, reuse of the stored run, why `events` runs are never a case's latest, the output text, the dry run, what Q5 and Q6 are. Point 14 (empty Review) is this section.
 
 ## Results
+
+dec.16.2026.
+
+- Tests: 18 in `tests/llm/test_rule_option.py` (4 for Step 1, 14 for Step 2). Full suite: 4,319 passed, 10 skipped. CI green.
+- Real data (the dec.10 snapshot, read-only, no AI call): with no option, `case_rules` gives version 1 for all 26 case-library cases, each from its own latest event run in both variants; none is refused. Before this change, `classify --all-cases` would have clustered all 26 again on version 2. A full dry run of `classify --all-cases` was started and stopped: it copies the whole database first, and the rule check it would repeat is the one above.
+
+## Gatekeeper
+
+dec.16.2026: GO, no blocker (ruff clean; 401 LLM, news and orchestration tests passed). Follow-ups taken: the test file names above, and these Results. Noted: a real `classify` now applies migrations before the key is read; migrations are idempotent and every other command applies them on start, so left as is.
