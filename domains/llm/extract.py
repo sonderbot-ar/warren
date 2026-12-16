@@ -254,13 +254,14 @@ def classify_case(
     ticker: str,
     as_of: date,
     aliases: AliasSet,
-    rule: HeadlineRule,
+    rule: HeadlineRule | None,
     variants: tuple[str, ...] = VARIANTS,
     batch_id: str = "classify",
     budget: int = calls.DEFAULT_BUDGET,
     tz: ZoneInfo = CASE_TZ,
 ) -> dict[str, list[int]]:
-    """Classify a case's chosen events in each variant; returns classification ids per variant."""
+    """Classify a case's chosen events in each variant; returns classification ids per variant.
+    `rule` None reads the news with no headline rule, as an event run stored with none did."""
     co = company(conn, ticker)
     run_id = cluster.run_events(conn, co.cik, as_of, aliases, tz, rule=rule)
     events = cluster.stored_events(conn, run_id)

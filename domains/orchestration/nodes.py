@@ -42,9 +42,10 @@ from domains.news.matching import (
     HEADLINE_RULE_VERSIONS,
     AliasSet,
     HeadlineRule,
-    headline_rules,
+    RuleNotFound,
     load_aliases,
     load_headline_rule,
+    run_rule,
 )
 from domains.orchestration.state import PipelineState, SimSummary
 from domains.orchestration.telemetry import batch_id
@@ -326,21 +327,10 @@ def pipeline_rule(
     a run clustered with no rule, as `cluster.rebuild` reads it). Before that, the version fixed
     at start; a pipeline started before that was recorded read the default of its start time."""
     if state.event_run_id is not None:
-        row = conn.execute(
-            "SELECT params_json FROM event_runs WHERE event_run_id = ?", (state.event_run_id,)
-        ).fetchone()
-        if row is None:
-            raise PipelineError(f"no event run {state.event_run_id[:12]}")
-        sha = json.loads(row["params_json"]).get("headlines_sha256")
-        if sha is None:
-            return None
-        rule = headline_rules(conn, aliases).get(sha)
-        if rule is None:
-            raise PipelineError(
-                f"event run {state.event_run_id[:12]} read a headline rule no version gives "
-                "today (the alias set or a rule file changed), so its news can't be read again"
-            )
-        return rule
+        try:
+            return run_rule(conn, state.event_run_id, aliases)
+        except RuleNotFound as e:
+            raise PipelineError(str(e)) from e
     version = state.headline_rule
     if version is None:
         version = 1 if state.started_at < HEADLINE_RULE_2_FROM else 2
