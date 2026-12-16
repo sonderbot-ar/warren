@@ -75,9 +75,14 @@ def cmd_rematch(args) -> int:
         apply_migrations(conn)
         aliases = load_aliases(conn)
         stale = store.stale_files(conn, aliases)
-        results = [store.ingest_file(conn, master[url], aliases) for url in stale]
+        # a file the master list no longer names is read from its own stored checksum (#877)
+        entries = [master.get(url) or store.stored_entry(conn, url) for url in stale]
+        results = [store.ingest_file(conn, e, aliases) for e in entries if e is not None]
     # a stale file that can't be read again keeps its old rows and says so (backlog #879 review)
     print(f"{len(stale)} stale files read again: {_by_status(results)}")
+    unread = [url for url, e in zip(stale, entries, strict=True) if e is None]
+    if unread:  # no checksum to read it with: never skipped in silence (#895 gatekeeper)
+        print(f"{len(unread)} not read, no stored checksum: {', '.join(unread)}")
     return 0
 
 
