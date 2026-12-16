@@ -8,7 +8,9 @@ passes its MD5 but can't be unpacked is `bad_zip` (GDELT's own broken file, back
 no longer stops the rest of the window. None is skipped in silence.
 A file matched under an older alias set is read again and its rows replaced, but only once the
 new download has been checked: a file read fine before keeps its rows when it can't be fetched,
-fails its MD5 or won't unpack (backlogs #876, #879).
+fails its MD5 or won't unpack (backlogs #876, #879). A stale file the master list no longer
+names is read again from its own stored checksum; one the server says is gone is recorded in
+`news_files_gone` for the current alias set (backlog #877).
 """
 
 import hashlib
@@ -140,7 +142,15 @@ def ingest_file(
             failed = "bad_md5"
     if failed and row is not None and row["status"] == "ok":
         # read fine before, unusable now: keep its rows and stamp; it stays stale for the next
-        # rematch
+        # rematch. Gone from the server under a newer alias set: recorded, so the slot can count
+        # as read with the rows it holds (backlog #877); the first 404's time stands
+        if failed == "missing" and row["aliases_sha256"] != aliases.sha256:
+            with conn:
+                conn.execute(
+                    "INSERT OR IGNORE INTO news_files_gone (file_url, aliases_sha256, checked_at) "
+                    "VALUES (?, ?, ?)",
+                    (entry.url, aliases.sha256, iso(now())),
+                )
         return FileResult(entry.url, failed)
     with conn:
         _clear_file(conn, entry.url)
@@ -162,6 +172,22 @@ def _file_row(conn: sqlite3.Connection, url: str) -> sqlite3.Row | None:
     return conn.execute(
         "SELECT status, aliases_sha256 FROM news_files WHERE file_url = ?", (url,)
     ).fetchone()
+
+
+def _is_stale(row: sqlite3.Row | None, aliases: AliasSet) -> bool:
+    return row is not None and row["status"] == "ok" and row["aliases_sha256"] != aliases.sha256
+
+
+def stored_entry(conn: sqlite3.Connection, url: str) -> MasterEntry | None:
+    """An `ok` file's master-list entry rebuilt from its own row (backlog #877).
+
+    The MD5 is the master list's when the file was first read, so a download checks against the
+    same bytes; the size is not stored, and no check reads it. `None` for any other row, or a row
+    with no MD5."""
+    row = conn.execute("SELECT status, md5 FROM news_files WHERE file_url = ?", (url,)).fetchone()
+    if row is None or row["status"] != "ok" or not row["md5"]:
+        return None
+    return MasterEntry(url, 0, row["md5"])
 
 
 def _needs_read(row: sqlite3.Row | None, aliases: AliasSet) -> bool:
@@ -204,6 +230,8 @@ def ingest_window(
     (a stopped run resumes).
     """
     found, missing = gdelt.window_files(master, start, end)
+    # a slot the master list lacks whose file was read under an older alias set is read again
+    # from its own stored checksum, one at a time after the listed files (backlog #877)
     fetch = download or gdelt.http_download
     to_read = [e for e in found if _needs_read(_file_row(conn, e.url), aliases)]
     queue = iter(to_read)
@@ -221,7 +249,14 @@ def ingest_window(
             got = (lambda _, f=future: f.result()) if future else fetch
             results.append(ingest_file(conn, e, aliases, got, now))
             top_up()
-    return results + [record_missing_slot(conn, ts, aliases, now()) for ts in missing]
+    for ts in missing:
+        url = FILE_URL.format(ts=ts)
+        entry = stored_entry(conn, url) if _is_stale(_file_row(conn, url), aliases) else None
+        if entry is not None:
+            results.append(ingest_file(conn, entry, aliases, fetch, now))
+        else:
+            results.append(record_missing_slot(conn, ts, aliases, now()))
+    return results
 
 
 def stale_files(conn: sqlite3.Connection, aliases: AliasSet) -> list[str]:

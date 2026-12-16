@@ -14,7 +14,7 @@ from pathlib import Path
 from domains.cases import grid
 from domains.evaluation import backtest as bt
 from domains.evaluation import grid_report as gr
-from domains.evaluation.backtest_batch import LLM_VARIANTS, batch_notes
+from domains.evaluation.backtest_batch import LLM_VARIANTS, batch_notes, rule_name, rule_versions
 from domains.evaluation.report import REPORTS_DIR, load_rows
 from domains.llm import review
 from shared_kernel.config import NODE_MODELS
@@ -110,6 +110,16 @@ HEADLINE_HEAD = [
 ]
 
 
+def _news_line(conn: sqlite3.Connection, notes: dict) -> str:
+    """Which headline rule the AI's news was read under (backlog #890), from the notes."""
+    if "news_params" not in notes:
+        return "Headline rule not recorded (batch made before v0.10.149)."
+    if notes["news_params"] is None:
+        return "No case read news."
+    sha = notes["news_params"].get("headlines_sha256")
+    return f"News read under {rule_name(sha, rule_versions(conn))}."
+
+
 def render(conn: sqlite3.Connection, batch_id: str) -> str:
     notes = batch_notes(conn, batch_id)
     rows = load_rows(conn, batch_id)
@@ -129,7 +139,7 @@ def render(conn: sqlite3.Connection, batch_id: str) -> str:
         "",
         f"Code version `{batch['code_version']}`; actuals as first reported up to "
         f"{notes['actuals_as_of']}; {notes['n_samples']:,} samples per simulation, one seed per "
-        f"case. {len(scored)} cases scored, {len(failures)} failed.",
+        f"case. {len(scored)} cases scored, {len(failures)} failed. {_news_line(conn, notes)}",
         "",
         "**The question:** does adding the AI's news shocks make the baseline forecast of the "
         "next 1–4 quarters better? Errors: revenue in % of the actual, EBIT in margin points "

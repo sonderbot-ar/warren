@@ -181,6 +181,15 @@ def render(conn: sqlite3.Connection, state: PipelineState) -> str:
         "",
         "- files in the 7-day window: "
         + (", ".join(f"{k} {n}" for k, n in sorted(state.news_files.items())) or "none"),
+        *(
+            [
+                "- news files read under an older list of company names and gone from GDELT: "
+                f"{state.news_older_names} (an article about a company only the new list names "
+                "is not seen in those 15-minute slots)"
+            ]
+            if state.news_older_names
+            else []
+        ),
         f"- articles about the company: {state.articles_kept}",
         f"- events: {state.events_total} as of the date, {state.events_chosen} in the window "
         "with two or more sources (up to 15 are read)",

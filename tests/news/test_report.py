@@ -192,3 +192,70 @@ def test_rematch_prints_a_file_it_could_not_read_again(tmp_path, monkeypatch, db
     out = capsys.readouterr().out
     assert out.startswith("1 stale files read again: ") and "'bad_zip': 1" in out
     assert "'ok': 0" in out
+
+
+def test_rematch_reads_a_stale_file_the_master_list_no_longer_names(
+    tmp_path, monkeypatch, db_path, capsys
+):
+    # backlog #877: `master[url]` raised KeyError and stopped every other stale file
+    from domains.news import matching
+
+    monkeypatch.setattr("shared_kernel.database.DB_PATH", db_path)
+    with get_db_connection(db_path) as conn:
+        apply_migrations(conn)
+        for cik, ticker, names in COMPANIES:
+            conn.execute(
+                "INSERT INTO companies (cik, ticker, name, aliases_json) VALUES (?, ?, ?, ?)",
+                (cik, ticker, names[0], json.dumps(names)),
+            )
+        conn.commit()
+    slot = datetime(2022, 6, 2, 15, tzinfo=UTC)
+    urls = [
+        f"http://data.gdeltproject.org/gdeltv2/{slot + timedelta(minutes=m):%Y%m%d%H%M%S}"
+        ".gkg.csv.zip"
+        for m in (0, 15)
+    ]
+    files, master = {}, ""
+    for n, url in enumerate(urls):
+        lines = [
+            gkg_line(f"https://a.com/{n}", ["microsoft"], "t"),
+            gkg_line(f"https://b.com/{n}", ["contoso"], "u"),
+        ]
+        entry, content = gkg_file(url, lines)
+        files[url] = content
+        master += f"{entry.size} {entry.md5} {url}\n"
+    files["master"] = master.encode()
+    monkeypatch.setattr(
+        gdelt, "http_download", lambda u: files["master" if u == gdelt.MASTER_LIST_URL else u]
+    )
+    assert cli.main(["ingest", "--case", "MSFT_2022-06-02"]) == 0
+    assert "'ok': 2" in capsys.readouterr().out
+
+    wider = tmp_path / "aliases.csv"
+    wider.write_text(matching.ALIASES_PATH.read_text() + "MSFT,contoso,subsidiary,,made up\n")
+    monkeypatch.setattr(cli, "load_aliases", lambda conn: matching.load_aliases(conn, wider))
+    files["master"] = master.splitlines(keepends=True)[1].encode()  # GDELT drops the first slot
+    assert cli.main(["rematch"]) == 0
+    out = capsys.readouterr().out
+    assert out.startswith("2 stale files read again: ") and "'ok': 2" in out
+    with get_db_connection(db_path) as conn:
+        kept = conn.execute("SELECT COUNT(*) FROM article_companies").fetchone()[0]
+    assert kept == 4
+
+
+def test_rematch_names_a_stale_file_it_has_no_checksum_for(monkeypatch, capsys):
+    # PR #895 gatekeeper: no such row exists today (every ok row has an MD5), but none is
+    # skipped in silence
+    from contextlib import nullcontext
+
+    url = "http://data.gdeltproject.org/gdeltv2/20220602150000.gkg.csv.zip"
+    monkeypatch.setattr(cli, "_master", lambda: {})
+    monkeypatch.setattr(cli, "get_db_connection", lambda: nullcontext(object()))
+    monkeypatch.setattr(cli, "apply_migrations", lambda conn: None)
+    monkeypatch.setattr(cli, "load_aliases", lambda conn: None)
+    monkeypatch.setattr(cli.store, "stale_files", lambda conn, aliases: [url])
+    monkeypatch.setattr(cli.store, "stored_entry", lambda conn, u: None)
+    assert cli.main(["rematch"]) == 0
+    out = capsys.readouterr().out
+    assert out.startswith("1 stale files read again: ") and "'ok': 0" in out
+    assert f"1 not read, no stored checksum: {url}" in out

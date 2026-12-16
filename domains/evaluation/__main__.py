@@ -154,10 +154,15 @@ def cmd_backtest(args: argparse.Namespace) -> int:
     actuals_as_of = _actuals_as_of(args.actuals_as_of)
     with get_db_connection() as conn:
         apply_migrations(conn)
-        batch_id = run_backtest(
-            conn, cases, cases_sha256(Path(args.cases_file)), guides, sha,
-            actuals_as_of=actuals_as_of,
-        )  # fmt: skip
+        from domains.evaluation.harness import EvaluationError
+
+        try:
+            batch_id = run_backtest(
+                conn, cases, cases_sha256(Path(args.cases_file)), guides, sha,
+                actuals_as_of=actuals_as_of, headline_rule_version=args.headline_rule,
+            )  # fmt: skip
+        except EvaluationError as e:  # a mix of news readings: nothing stored (backlog #890)
+            raise SystemExit(f"backtest refused: {e}") from None
         m3 = write_report(conn, batch_id)
         m8 = backtest_report.write_report(conn, batch_id)
         failed = conn.execute(
@@ -514,6 +519,10 @@ def build_parser() -> argparse.ArgumentParser:
     bt.add_argument(
         "--actuals-as-of", type=day, help="score actuals public by this ended day (M10)"
     )
+    bt.add_argument(
+        "--headline-rule", type=int, help="score only cases whose news read this headline rule "
+        "version; the others are stored as failures (default: refuse a mix, backlog #890)",
+    )  # fmt: skip
     bt.set_defaults(func=cmd_backtest)
     rp = commands.add_parser("reproduce", help="score a stored backtest batch again")
     rp.add_argument("--batch", required=True)

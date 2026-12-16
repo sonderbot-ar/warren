@@ -239,11 +239,26 @@ def _window_read(conn: sqlite3.Connection, start: datetime, end: datetime, alias
         for r in rows
         if r["status"] in ("ok", "missing") and r["aliases_sha256"] == aliases.sha256
     }
+    done |= _older_names(conn, start, end, aliases)
     slots, slot = 0, start
     while slot < end:
         slots += 1
         slot += timedelta(minutes=15)
     return len(done) >= slots
+
+
+def _older_names(conn: sqlite3.Connection, start: datetime, end: datetime, aliases) -> set[str]:
+    """Slots whose file was read under an older alias set and is gone from GDELT (backlog #877).
+
+    They count as read with the rows they hold: an article about a company only the current
+    alias set names is not seen in them."""
+    rows = conn.execute(
+        "SELECT f.file_ts FROM news_files f JOIN news_files_gone g "
+        "ON g.file_url = f.file_url AND g.aliases_sha256 = ? "
+        "WHERE f.file_ts >= ? AND f.file_ts < ? AND f.status = 'ok' AND f.aliases_sha256 != ?",
+        (aliases.sha256, _iso(start), _iso(end), aliases.sha256),
+    ).fetchall()
+    return {r["file_ts"] for r in rows}
 
 
 def _file_counts(conn: sqlite3.Connection, start: datetime, end: datetime) -> dict[str, int]:
@@ -277,7 +292,11 @@ def fetch_news(state: PipelineState, deps: Deps) -> dict:
         "WHERE c.cik = ? AND s.seen_at >= ? AND s.seen_at < ?",
         (state.cik, _iso(start), _iso(end)),
     ).fetchone()[0]
-    return {"news_files": _file_counts(conn, start, end), "articles_kept": kept}
+    return {
+        "news_files": _file_counts(conn, start, end),
+        "news_older_names": len(_older_names(conn, start, end, aliases)),
+        "articles_kept": kept,
+    }
 
 
 def cluster_events(state: PipelineState, deps: Deps) -> dict:

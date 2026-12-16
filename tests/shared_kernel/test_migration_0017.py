@@ -37,6 +37,7 @@ def test_0017_adds_tables_and_keeps_stored_rows(db_path, tmp_path):
             "revenue_part_facts",
             "revenue_part_skips",  # 0025 (backlog #680)
             "revenue_part_filings",  # 0026 (backlog #719)
+            "news_files_gone",  # 0029 (backlog #877)
         }
         assert conn.execute("SELECT ticker FROM companies").fetchone()[0] == "TST"
         assert conn.execute("PRAGMA foreign_key_check").fetchall() == []
