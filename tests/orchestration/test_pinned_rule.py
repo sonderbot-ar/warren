@@ -156,4 +156,5 @@ def test_an_unknown_version_is_a_usage_error(command, capsys):
     with pytest.raises(SystemExit) as exit_:
         cli.build_parser().parse_args([*command, "--headline-rule", "3"])
     assert exit_.value.code == 2
-    assert "invalid choice: '3'" in capsys.readouterr().err
+    err = capsys.readouterr().err  # Python 3.11 writes 3, 3.12 on '3'
+    assert "argument --headline-rule: invalid choice: " in err and "3" in err.split("choice: ")[1]
