@@ -65,6 +65,6 @@ Step 2, dec.16.2026, on the dec.10 snapshot (read-only, no AI call, nothing resu
 
 - 182 pipelines: 177 done, 1 failed, 4 left `running` (stopped mid-run). All 203 event runs carry the version 1 hash; `pipeline_rule` gives version 1 for all 182 pipelines, each from its own event run.
 - The 5 unfinished pipelines all have an event run. Four (AAPL 2026-09-15, JNJ 2019-11-15, JNJ 2021-11-15, WMT 2024-08-15) stop before `extract_events`: exactly the issue's case. Before this change, resuming any of them would have clustered again on version 2 and stopped at "the news changed between steps"; now each resumes on version 1. XOM 2023-11-15 stops before `simulate`, which reads no rule.
-- No case is left on a version 2 row: for every pipeline and variant, the newest `case_llm_status` event run is the pipeline's own (0 of 364 differ).
+- No case is left on a version 2 row: for every pipeline and variant, the newest `case_llm_status` event run is the pipeline's own (0 of 363 pipeline variants differ).
 - Tests: `tests/orchestration/test_pinned_rule.py` (13) and two in `test_cli.py`. The resume test fails on the old `nodes.py` (the resume ends `failed`) and passes now. Full suite: 4,301 passed, 10 skipped.
 
