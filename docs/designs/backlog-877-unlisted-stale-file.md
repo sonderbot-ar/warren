@@ -1,6 +1,6 @@
 # Backlog #877: a news file read under an old name list, whose slot GDELT no longer lists
 
-Status: design (dec.16.2026). Branch `backlog-877-unlisted-stale-file`. From the #873 design review (analyst). Low priority: today the database holds one alias set, so no file is stale.
+Status: built (dec.16.2026), PR open. Branch `backlog-877-unlisted-stale-file`. From the #873 design review (analyst). Low priority: today the database holds one alias set, so no file is stale.
 
 ## Problem
 
@@ -60,3 +60,9 @@ Design review dec.16.2026 (explainer and analyst; the professor was not asked, a
 
 - **Analyst: accept with changes, no blockers.** Checked with no objection: re-reading with the stored MD5 (size is never read, every `ok` row has an MD5, a failure returns before clearing), no look-ahead (the new table never feeds `items_as_of`), the migration only creates a table. Taken: the "input changed" effect said and tested (Step 1 item 4); a gone row on any 404 for a stale file, listed or not (Step 2 item 2); one 404 said to be enough; the count kept out of `news_files` in its own field and line; the revert case tested; the foreign-key comment and the migration test. Not taken now: counting only when the run's company's names changed between the two lists. It needs both lists, and only the current one is stored; filed as a backlog idea.
 - **Explainer:** restated the design correctly; 15 gaps. Taken: listed and unlisted 404s, where the gone row is written, the `_window_read` and count rules, a file that comes back, offline relying on an earlier online check, the serial order after the pool, the result status, a NULL MD5, which list "a second stale file" is in, the `__main__.py` line (78, not 72), the report wording and tests. Not taken: a version mapping for "version 28" (migrations are numbered, not versions; now "migration 0028").
+
+## Results
+
+- Full suite: 4285 passed, 10 skipped; `ruff check .` and `ruff format --check .` clean. Eight of the nine Step 1 tests fail on `main`'s `store.py` and `__main__.py` (the ninth checks that current and failed slots are unchanged, and passes on both); the Step 2 tests need the new table.
+- `tests/shared_kernel/test_migration_0017.py` lists every table added after 0016; `news_files_gone` is added to it (a longer list, nothing relaxed).
+- No data needed: today the database holds one alias set, so no stored file is stale and no number, run or report changes.

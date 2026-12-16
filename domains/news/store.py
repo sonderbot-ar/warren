@@ -8,7 +8,9 @@ passes its MD5 but can't be unpacked is `bad_zip` (GDELT's own broken file, back
 no longer stops the rest of the window. None is skipped in silence.
 A file matched under an older alias set is read again and its rows replaced, but only once the
 new download has been checked: a file read fine before keeps its rows when it can't be fetched,
-fails its MD5 or won't unpack (backlogs #876, #879).
+fails its MD5 or won't unpack (backlogs #876, #879). A stale file the master list no longer
+names is read again from its own stored checksum; one the server says is gone is recorded in
+`news_files_gone` for the current alias set (backlog #877).
 """
 
 import hashlib
@@ -140,7 +142,15 @@ def ingest_file(
             failed = "bad_md5"
     if failed and row is not None and row["status"] == "ok":
         # read fine before, unusable now: keep its rows and stamp; it stays stale for the next
-        # rematch
+        # rematch. Gone from the server under a newer alias set: recorded, so the slot can count
+        # as read with the rows it holds (backlog #877); the first 404's time stands
+        if failed == "missing" and row["aliases_sha256"] != aliases.sha256:
+            with conn:
+                conn.execute(
+                    "INSERT OR IGNORE INTO news_files_gone (file_url, aliases_sha256, checked_at) "
+                    "VALUES (?, ?, ?)",
+                    (entry.url, aliases.sha256, iso(now())),
+                )
         return FileResult(entry.url, failed)
     with conn:
         _clear_file(conn, entry.url)

@@ -54,6 +54,9 @@ class PipelineState(BaseModel):
 
     # fetch_news, cluster_events
     news_files: dict[str, int] = Field(default_factory=dict, description="files by status")
+    news_older_names: int = Field(
+        0, description="slots read under an older alias set, gone from GDELT (backlog #877)"
+    )
     articles_kept: int | None = None
     event_run_id: str | None = None
     events_total: int | None = None

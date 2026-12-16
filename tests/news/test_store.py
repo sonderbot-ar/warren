@@ -654,3 +654,82 @@ def test_a_stale_unlisted_file_read_again_is_a_changed_input_for_a_run_that_read
     later = datetime.now(UTC) + timedelta(days=1)
     store.ingest_window(conn, {}, T0, T0 + URL_STEP, wider, lambda _: content, lambda: later)
     assert cluster.rebuild(conn, run, wider)[0].startswith("input changed")
+
+
+def _gone_rows(conn):
+    return [tuple(r) for r in conn.execute("SELECT * FROM news_files_gone ORDER BY file_url")]
+
+
+@pytest.mark.parametrize("listed", [True, False], ids=["listed", "unlisted"])
+def test_a_stale_file_gone_from_the_server_is_recorded_once(conn, aliases, tmp_path, listed):
+    from domains.news.gdelt import FileGone
+
+    entry, _, wider = _read_then_widen(conn, aliases, tmp_path)
+    before = _file_state(conn)
+
+    def gone(url):
+        raise FileGone(url)
+
+    master = {T0: entry} if listed else {}
+    later = NOW + timedelta(days=3)
+    [result] = store.ingest_window(conn, master, T0, T0 + URL_STEP, wider, gone, lambda: later)
+    assert result.status == "missing"
+    assert _file_state(conn) == before  # rows and stamp kept
+    assert _gone_rows(conn) == [(URL1, wider.sha256, store.iso(later))]
+    store.ingest_window(conn, master, T0, T0 + URL_STEP, wider, gone, lambda: later + URL_STEP)
+    assert _gone_rows(conn) == [(URL1, wider.sha256, store.iso(later))]  # the first 404 stands
+    assert store.stale_files(conn, wider) == [URL1]  # `rematch` still tries again
+    assert not conn.in_transaction
+
+
+@pytest.mark.parametrize("failure", ["changed bytes", "fetch error", "broken zip"])
+def test_only_a_404_records_a_stale_file_as_gone(conn, aliases, tmp_path, failure):
+    import requests
+
+    entry, content, wider = _read_then_widen(conn, aliases, tmp_path)
+
+    def serve(_):
+        if failure == "fetch error":
+            raise requests.ConnectionError("offline")
+        return b"no" if failure == "broken zip" else content + b"x"
+
+    if failure == "broken zip":
+        conn.execute("UPDATE news_files SET md5 = ?", (hashlib.md5(b"no").hexdigest(),))  # noqa: S324
+        conn.commit()
+    store.ingest_window(conn, {}, T0, T0 + URL_STEP, wider, serve, lambda: NOW)
+    assert _gone_rows(conn) == []
+
+
+def test_a_first_download_or_a_current_file_gone_records_nothing(conn, aliases):
+    from domains.news.gdelt import FileGone
+
+    entry, content = gkg_file(URL1, [gkg_line("https://a.com/1", ["microsoft"], "t")])
+
+    def gone(url):
+        raise FileGone(url)
+
+    assert store.ingest_file(conn, entry, aliases, gone, lambda: NOW).status == "missing"
+    store.ingest_file(conn, entry, aliases, lambda _: content, lambda: NOW)
+    assert store.ingest_file(conn, entry, aliases, gone, lambda: NOW).status == "skipped"
+    assert _gone_rows(conn) == []
+
+
+def test_a_gone_row_counts_again_if_its_alias_set_comes_back(conn, aliases, tmp_path):
+    """Analyst, #877 review: the row is evidence for its alias set, so setting `aliases.csv`
+    back to that list makes it count again (accepted, design Step 2 item 5)."""
+    from domains.news.gdelt import FileGone
+    from domains.orchestration.nodes import _older_names
+
+    def gone(url):
+        raise FileGone(url)
+
+    entry, content, wider = _read_then_widen(conn, aliases, tmp_path)
+    store.ingest_window(conn, {}, T0, T0 + URL_STEP, wider, gone, lambda: NOW)
+    assert _older_names(conn, T0, T0 + URL_STEP, wider) == {store.iso(T0)}
+    assert _older_names(conn, T0, T0 + URL_STEP, aliases) == set()  # current under the old set
+    # read under the wider set after all, then the list goes back to the old one and forward
+    store.ingest_file(conn, store.stored_entry(conn, URL1), wider, lambda _: content, lambda: NOW)
+    assert _older_names(conn, T0, T0 + URL_STEP, wider) == set()  # current: read, not gone
+    store.ingest_file(conn, store.stored_entry(conn, URL1), aliases, lambda _: content,
+                      lambda: NOW)  # fmt: skip
+    assert _older_names(conn, T0, T0 + URL_STEP, wider) == {store.iso(T0)}  # counts again

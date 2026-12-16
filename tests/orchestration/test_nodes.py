@@ -236,3 +236,89 @@ def test_a_baseline_read_under_older_rules_is_not_reused(world, state):
     assert out["baseline_value_per_share"] == first.baseline_value_per_share
     again = nodes.build_baseline(first, world.deps())
     assert again["run_id"] == out["run_id"] and again["baseline_reused"]
+
+
+def _make_stale(world, slot) -> str:
+    """The slot's file as if read under an older alias set (backlog #877)."""
+    url = world.files[slot][0].url
+    world.conn.execute("UPDATE news_files SET aliases_sha256 = 'older' WHERE file_url = ?", (url,))
+    world.conn.commit()
+    return url
+
+
+def test_a_stale_file_gdelt_no_longer_serves_counts_as_read_with_a_count(world, state):
+    """Backlog #877: before, such a slot was never read under the current alias set, so an
+    offline run failed on every try."""
+    from domains.news import store
+    from domains.news.gdelt import FileGone
+    from domains.news.matching import load_aliases
+
+    s = run_through(world, state, upto="fetch_news")
+    assert s.news_older_names == 0
+    slot = sorted(world.files)[0]
+    url = _make_stale(world, slot)
+    offline = s.model_copy(update={"offline": True})
+    with pytest.raises(nodes.PipelineError, match="offline"):  # not checked yet
+        nodes.fetch_news(offline, world.deps())
+    gone = world.files.pop(slot)  # dropped from the master list, and the server says 404
+    download = world.download
+
+    def serve(u):
+        if u == url:
+            raise FileGone(u)
+        return download(u)
+
+    world.download = serve
+    sightings = world.conn.execute("SELECT COUNT(*) FROM article_sightings").fetchone()[0]
+    out = nodes.fetch_news(s, world.deps())
+    assert out["news_older_names"] == 1 and out["news_files"]["ok"] == 4
+    assert out["articles_kept"] == 4  # the old rows are kept and read
+    assert world.conn.execute("SELECT COUNT(*) FROM article_sightings").fetchone()[0] == sightings
+    [row] = world.conn.execute("SELECT * FROM news_files_gone").fetchall()
+    assert (row["file_url"], row["checked_at"]) == (url, store.iso(world.now))
+    out = nodes.fetch_news(offline, world.deps())  # offline now reads the window
+    assert out["news_older_names"] == 1
+
+    # the file comes back and is read under the current alias set (as `rematch` does): the
+    # count drops
+    world.files[slot] = gone
+    world.download = download
+    out = nodes.fetch_news(offline, world.deps())  # offline: nothing is downloaded
+    assert out["news_older_names"] == 1
+    entry = store.stored_entry(world.conn, url)
+    assert store.ingest_file(world.conn, entry, load_aliases(world.conn), download).status == "ok"
+    out = nodes.fetch_news(offline, world.deps())
+    assert out["news_older_names"] == 0
+
+
+def test_a_stale_listed_file_gone_from_the_server_counts_too(world, state):
+    """Analyst, #877 review: the master list still names it, the server answers 404."""
+    from domains.news.gdelt import FileGone
+
+    s = run_through(world, state, upto="fetch_news")
+    slot = sorted(world.files)[1]
+    url = _make_stale(world, slot)
+    download = world.download
+
+    def serve(u):
+        if u == url:
+            raise FileGone(u)
+        return download(u)
+
+    world.download = serve
+    out = nodes.fetch_news(s, world.deps())
+    assert out["news_older_names"] == 1
+    out = nodes.fetch_news(s.model_copy(update={"offline": True}), world.deps())
+    assert out["news_older_names"] == 1
+
+
+def test_the_report_names_slots_read_under_an_older_alias_set_only_when_there_are_some(
+    world, state
+):
+    from domains.orchestration import report
+
+    done = run_through(world, state)
+    line = "news files read under an older list of company names and gone from GDELT"
+    assert line not in report.render(world.conn, done)
+    text = report.render(world.conn, done.model_copy(update={"news_older_names": 2}))
+    assert f"- {line}: 2 (an article about a company only the new list names" in text
