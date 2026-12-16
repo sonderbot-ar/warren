@@ -241,3 +241,21 @@ def test_rematch_reads_a_stale_file_the_master_list_no_longer_names(
     with get_db_connection(db_path) as conn:
         kept = conn.execute("SELECT COUNT(*) FROM article_companies").fetchone()[0]
     assert kept == 4
+
+
+def test_rematch_names_a_stale_file_it_has_no_checksum_for(monkeypatch, capsys):
+    # PR #895 gatekeeper: no such row exists today (every ok row has an MD5), but none is
+    # skipped in silence
+    from contextlib import nullcontext
+
+    url = "http://data.gdeltproject.org/gdeltv2/20220602150000.gkg.csv.zip"
+    monkeypatch.setattr(cli, "_master", lambda: {})
+    monkeypatch.setattr(cli, "get_db_connection", lambda: nullcontext(object()))
+    monkeypatch.setattr(cli, "apply_migrations", lambda conn: None)
+    monkeypatch.setattr(cli, "load_aliases", lambda conn: None)
+    monkeypatch.setattr(cli.store, "stale_files", lambda conn, aliases: [url])
+    monkeypatch.setattr(cli.store, "stored_entry", lambda conn, u: None)
+    assert cli.main(["rematch"]) == 0
+    out = capsys.readouterr().out
+    assert out.startswith("1 stale files read again: ") and "'ok': 0" in out
+    assert f"1 not read, no stored checksum: {url}" in out

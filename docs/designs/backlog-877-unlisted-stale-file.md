@@ -48,7 +48,7 @@ Exit: an offline run no longer fails forever on a slot GDELT dropped, and says w
 
 ## Files to change
 
-`domains/news/store.py`, `domains/news/__main__.py`, `domains/orchestration/nodes.py`, `domains/orchestration/report.py`, `shared_kernel/migrations/0029_news_file_gone.sql`, `tests/news/test_store.py`, `tests/news/test_report.py`, `tests/orchestration/test_nodes.py`, `tests/orchestration/test_report.py` (or where the report is tested), `tests/shared_kernel/test_migration_0029.py`, `domains/orchestration/state.py`, this doc; on merge `docs/versions.md`, `docs/team-sync.md`.
+`domains/news/store.py`, `domains/news/__main__.py`, `domains/orchestration/nodes.py`, `domains/orchestration/report.py`, `shared_kernel/migrations/0029_news_file_gone.sql`, `tests/news/test_store.py`, `tests/news/test_report.py`, `tests/orchestration/test_nodes.py`, `tests/shared_kernel/test_migration_0029.py`, `domains/orchestration/state.py`, this doc; on merge `docs/versions.md`, `docs/team-sync.md`.
 
 ## Product impact
 
@@ -66,3 +66,5 @@ Design review dec.16.2026 (explainer and analyst; the professor was not asked, a
 - Full suite: 4285 passed, 10 skipped; `ruff check .` and `ruff format --check .` clean. Eight of the nine Step 1 tests fail on `main`'s `store.py` and `__main__.py` (the ninth checks that current and failed slots are unchanged, and passes on both); the Step 2 tests need the new table.
 - `tests/shared_kernel/test_migration_0017.py` lists every table added after 0016; `news_files_gone` is added to it (a longer list, nothing relaxed).
 - No data needed: today the database holds one alias set, so no stored file is stale and no number, run or report changes.
+
+Gatekeeper (PR #895): GO. 4285 passed, 10 skipped, ruff clean; on `main` with the branch's tests, 18 fail (the Step 1 and Step 2 tests), the skipped count is unchanged, and the only edit to an existing test adds a table to 0017's list. Ideas taken before merge: `rematch` prints a stale file it can't read for want of a checksum (none exists today); the files list corrected (the report test is in `test_nodes.py`). Not taken: an end-to-end snapshot restore test, worth adding when a migration next rebuilds `news_files` (0029's comment says so).
