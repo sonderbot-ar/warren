@@ -128,6 +128,10 @@ RATES_CLEAN = (
     "at or below zero"
 )
 P90_SHARE, P50_SHARE = 0.10, 0.50  # past these shares, samples in the upper tail set p90 / p50
+# A sample counts as on the floor within this much (backlog #93): a shift of exactly −β × ERP
+# can land (rf + β·ERP) + shift a few units of rounding (about 1e-17) above rf. 1e-12 is a
+# hundred-millionth of a basis point, far below any rate a shock can name (its unit is 1 bp).
+RATE_TOLERANCE = 1e-12
 
 
 def simulation_notes(warnings: list[str]) -> str:
@@ -173,7 +177,7 @@ def rate_warnings(shocked: Inputs, n: int) -> list[str]:
         checks = checks[1:]
     out = []
     for rates, floor, what, why, advice in checks:
-        bad = [np.broadcast_to(np.asarray(r) <= floor, (n,)) for r in rates]
+        bad = [np.broadcast_to(np.asarray(r) <= floor + RATE_TOLERANCE, (n,)) for r in rates]
         failing = int(np.logical_or.reduce(bad).sum())
         if not failing:
             continue

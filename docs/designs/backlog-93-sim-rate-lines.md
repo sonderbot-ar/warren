@@ -1,6 +1,6 @@
 # Backlog #93: a simulation's reproduce check reads its rate warnings too
 
-Status: in design (dec.16.2026). Branch `backlog-93-sim-rate-lines`. From the gatekeeper's and analyst's review of PR #92 (backlog #90, v0.5.5).
+Status: built (dec.16.2026). Branch `backlog-93-sim-rate-lines`. From the gatekeeper's and analyst's review of PR #92 (backlog #90, v0.5.5).
 
 ## Problem
 
@@ -61,3 +61,8 @@ dec.16.2026, Step 0.
 - **Explainer:** 12 points. Fixed: the tolerance's unit (a hundred-millionth of a basis point, not a millionth); what is compared and in what order; how a pre-v0.5.5 simulation is detected and that it never fails; where `simulation_notes` lives; how the raw comparison is shown; the brief named. Points 2 and 3 are the analyst's #212 case and the Step 1-before-Step 2 order. Point 11 (the report and command claims) checked: `orchestration/report.py` lines 114–118 and `analysis/__main__.py` `cmd_simulate` print the stored lines.
 
 ## Results
+
+dec.16.2026.
+
+- Tests: 15 new in `tests/analysis/test_montecarlo.py` (Step 1: notes built once, clean and warned simulations reproduce, an edited count, a clean line where today warns, a reorder, three pre-v0.5.5 shapes, the command's "not stored" line, a pre-#212 what-if child; Step 2: −650 bp on rf 4%, β 1.0, ERP 6.5% lands about 10⁻¹⁷ above rf and is now counted, −649 bp is not, a discount rate of 0 and 10⁻¹⁸ count), 1 new and 1 stronger in `tests/orchestration/test_cli.py`. Full suite: 4,333 passed, 10 skipped.
+- Real data (the dec.10 snapshot): all 118 stored simulations reproduce with their rate-check lines compared, after both steps (`rates_checked` true on all 118; none stored before v0.5.5, none on a what-if child). No stored sample sits within 10⁻¹² of a floor.

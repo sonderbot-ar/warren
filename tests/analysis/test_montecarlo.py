@@ -8,7 +8,7 @@ import numpy as np
 import pytest
 
 from domains.analysis import __main__ as cli
-from domains.analysis import dcf, montecarlo, sim_report
+from domains.analysis import dcf, montecarlo, shocks, sim_report
 from domains.analysis.coded import SIMULATION_REFUSAL_CODES
 from domains.analysis.montecarlo import SimulationError
 from domains.analysis.runs import load_outputs, run_baseline
@@ -625,3 +625,39 @@ def test_a_what_if_child_stored_before_212_with_a_cost_of_equity_line_fails(comp
         f"rate check stored: {old_line}",
         f"rate check now: {montecarlo.RATES_CLEAN}",
     ]
+
+
+# -- backlog #93: a sample exactly on the floor counts ------------------------------------------
+
+
+def _with_premium(erp):
+    inp = dcf.inputs(rows())
+    return inp.replace(one={**inp.one, "risk_free": 0.04, "beta": 1.0, "erp": erp})
+
+
+def _shifted(inp, bp, n=5):
+    s = shock(driver="risk_premium", low=bp, base=bp, high=bp, horizon=20)
+    return shocks.apply(inp, [s], [np.full(n, bp)])
+
+
+def test_a_shift_of_exactly_minus_beta_times_erp_counts_on_the_floor():
+    # rf 4%, β 1.0, ERP 6.5%: a −650 bp shift should land on rf exactly; in floats it lands a
+    # hair above, so a plain `<=` missed every sample
+    shocked = _shifted(_with_premium(0.065), -650.0)
+    first = np.asarray(dcf.costs_of_equity(shocked)[0])
+    assert (first > 0.04).all() and (first - 0.04 < 1e-15).all()  # what `<=` alone missed
+    [line] = montecarlo.rate_warnings(shocked, 5)
+    assert line.startswith("5 of 5 samples (100.0%) put the cost of equity at or below")
+
+
+def test_one_basis_point_short_of_the_floor_does_not_count():
+    assert montecarlo.rate_warnings(_shifted(_with_premium(0.065), -649.0), 5) == []
+
+
+def test_a_discount_rate_at_zero_or_a_hair_above_counts():
+    inp = dcf.inputs(rows())
+    for rate in (0.0, 1e-18):
+        set_rate = inp.replace(wacc_override=rate)
+        [line] = montecarlo.rate_warnings(set_rate, 3)
+        assert line.startswith("3 of 3 samples") and "at or below zero" in line
+    assert montecarlo.rate_warnings(inp.replace(wacc_override=1e-6), 3) == []
