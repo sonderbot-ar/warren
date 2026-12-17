@@ -1,6 +1,6 @@
 # Backlog #917: the type check widens to cases, news and market
 
-Status: in progress (dec.17.2026). Branch `backlog-917-mypy-widen`. Follow-up to #905 (v0.10.157, PR #916; design in `docs/designs/backlog-905-type-check.md`).
+Status: in review (dec.17.2026), PR #919; gatekeeper GO with no blocking items (its non-blocking notes 1, 2 and 4 fixed in the PR). Branch `backlog-917-mypy-widen`. Follow-up to #905 (v0.10.157, PR #916; design in `docs/designs/backlog-905-type-check.md`).
 
 ## Problem
 
@@ -15,7 +15,7 @@ Measured on this branch (mypy 2.5.0, the #905 configuration, every pinned depend
 **Step 1. The scope, the overrides and the 8 findings (one commit).**
 
 1. `pyproject.toml`: `files` gains `domains/cases`, `domains/news`, `domains/market`.
-2. `pyproject.toml`: one `[[tool.mypy.overrides]]` table, `module = ["pandas", "pandas.*", "yfinance", "yfinance.*"]`, `ignore_missing_imports = true`. This is the #905 condition written down ("pandas stays `Any`; no stub hunt"): mypy refuses an untyped import in a checked file (`import-untyped`), and the scope forbids `# type: ignore`. Without it the only routes are `pandas-stubs` (a stub hunt, and it would type every pandas value, against the #905 condition) or an `importlib` dodge that hides the import.
+2. `pyproject.toml`: one `[[tool.mypy.overrides]]` table, `module = ["pandas", "pandas.*", "yfinance", "yfinance.*"]`, `ignore_missing_imports = true`. This is the #905 condition written down ("pandas stays `Any`; no stub hunt"): mypy refuses an untyped import in a checked file (`import-untyped`), and the scope forbids `# type: ignore`. Without it the only routes are `pandas-stubs` (a stub hunt, and it would type every pandas value, against the #905 condition) or an `importlib` dodge that hides the import. This reverses one line of the #905 design (its Step 1 config had no `overrides`, and its round-3 review checked the allow-list refused them); the key is now allowed only in the shape the config test pins. Known cost: a typo'd `pandas.*` submodule import passes mypy (the import itself fails in tests).
 3. Findings, all but one types the code already obeyed:
    - `market/store.py` `record_fetch`: `cursor.lastrowid` is `int | None`; after an INSERT sqlite3 always sets it. Returned through `shared_kernel.database.inserted_id` (#905's helper: the id, or `MissingRow` naming the row).
    - `market/erp.py` `equity_risk_premium` (2 findings): read `selected_fetch(...)["content_sha256"]`, which is `Row | None`. **Behaviour:** a new `store.loaded_fetch` returns the fetch or raises `MarketDataError` with code `market_data_not_loaded` (the text and code `require_coverage` and `split_factor` already raised; both now call it). Before, a missing download here was a bare `TypeError`. Real runs never reach it: `annual_total_returns` reads the same download first and refuses earlier.
@@ -35,7 +35,7 @@ Exit: `mypy` clean on 39 files; ruff, ruff format and pytest green.
 
 ## Files
 
-`pyproject.toml`, `domains/market/{store,prices,erp}.py`, `domains/news/{store,cluster}.py`, `tests/shared_kernel/test_type_check.py`, `tests/market/test_prices.py` `domains/analysis/reading_rules.md`, this doc.
+`pyproject.toml`, `domains/market/{store,prices,erp}.py`, `domains/news/{store,cluster}.py`, `tests/shared_kernel/test_type_check.py`, `tests/market/test_prices.py`, `domains/analysis/reading_rules.md`, this doc.
 
 ## Product impact
 

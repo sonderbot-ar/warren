@@ -1,9 +1,11 @@
-"""The static type check's configuration can only grow (backlog #905).
+"""The static type check's configuration can only grow (backlog #905, widened by #917).
 
-CI runs `mypy` with the `[tool.mypy]` table of `pyproject.toml`. These tests pin what the design
-(`docs/designs/backlog-905-type-check.md`) set, so the check is not weakened quietly: the scope
-keeps both directories, the pydantic plugin and `check_untyped_defs` stay on, nothing in the scope
-is ignored, mypy is pinned, and the workflow runs it after ruff and before pytest.
+CI runs `mypy` with the `[tool.mypy]` table of `pyproject.toml`. These tests pin what the designs
+(`docs/designs/backlog-905-type-check.md`, `docs/designs/backlog-917-type-check-widen.md`) set, so
+the check is not weakened quietly: the scope keeps all its directories, the pydantic plugin and
+`check_untyped_defs` stay on, nothing in the scope is ignored, the only override lets untyped
+third-party libraries (pandas, yfinance) be `Any`, mypy is pinned, and the workflow runs it after
+ruff and before pytest.
 """
 
 import re
