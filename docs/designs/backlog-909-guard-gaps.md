@@ -1,6 +1,6 @@
 # Backlog #909: close three gaps in the missing-row guard
 
-Status: in progress (dec.17.2026), Steps 0–1 done. Branch `backlog-909-guard-gaps`. From the gatekeeper's review of PR #908 (backlog #907, `docs/designs/backlog-907-missing-row.md`, Gatekeeper).
+Status: merged (dec.17.2026) as v0.10.155, PR #911, merge `9074f28`. Branch `backlog-909-guard-gaps`. From the gatekeeper's review of PR #908 (backlog #907, `docs/designs/backlog-907-missing-row.md`, Gatekeeper).
 
 ## Problem
 
