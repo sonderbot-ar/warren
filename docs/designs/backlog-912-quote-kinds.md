@@ -1,6 +1,6 @@
 # Backlog #912: the missing-row guard reads both quote kinds and SQL comments
 
-Status: in progress (dec.17.2026). Branch `backlog-912-quote-kinds`. From the gatekeeper's review of PR #911 (backlog #909, `docs/designs/backlog-909-guard-gaps.md`, Gatekeeper).
+Status: merged (dec.17.2026) as v0.10.156, PR #914, merge `adaec64`. Branch `backlog-912-quote-kinds`. From the gatekeeper's review of PR #911 (backlog #909, `docs/designs/backlog-909-guard-gaps.md`, Gatekeeper).
 
 ## Problem
 
