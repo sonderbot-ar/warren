@@ -416,7 +416,6 @@ def propose_shocks(state: PipelineState, deps: Deps) -> dict:
     conn = deps.conn
     aliases = load_aliases(conn)
     co = extract.company(conn, state.ticker)
-    run_id = filled(state.run_id, "run_id")
     sets: dict[str, int | None] = {}
     words: dict[str, list[str]] = {}
     for variant in state.variants:
@@ -425,6 +424,7 @@ def propose_shocks(state: PipelineState, deps: Deps) -> dict:
         if not rows:
             sets[variant], words[variant] = None, []
             continue
+        run_id = filled(state.run_id, "run_id")  # only when there is something to size
         set_id = propose.propose_case(conn, deps.client(), state.case_id, co, state.as_of,
                                       run_id, aliases, variant,
                                       batch_id(state.pipeline_id, "propose_shocks"),
