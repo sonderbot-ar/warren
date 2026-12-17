@@ -49,7 +49,7 @@ None. No call, field, code, text or number the app reads changes; `webapp/` stay
 
 # Part 2: the type check widens to the pipeline (`domains/orchestration/`)
 
-Status: in review (dec.17.2026). Branch `backlog-917-mypy-orchestration`.
+Status: merged (dec.17.2026) as v0.10.159, PR #921, merge `5e25833`; gatekeeper GO with no blocking items (its note 1, `propose_shocks` reading `run_id` before it knew a variant had events, fixed in the PR; notes 2 and 3 need no change). Branch `backlog-917-mypy-orchestration`.
 
 ## Problem
 
