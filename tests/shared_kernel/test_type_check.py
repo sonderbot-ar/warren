@@ -19,6 +19,7 @@ SCOPE = (
     "domains/cases",  # backlog #917
     "domains/news",
     "domains/market",
+    "domains/orchestration",  # backlog #917 part 2
 )
 
 

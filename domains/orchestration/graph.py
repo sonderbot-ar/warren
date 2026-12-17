@@ -13,13 +13,13 @@ step-by-step record, not a tamper-evident one: anyone with the file can edit a r
 """
 
 import json
+import secrets
 import sqlite3
 from contextlib import closing, contextmanager
 from dataclasses import dataclass
 from datetime import UTC, date, datetime
 from pathlib import Path
 
-import numpy as np
 from langgraph.checkpoint.serde.jsonplus import JsonPlusSerializer
 from langgraph.checkpoint.sqlite import SqliteSaver
 from langgraph.graph import END, START, StateGraph
@@ -212,7 +212,7 @@ def start(
     conn, ticker = deps.conn, ticker.upper()
     variants = variants or (["named", "masked"] if is_case(ticker, as_of) else ["named"])
     review = review or default_review(as_of, deps.today())
-    seed = int(np.random.SeedSequence().entropy % 2**63) if seed is None else seed
+    seed = secrets.randbits(63) if seed is None else seed  # OS entropy, as before
     pipeline_id = new_pipeline_id(conn, ticker, as_of)
     telemetry_path = folders.telemetry / f"{pipeline_id}.jsonl"
     state = PipelineState(pipeline_id=pipeline_id, ticker=ticker, as_of=as_of, variants=variants,
@@ -250,6 +250,7 @@ def resume(
         snapshot = app.get_state(_config(pipeline_id))
         if row["status"] == "done" or not snapshot.next:
             return Outcome(pipeline_id, "done", PipelineState(**snapshot.values))
+        payload: Command | None
         if snapshot.interrupts:
             if answers is None:
                 return Outcome(pipeline_id, "waiting_review", PipelineState(**snapshot.values),

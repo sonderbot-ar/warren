@@ -15,7 +15,7 @@ from domains.analysis.schemas import SINGLE
 from domains.evaluation.hindsight import against_actuals
 from domains.news.store import iso
 from domains.orchestration import text
-from domains.orchestration.state import PipelineState
+from domains.orchestration.state import PipelineState, filled
 from domains.orchestration.telemetry import Emitter
 from shared_kernel.calendar import known_by
 from shared_kernel.database import one_row
@@ -99,7 +99,9 @@ def render(conn: sqlite3.Connection, state: PipelineState) -> str:
         "|---|---|---|---|---|---|",
         f"| Baseline | {vps['value']:,.2f} | | | | |",
     ]
-    reasons, skews = {}, {}
+    reasons: dict[str, str] = {}
+    skews: dict[str, str | None] = {}
+    v: str  # a variant; the dicts below are keyed by its name
     for v in state.variants:
         s = state.sim.get(v)
         if s is None:
@@ -204,7 +206,7 @@ def render(conn: sqlite3.Connection, state: PipelineState) -> str:
         "## 5. Assumptions with sources",
         "",
     ]
-    baseline = dcf_report.render(conn, state.run_id).splitlines()
+    baseline = dcf_report.render(conn, filled(state.run_id, "run_id")).splitlines()
     lines += ["#" + ln if ln.startswith("#") else ln for ln in baseline[1:]]
     if state.actuals_on is not None:  # pipelines written before backlog #128 have none
         lines += ["", *hindsight(conn, state)]
@@ -223,8 +225,9 @@ def _miss(item) -> str:
 
 def hindsight(conn: sqlite3.Connection, state: PipelineState) -> list[str]:
     """Section 6 (backlog #128): the forecast against what was first reported by actuals_on."""
-    h = against_actuals(conn, state.run_id, state.actuals_on)
-    on = state.actuals_on.isoformat()
+    actuals_on = filled(state.actuals_on, "actuals_on")
+    h = against_actuals(conn, filled(state.run_id, "run_id"), actuals_on)
+    on = actuals_on.isoformat()
     lines = [f"## {text.HINDSIGHT_HEADING}", "", text.HINDSIGHT_INTRO.format(actuals_on=on), ""]
     reported = [q for q in h.quarters if q.reported]
     if not reported:
@@ -238,7 +241,7 @@ def hindsight(conn: sqlite3.Connection, state: PipelineState) -> list[str]:
     notes = []
     for q in h.quarters:
         rev, ebit = q.items
-        if not q.reported:
+        if rev.actual is None:  # q.reported
             lines.append(f"| {q.period} | | {_m(rev.forecast)} | not yet | | {_m(ebit.forecast)} "
                          "| not yet | | |")  # fmt: skip
             continue
@@ -290,7 +293,8 @@ def range_section(conn: sqlite3.Connection, state: PipelineState) -> list[str]:
     the past misses filed by the as-of date, with the baseline range's track record."""
     from domains.evaluation import run_ranges as RN
 
-    base = RN.run_ranges(conn, state.run_id, state.n_samples, check_basis=False)
+    run_id = filled(state.run_id, "run_id")
+    base = RN.run_ranges(conn, run_id, state.n_samples, check_basis=False)
     number = 7 if state.actuals_on is not None else 6
     lines = [
         f"## {number}. {text.RANGE_HEADING}",
@@ -323,7 +327,7 @@ def range_section(conn: sqlite3.Connection, state: PipelineState) -> list[str]:
             by_sim.setdefault(s.sim_id, []).append(v)
     notes: list[str] = []
     for sim_id, variants in by_sim.items():
-        r = RN.run_ranges(conn, state.run_id, check_basis=False, sim_id=sim_id, coverage=False)
+        r = RN.run_ranges(conn, run_id, check_basis=False, sim_id=sim_id, coverage=False)
         label = f"With shocks: {' and '.join(variants)} (simulation {sim_id})"
         lines += _range_table(r, label)
         lines += [f"{RN.COVERAGE_IS_BASELINE.text[0].upper()}{RN.COVERAGE_IS_BASELINE.text[1:]}.",
