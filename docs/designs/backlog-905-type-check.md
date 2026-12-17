@@ -1,6 +1,6 @@
 # Backlog #905: a static type check in CI (mypy, scoped)
 
-Status: PR #916 open (dec.17.2026). Branch `backlog-905-type-check`. From the scout run of dec.16.2026 (#905, mypy; #906, ty, closed and folded in), both judged GO on paper by the analyst and the gatekeeper.
+Status: merged (dec.17.2026) as v0.10.157, PR #916, merge `c38c1a2`. Branch `backlog-905-type-check`. From the scout run of dec.16.2026 (#905, mypy; #906, ty, closed and folded in), both judged GO on paper by the analyst and the gatekeeper.
 
 ## Problem
 
