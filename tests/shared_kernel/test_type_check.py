@@ -11,14 +11,20 @@ import tomllib
 
 from shared_kernel.config import PROJECT_ROOT
 
-SCOPE = ("shared_kernel", "domains/llm")
+SCOPE = (
+    "shared_kernel",
+    "domains/llm",
+    "domains/cases",  # backlog #917
+    "domains/news",
+    "domains/market",
+)
 
 
 def _mypy_table() -> dict:
     return tomllib.loads((PROJECT_ROOT / "pyproject.toml").read_text())["tool"]["mypy"]
 
 
-def test_the_scope_keeps_both_directories():
+def test_the_scope_keeps_every_directory():
     files = _mypy_table()["files"]
     for path in SCOPE:
         assert path in files, f"{path} left the mypy scope"
@@ -45,12 +51,36 @@ def test_no_other_config_file_overrides_pyproject():
 
 # The only keys [tool.mypy] may hold. A deny-list missed `strict_optional = false` (PR #916
 # gatekeeper): any new key, even one that makes the check stricter, is added here on purpose.
-ALLOWED_KEYS = {"files", "python_version", "plugins", "check_untyped_defs", "follow_imports"}
+ALLOWED_KEYS = {
+    "files",
+    "python_version",
+    "plugins",
+    "check_untyped_defs",
+    "follow_imports",
+    "overrides",
+}
+
+# Third-party libraries with no types of their own, read as Any (backlog #917). Never a module of
+# this repository, and never any option but ignore_missing_imports.
+UNTYPED_THIRD_PARTY = {"pandas", "pandas.*", "yfinance", "yfinance.*"}
 
 
 def test_the_table_holds_only_the_allowed_keys():
     extra = set(_mypy_table()) - ALLOWED_KEYS
     assert not extra, f"[tool.mypy] sets {sorted(extra)}; add a stricter flag to ALLOWED_KEYS"
+
+
+def test_overrides_only_let_untyped_third_party_libraries_be_any():
+    for override in _mypy_table().get("overrides", []):
+        assert set(override) == {"module", "ignore_missing_imports"}, f"override sets {override}"
+        assert override["ignore_missing_imports"] is True
+        modules = override["module"]
+        modules = [modules] if isinstance(modules, str) else modules
+        extra = set(modules) - UNTYPED_THIRD_PARTY
+        assert not extra, f"override covers {sorted(extra)}; only untyped third-party libraries"
+        for module in modules:
+            top = module.split(".")[0]
+            assert not (PROJECT_ROOT / top).exists(), f"{module} is this repository's code"
 
 
 def test_nothing_is_ignored():

@@ -24,8 +24,20 @@ select = ["E", "F", "W", "I", "B", "UP"]
 # sqlite3.Row, pandas and numpy stay Any. Widen the scope one domain at a time, never narrow it
 # (tests/shared_kernel/test_type_check.py pins this table).
 [tool.mypy]
-files = ["shared_kernel", "domains/llm"]
+files = [
+    "shared_kernel",
+    "domains/llm",
+    "domains/cases",
+    "domains/news",
+    "domains/market",
+]
 python_version = "3.11"
 plugins = ["pydantic.mypy"]
 check_untyped_defs = true
 follow_imports = "silent"
+
+# Third-party libraries with no types of their own stay Any (the #905 condition: no stub hunt).
+# Only these may be listed, and only with this one option (tests/shared_kernel/test_type_check.py).
+[[tool.mypy.overrides]]
+module = ["pandas", "pandas.*", "yfinance", "yfinance.*"]
+ignore_missing_imports = true

@@ -129,7 +129,7 @@ def items_as_of(
                 datetime.fromisoformat(r["seen_at"]), r["title"], r["tone"],
                 specific_themes(json.loads(r["themes_json"])),
             )  # fmt: skip
-    items = earliest.values()
+    items: list[Item] = list(earliest.values())
     if rule is not None:
         items = [
             i for i in items
