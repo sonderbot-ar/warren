@@ -51,7 +51,8 @@ def _quoted(values: list[ast.expr], i: int) -> bool:
     ends with a quote, the text after it starts with the same quote, and a SQL lexer reading the
     text before it (earlier placeholders as one letter) ends inside a string (`'`) or a quoted
     identifier (`"`), so another quote kind or a comment can't fake an open quote (backlog #912).
-    `!r`, `!s`, `!a` and a format spec are refused: repr adds quotes of its own."""
+    `!r`, `!s`, `!a` and a format spec are refused: repr adds quotes of its own. This reads the
+    query's shape only: a value that holds its own quote still escapes, as it did before #912."""
     placeholder = values[i]
     if (
         not isinstance(placeholder, ast.FormattedValue)
