@@ -43,17 +43,17 @@ def test_no_other_config_file_overrides_pyproject():
         assert not re.search(r"^\s*\[mypy", setup_cfg.read_text(), re.M), "setup.cfg sets mypy"
 
 
+# The only keys [tool.mypy] may hold. A deny-list missed `strict_optional = false` (PR #916
+# gatekeeper): any new key, even one that makes the check stricter, is added here on purpose.
+ALLOWED_KEYS = {"files", "python_version", "plugins", "check_untyped_defs", "follow_imports"}
+
+
+def test_the_table_holds_only_the_allowed_keys():
+    extra = set(_mypy_table()) - ALLOWED_KEYS
+    assert not extra, f"[tool.mypy] sets {sorted(extra)}; add a stricter flag to ALLOWED_KEYS"
+
+
 def test_nothing_is_ignored():
-    table = _mypy_table()
-    for key in (
-        "ignore_errors",
-        "disable_error_code",
-        "overrides",
-        "exclude",
-        "ignore_missing_imports",
-        "allow_untyped_calls",
-    ):
-        assert key not in table, f"[tool.mypy] sets {key}"
     for path in SCOPE:
         for source in sorted((PROJECT_ROOT / path).rglob("*.py")):
             text = source.read_text()
@@ -82,7 +82,7 @@ def test_the_workflow_runs_mypy_after_ruff_and_before_pytest():
 
 def test_no_step_of_the_workflow_may_fail_or_be_skipped():
     # a failing step must fail the job: no continue-on-error anywhere, and the mypy step runs
-    # unconditionally (no `if:` among its keys) (PR #916 gatekeeper)
+    # with no key besides `run` (no `if:`, `shell:` or `env:`) (PR #916 gatekeeper)
     lines = _workflow()
     assert not any("continue-on-error" in line for line in lines)
     start = next(i for i, line in enumerate(lines) if line.strip() == "- run: mypy")
@@ -90,4 +90,4 @@ def test_no_step_of_the_workflow_may_fail_or_be_skipped():
     for line in lines[start + 1 :]:
         if line.strip() and len(line) - len(line.lstrip()) <= indent:
             break
-        assert not line.strip().startswith("if:"), "the mypy step runs only on a condition"
+        assert line.strip().startswith("#"), f"the mypy step sets {line.strip()!r}"
