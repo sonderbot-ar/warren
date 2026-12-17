@@ -36,6 +36,7 @@ from domains.evaluation.harness import (
 from domains.llm import propose, review
 from domains.news.matching import AliasError, headline_rules, load_aliases
 from shared_kernel.calendar import case_today, last_ended_day
+from shared_kernel.database import one_row
 
 LLM_VARIANTS = {"named": "llm_named", "masked": "llm_masked"}
 MONEY = 0.005  # forecasts and bands, in currency units: to the cent
@@ -311,7 +312,9 @@ def reproduce_batch(
     must have the hash the batch recorded."""
     notes = batch_notes(conn, batch_id)
     then = conn.execute("SELECT code_version FROM eval_batches WHERE batch_id = ?", (batch_id,))
-    out = BatchReproduction(batch_id, then.fetchone()["code_version"], code_version())
+    out = BatchReproduction(
+        batch_id, one_row(then, f"batch {batch_id}")["code_version"], code_version()
+    )
     if notes["guidance_sha256"] != guidance_sha256:
         out.mismatches.append(
             f"guidance file hash {guidance_sha256}, batch ran {notes['guidance_sha256']}"

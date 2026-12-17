@@ -78,3 +78,11 @@ def test_a_review_records_when_it_was_made(company):
     review.review_set(company, set_id, auto=True, now=lambda: when)
     times = {r[0] for r in company.execute("SELECT reviewed_at FROM shock_proposals")}
     assert times == {"2026-11-01T20:00:00Z"}
+
+
+def test_an_unknown_set_is_named(company):
+    # backlog #907: a set id with no row is a named lookup error, not a bare TypeError
+    from shared_kernel.database import MissingRow
+
+    with pytest.raises(MissingRow, match="^no proposal set 999$"):
+        review.review_set(company, 999, auto=True)

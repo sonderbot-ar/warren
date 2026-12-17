@@ -50,6 +50,7 @@ from domains.news.matching import (
 from domains.orchestration.state import PipelineState, SimSummary
 from domains.orchestration.telemetry import batch_id
 from shared_kernel.calendar import case_today, known_by
+from shared_kernel.database import one_row
 
 NEWS_DAYS = 7  # the case window: the 7 New York days ending on the as-of date (M5)
 
@@ -513,7 +514,7 @@ def simulate(state: PipelineState, deps: Deps) -> dict:
             out[variant] = None
             continue
         sized_on = conn.execute("SELECT run_id FROM proposal_sets WHERE set_id = ?", (set_id,))
-        sized_on = sized_on.fetchone()["run_id"]
+        sized_on = one_row(sized_on, f"proposal set {set_id}")["run_id"]
         if sized_on != state.run_id:
             raise PipelineError(
                 f"proposal set {set_id} was sized on {sized_on}, not on this pipeline's "

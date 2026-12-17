@@ -18,6 +18,7 @@ from domains.orchestration import text
 from domains.orchestration.state import PipelineState
 from domains.orchestration.telemetry import Emitter
 from shared_kernel.calendar import known_by
+from shared_kernel.database import one_row
 
 HEADLINES_PER_EVENT = 5
 
@@ -77,8 +78,9 @@ def render(conn: sqlite3.Connection, state: PipelineState) -> str:
     sims = {v: s for v, s in state.sim.items() if s is not None}
     currency = None
     if sims:
-        currency = conn.execute("SELECT currency FROM simulations WHERE sim_id = ?",
-                                (next(iter(sims.values())).sim_id,)).fetchone()[0]  # fmt: skip
+        first = next(iter(sims.values())).sim_id
+        currency = one_row(conn.execute("SELECT currency FROM simulations WHERE sim_id = ?",
+                                        (first,)), f"simulation {first}")[0]  # fmt: skip
     lines = [
         f"# {state.company} ({state.ticker}) as of {state.as_of.isoformat()}",
         "",
@@ -113,7 +115,7 @@ def render(conn: sqlite3.Connection, state: PipelineState) -> str:
         lines.append(f"- {v}: " + text.NO_SHOCK_LINE.format(why=text.NO_SHOCK[why]))
     for v, s in sims.items():
         notes = conn.execute("SELECT notes FROM simulations WHERE sim_id = ?", (s.sim_id,))
-        stored = [n for n in (notes.fetchone()[0] or "").split("\n") if n]
+        stored = [n for n in (one_row(notes, f"simulation {s.sim_id}")[0] or "").split("\n") if n]
         warnings = [n for n in stored if n not in (BAND_NOTE, RATES_CLEAN)]
         warnings = ([] if skews.get(v) is None else [skews[v]]) + warnings
         lines += [f"- {v} simulation warning: {w}" for w in warnings]

@@ -16,6 +16,23 @@ MIGRATION_PATTERN = re.compile(r"^(\d{4})_[a-z0-9_]+\.sql$")
 FOREIGN_KEYS_OFF = "-- foreign_keys: off"
 
 
+class MissingRow(LookupError):
+    """A query that must find a row found none; the message names the row (backlog #907)."""
+
+
+def one_row(cursor: sqlite3.Cursor, what: str) -> sqlite3.Row:
+    """The one row an executed query must find, or `MissingRow("no <what>")`.
+
+    `what` names the table and key, e.g. `"proposal set 12"`, so a missing row is named instead of
+    surfacing as `TypeError: 'NoneType' object is not subscriptable`. A NULL column in a row that
+    exists is returned as is. `tests/shared_kernel/test_fetchone_guard.py` refuses a keyed
+    `fetchone()[...]` that skips this."""
+    row = cursor.fetchone()
+    if row is None:
+        raise MissingRow(f"no {what}")
+    return row
+
+
 @contextmanager
 def get_db_connection(db_path: Path | None = None) -> Generator[sqlite3.Connection, None, None]:
     """Atomic context manager that ensures a connection is SAFELY closed even if an agent crashes.

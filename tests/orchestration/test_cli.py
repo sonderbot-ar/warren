@@ -50,7 +50,18 @@ def test_reproduce_passes_and_fails_after_a_stored_output_changes(wired, capsys)
     wired.conn.execute("UPDATE simulation_outputs SET p50 = p50 + 1 WHERE name = 'revenue'")
     wired.conn.commit()
     assert cli.main(["reproduce", "--pipeline-id", "TST_2020-06-30_p1"]) == 1
-    assert "MISMATCH" in capsys.readouterr().out
+    out = capsys.readouterr().out
+    assert "MISMATCH" in out and "revenue" in out and "p50: stored" in out  # says why (#93)
+
+
+def test_reproduce_names_a_rate_check_line_that_changed(wired, capsys):
+    # backlog #93: a stored rate-check line that today's code would not write fails the check
+    assert cli.main(ARGS) == 0
+    wired.conn.execute("UPDATE simulations SET notes = notes || char(10) || 'edited line'")
+    wired.conn.commit()
+    capsys.readouterr()
+    assert cli.main(["reproduce", "--pipeline-id", "TST_2020-06-30_p1"]) == 1
+    assert "rate check stored: edited line" in capsys.readouterr().out
 
 
 def test_reproduce_names_misses_that_changed_after_the_report(wired, capsys):
@@ -143,3 +154,18 @@ def test_run_grid_passes_the_version_to_cases_that_start_fresh(wired, monkeypatc
     with pytest.raises(SystemExit):
         cli.main(["run-grid", "--max-usd", "1", "--headline-rule", "1"])
     assert seen == {"start": 1}
+
+
+def test_reproduce_names_a_proposal_set_no_longer_stored(wired):
+    # backlog #907: a state naming a set that is gone fails naming it, not with a TypeError
+    from shared_kernel.database import MissingRow
+
+    assert cli.main(ARGS) == 0
+    conn = wired.conn
+    conn.commit()
+    conn.execute("PRAGMA foreign_keys = OFF")  # only a hand edit can remove a referenced set
+    conn.execute("DELETE FROM proposal_sets")
+    conn.commit()
+    conn.execute("PRAGMA foreign_keys = ON")
+    with pytest.raises(MissingRow, match=r"^no proposal set \d+$"):
+        cli.main(["reproduce", "--pipeline-id", "TST_2020-06-30_p1"])
