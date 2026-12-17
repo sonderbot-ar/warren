@@ -13,11 +13,13 @@ import re
 import sqlite3
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Generic, TypeVar
 
 from pydantic import BaseModel, ValidationError
 
 from domains.llm.client import LLMClient, LLMError
 from shared_kernel.config import node_model
+from shared_kernel.database import inserted_id
 
 PROMPTS_DIR = Path(__file__).parent / "prompts"
 ATTEMPTS = 3
@@ -72,9 +74,12 @@ def tokens_used(conn: sqlite3.Connection, batch_id: str) -> int:
     return row[0]
 
 
+M = TypeVar("M", bound=BaseModel)
+
+
 @dataclass(frozen=True)
-class Result:
-    value: BaseModel
+class Result(Generic[M]):  # noqa: UP046 (Python 3.11 has no `class Result[M]` syntax)
+    value: M
     call_id: int
     model: str
 
@@ -91,7 +96,7 @@ def _record(conn, batch_id, node, model, prompt, ref, attempt, inputs, reply, st
          reply.latency_ms if reply else 0),
     )  # fmt: skip
     conn.commit()
-    return cur.lastrowid
+    return inserted_id(cur, f"call record of {node} {ref}")
 
 
 def with_choices(schema: dict, choices: dict[str, list[str]]) -> dict:
@@ -110,13 +115,13 @@ def structured_call(
     node: str,
     prompt: Prompt,
     slots: dict[str, str],
-    model_cls: type[BaseModel],
+    model_cls: type[M],
     ref: str,
     batch_id: str,
     budget: int = DEFAULT_BUDGET,
     check=None,
     choices: dict[str, list[str]] | None = None,
-) -> Result:
+) -> Result[M]:
     """Ask, validate (with `check(value)` for rules a schema can't hold), retry, log every try.
 
     `choices` names the allowed values of a top-level string field that is data, not code (the

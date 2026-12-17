@@ -90,7 +90,8 @@ class _Chain(io.RawIOBase):
     """The parts read back to back as one stream, for `tarfile`'s streaming mode."""
 
     def __init__(self, paths: list[Path]):
-        self._paths, self._f = list(paths), None
+        self._paths = list(paths)
+        self._f: io.BufferedReader | None = None
 
     def readable(self) -> bool:
         return True

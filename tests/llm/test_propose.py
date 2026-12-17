@@ -262,3 +262,25 @@ def test_a_second_event_run_of_the_case_is_not_read_with_the_first(company):
     assert [r["event_id"] for r in latest] == ["ev1b"]  # the case's latest run only
     first = propose.case_events(company, CASE, "named", "claude-haiku-5-5", EXTRACT_SHA, "run1")
     assert [r["event_id"] for r in first] == ["ev1"]
+
+
+@pytest.mark.parametrize(
+    ("year", "period"), [(2020, "H1"), (2020, "M9"), (2020, None), (None, "Q1")]
+)
+def test_a_revenue_fact_with_no_quarter_stops_the_history_named(company, monkeypatch, year, period):
+    # backlog #905: before, H1 or M9 silently read as quarter 1 or 9 and None[1] was a bare
+    # TypeError; the error must reach the caller, not turn into a gap that shortens the history
+    run_id = run_baseline(company, "TST", AS_OF, choices=CHOICES, today=AS_OF)
+    cik = company.execute("SELECT cik FROM companies WHERE ticker = 'TST'").fetchone()["cik"]
+    real = propose.get_facts
+
+    def with_bad_fact(*args, **kwargs):
+        facts = real(*args, **kwargs)
+        bad = next(f for f in facts if f.canonical_name == "revenue").model_copy(
+            update={"fiscal_year": year, "fiscal_period": period}
+        )
+        return [*facts, bad]
+
+    monkeypatch.setattr(propose, "get_facts", with_bad_fact)
+    with pytest.raises(ValueError, match=r"revenue fact has no fiscal quarter"):
+        propose.driver_history(company, cik, AS_OF, run_id)
