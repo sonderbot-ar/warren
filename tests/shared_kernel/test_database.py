@@ -7,6 +7,7 @@ from shared_kernel.database import (
     apply_migrations,
     current_schema_version,
     get_db_connection,
+    inserted_id,
     list_migrations,
     one_row,
 )
@@ -134,3 +135,18 @@ def test_one_row_names_a_missing_row(db_path):
 
 def test_missing_row_is_a_lookup_error():
     assert issubclass(MissingRow, LookupError)
+
+
+def test_inserted_id_returns_the_new_rowid(db_path):
+    with get_db_connection(db_path) as conn:
+        conn.execute("CREATE TABLE t (k TEXT)")
+        conn.execute("INSERT INTO t VALUES ('a')")
+        assert inserted_id(conn.execute("INSERT INTO t VALUES ('b')"), "t b") == 2
+
+
+def test_inserted_id_names_a_cursor_that_inserted_nothing():
+    class NoRow:  # a cursor whose lastrowid is None, as typeshed allows (backlog #905)
+        lastrowid = None
+
+    with pytest.raises(MissingRow, match=r"^no t c$"):
+        inserted_id(NoRow(), "t c")  # type: ignore[arg-type]

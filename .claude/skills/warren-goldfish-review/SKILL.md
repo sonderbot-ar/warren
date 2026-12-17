@@ -29,7 +29,7 @@ Goldfish reviewers start with no memory of how the change was designed, so they 
 - **Professor** (strongest model): is the method defensible in the literature (name the source)? Is the output explainable to a finance student? Flag scope creep. The student-facing environment is out of Phase 1, so ideas for it are IDEAS, never blockers, except on a front-end item (F<n>, Decision 13), where the student app is the item itself.
 - **Student reviewer** (front-end items only, Decision 13): reads the brief or screen as a finance student in Latin America; see `.claude/agents/student-reviewer.md`.
 - **Design critic** (front-end items only, Decision 13): judges mockups and screens for clarity, polish, consistency and accessibility with screenshots; see `.claude/agents/design-critic.md`.
-- **Gatekeeper** (strongest model): run `python -m pytest -q`, `ruff check .` and `ruff format --check .`. Check that migrations are safe on an existing database, that the point-in-time rule holds, and that docs match the code (build plan status, decision log). End with **GO** or **NO-GO**.
+- **Gatekeeper** (strongest model): run `python -m pytest -q`, `ruff check .`, `ruff format --check .` and `mypy`. Check that migrations are safe on an existing database, that the point-in-time rule holds, and that docs match the code (build plan status, decision log). End with **GO** or **NO-GO**.
 
 ## After the review
 

@@ -59,6 +59,11 @@ def _store(conn: sqlite3.Connection, row: sqlite3.Row, run_id: str, shock: Shock
     )
 
 
+def _approve(row: sqlite3.Row, shock: Shock) -> Decision:
+    """The `ask` of an auto review: approve every proposal as proposed."""
+    return "approve", None
+
+
 def review_set(
     conn: sqlite3.Connection,
     set_id: int,
@@ -68,7 +73,9 @@ def review_set(
     now: Callable[[], datetime] = lambda: datetime.now(UTC),
 ) -> dict[str, int]:
     """Review every unreviewed proposal of a set; counts by the status given."""
-    if not auto and ask is None:
+    if auto:
+        ask = _approve
+    elif ask is None:
         raise ValueError("a manual review needs a way to ask")
     run_id = conn.execute("SELECT run_id FROM proposal_sets WHERE set_id = ?", (set_id,))
     run_id = one_row(run_id, f"proposal set {set_id}")["run_id"]
@@ -80,14 +87,17 @@ def review_set(
     ).fetchall()
     for row in rows:
         proposed = _shock(row, "llm_proposed", rationale(row))
-        action, detail = ("approve", None) if auto else ask(row, proposed)
+        action, detail = ask(row, proposed)
         with conn:
             if action == "approve":
                 status = "auto_approved" if auto else "approved"
                 _store(conn, row, run_id, proposed)
                 note = None
             elif action == "edit":
-                changes = {k: v for k, v in (detail or {}).items() if k in EDITABLE}
+                given = detail or {}
+                if not isinstance(given, dict):
+                    raise ValueError(f"an edit's detail is the changes, not {detail!r}")
+                changes = {k: v for k, v in given.items() if k in EDITABLE}
                 if not changes:
                     raise ValueError(f"an edit changes one of {', '.join(EDITABLE)}")
                 edited = _shock(row, "user", f"edited by {reviewer}: {rationale(row)}", **changes)

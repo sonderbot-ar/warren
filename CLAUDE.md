@@ -47,7 +47,7 @@ Work on other tracks continues while a card waits.
 - LLMs never produce financial numbers. They propose structured assumptions; deterministic, tested code (`financial_math.py`) computes every number.
 - Every data query that feeds an analysis is point-in-time (`as_of`), so nothing uses information that was not public yet.
 - Everything stays in this repository. Create as many branches as needed: `m<n>-<short-name>` for milestones, `backlog-<issue>-<short-name>` for backlog items.
-- **Never merge with a failing check.** CI (`.github/workflows/tests.yml`: ruff and pytest) must pass. Never skip, disable or weaken a test to get green.
+- **Never merge with a failing check.** CI (`.github/workflows/tests.yml`: ruff, mypy and pytest) must pass. mypy reads the scope in `pyproject.toml` `[tool.mypy]`, which only grows (backlog #905). Never skip, disable or weaken a test to get green.
 - A bad merge is undone with a revert PR, never by rewriting history.
 - The invariants are tests: runs reproduce to the cent from stored assumptions, no data after `as_of`, property tests on `financial_math.py`. A change that needs to relax one is a decision for the owner.
 

@@ -86,3 +86,20 @@ def test_an_unknown_set_is_named(company):
 
     with pytest.raises(MissingRow, match="^no proposal set 999$"):
         review.review_set(company, 999, auto=True)
+
+
+def test_an_edit_whose_detail_is_not_a_dict_is_refused(company):
+    # backlog #905: an empty detail reads as no change; any other non-dict is refused by name
+    # (before, a non-empty string raised a bare AttributeError)
+    set_id, _ = run(company, FakeClient([THREE]), "high")
+    with pytest.raises(ValueError, match="an edit changes"):
+        review.review_set(company, set_id, ask=lambda row, shock: ("edit", ""))
+    with pytest.raises(ValueError, match="an edit's detail is the changes, not 'lower'"):
+        review.review_set(company, set_id, ask=lambda row, shock: ("edit", "lower"))
+    assert statuses(company) == ["proposed"] * 3  # each refusal rolled back
+
+
+def test_a_manual_review_without_a_way_to_ask_is_refused(company):
+    set_id, _ = run(company, FakeClient([THREE]), "high")
+    with pytest.raises(ValueError, match="a manual review needs a way to ask"):
+        review.review_set(company, set_id)

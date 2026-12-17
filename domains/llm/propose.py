@@ -21,6 +21,7 @@ from domains.analysis import dcf
 from domains.analysis.actuals import ITEMS, ebit_alternative, first_reported
 from domains.analysis.runs import load_assumptions
 from domains.fundamentals.facts import get_facts
+from domains.fundamentals.schemas import Fact
 from domains.llm import calls, scales
 from domains.llm.client import LLMClient
 from domains.llm.extract import PROMPT as EXTRACT_PROMPT
@@ -29,6 +30,7 @@ from domains.llm.taxonomy import NOT_ABOUT
 from domains.news.matching import AliasSet
 from domains.news.store import iso
 from shared_kernel.calendar import CASE_TZ, known_by
+from shared_kernel.database import inserted_id
 
 NODE = "propose_shocks"
 PROMPT = "propose_shocks"
@@ -105,7 +107,7 @@ class History:
 
 
 def _contiguous_tail(keys: list[tuple[int, int]]) -> list[tuple[int, int]]:
-    out = []
+    out: list[tuple[int, int]] = []
     for key in sorted(keys, reverse=True):
         if out:
             year, q = out[-1]
@@ -113,6 +115,20 @@ def _contiguous_tail(keys: list[tuple[int, int]]) -> list[tuple[int, int]]:
                 break
         out.append(key)
     return out[::-1]
+
+
+def _quarter(f: Fact) -> tuple[int, int]:
+    """(fiscal year, quarter) of a quarterly fact; a `ValueError` naming the fact otherwise.
+
+    Quarterly facts carry Q1 to Q4 and a year (`facts._quarterly`). Before backlog #905 a year of
+    None went through, an `H1` or `M9` label silently read as quarter 1 or 9 and a missing label
+    raised a bare `TypeError`; each now stops the history with the fact named."""
+    if f.fiscal_year is None or f.fiscal_period not in ("Q1", "Q2", "Q3", "Q4"):
+        raise ValueError(
+            f"{f.canonical_name} fact has no fiscal quarter: year {f.fiscal_year}, "
+            f"period {f.fiscal_period!r} (filed {f.filed_at})"
+        )
+    return f.fiscal_year, int(f.fiscal_period[1])
 
 
 def driver_history(conn: sqlite3.Connection, cik: str, as_of: date, run_id: str) -> History:
@@ -128,11 +144,13 @@ def driver_history(conn: sqlite3.Connection, cik: str, as_of: date, run_id: str)
         warnings.simplefilter("ignore")
         facts = get_facts(conn, cik, [*ITEMS, "capex"], as_of, mode="first_reported",
                           frequency="quarterly")  # fmt: skip
-    by_key = {(f.canonical_name, f.fiscal_year, f.fiscal_period): f for f in facts}
-    quarters = _contiguous_tail([(f.fiscal_year, int(f.fiscal_period[1]))
-                                 for f in facts if f.canonical_name == "revenue"])  # fmt: skip
+    by_key: dict[tuple, Fact] = {(f.canonical_name, f.fiscal_year, f.fiscal_period): f
+                                 for f in facts}  # fmt: skip
+    quarters = _contiguous_tail([_quarter(f) for f in facts if f.canonical_name == "revenue"])
     quarters = quarters[-HISTORY_QUARTERS:]
-    revenue, margin, capex = [], [], []
+    revenue: list[float] = []
+    margin: list[float] = []
+    capex: list[float] = []
     last = None
     for year, q in quarters:
         try:
@@ -331,16 +349,17 @@ def propose_case(
             key,
         )  # fmt: skip
         conn.commit()
-        return cur.lastrowid
+        return inserted_id(cur, f"proposal set of case {case_id}")
     value: ShockProposalSet = result.value
     by_id = {e.id: e for e in events}
     with conn:
-        set_id = conn.execute(
+        cur = conn.execute(
             "INSERT INTO proposal_sets (case_id, event_run_id, variant, model, prompt_sha256, "
             "inputs_sha256, run_id, scales_sha256, call_id, status, no_impact, reason) "
             "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'ok', ?, ?)",
             (*key, result.call_id, int(value.no_material_impact), value.reason),
-        ).lastrowid
+        )
+        set_id = inserted_id(cur, f"proposal set of case {case_id}")
         for p in value.proposals:
             s = scales.sigma(p.driver, series_for(history, p.driver), table)
             bounds = scales.Bounds(
