@@ -55,6 +55,9 @@ def test_the_table_holds_only_the_allowed_keys():
 
 def test_nothing_is_ignored():
     for path in SCOPE:
+        # a .pyi stub beside a module replaces it for mypy, hiding its errors (PR #916 gatekeeper)
+        stubs = sorted((PROJECT_ROOT / path).rglob("*.pyi"))
+        assert not stubs, f"{stubs[0].relative_to(PROJECT_ROOT)} hides its module from mypy"
         for source in sorted((PROJECT_ROOT / path).rglob("*.py")):
             text = source.read_text()
             name = source.relative_to(PROJECT_ROOT)
