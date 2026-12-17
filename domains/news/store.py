@@ -130,8 +130,9 @@ def ingest_file(
         failed = "missing"
     except requests.RequestException:
         failed = "fetch_error"
-    records, bad = [], 0
-    if not failed:
+    records: list[ArticleRecord] = []
+    bad = 0
+    if content is not None:  # set exactly when the download did not fail
         # checked before anything is cleared (backlog #876); a file that passes its MD5 but
         # won't unpack is recorded, so it no longer stops the window (backlog #879)
         try:

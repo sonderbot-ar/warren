@@ -19,9 +19,9 @@ import pandas as pd
 from domains.market.store import (
     MarketDataError,
     latest_fetch,
+    loaded_fetch,
     record_fetch,
     require_coverage,
-    selected_fetch,
     utc_now,
     year_end_values,
 )
@@ -111,13 +111,7 @@ def split_factor(conn: sqlite3.Connection, ticker: str, after: date, through: da
     A share count dated `after` times this factor is on the basis of `through` (e.g. ×4 across
     AAPL's 2020-08-31 split).
     """
-    fetch = selected_fetch(conn, "yahoo", ticker)
-    if fetch is None:
-        raise MarketDataError(
-            f"No yahoo data for {ticker}: load it first",
-            code="market_data_not_loaded",
-            params={"source": "yahoo", "symbol": ticker},
-        )
+    fetch = loaded_fetch(conn, "yahoo", ticker)
     factor = 1.0
     for (ratio,) in conn.execute(
         "SELECT split_ratio FROM prices WHERE ticker = ? AND fetch_id = ? "
