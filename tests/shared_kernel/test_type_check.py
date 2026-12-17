@@ -29,17 +29,38 @@ def test_the_plugin_and_untyped_bodies_stay_on():
     assert "pydantic.mypy" in table["plugins"]
     assert table["check_untyped_defs"] is True
     assert table["python_version"] == "3.11"
+    # "skip" would turn every type imported from outside the scope into Any (PR #916 gatekeeper)
+    assert table["follow_imports"] == "silent"
+
+
+def test_no_other_config_file_overrides_pyproject():
+    # mypy reads mypy.ini, .mypy.ini and setup.cfg before pyproject.toml, and uses the first it
+    # finds, so any of them would silently replace the [tool.mypy] table (PR #916 gatekeeper)
+    for name in ("mypy.ini", ".mypy.ini"):
+        assert not (PROJECT_ROOT / name).exists(), f"{name} would override [tool.mypy]"
+    setup_cfg = PROJECT_ROOT / "setup.cfg"
+    if setup_cfg.exists():
+        assert not re.search(r"^\s*\[mypy", setup_cfg.read_text(), re.M), "setup.cfg sets mypy"
 
 
 def test_nothing_is_ignored():
     table = _mypy_table()
-    for key in ("ignore_errors", "disable_error_code", "overrides", "exclude"):
+    for key in (
+        "ignore_errors",
+        "disable_error_code",
+        "overrides",
+        "exclude",
+        "ignore_missing_imports",
+        "allow_untyped_calls",
+    ):
         assert key not in table, f"[tool.mypy] sets {key}"
     for path in SCOPE:
         for source in sorted((PROJECT_ROOT / path).rglob("*.py")):
             text = source.read_text()
-            assert "type: ignore" not in text, f"{source.relative_to(PROJECT_ROOT)} ignores a type"
-            assert "mypy:" not in text, f"{source.relative_to(PROJECT_ROOT)} sets a mypy option"
+            name = source.relative_to(PROJECT_ROOT)
+            assert not re.search(r"#\s*type\s*:\s*ignore", text), f"{name} ignores a type"
+            assert not re.search(r"#\s*mypy\s*:", text), f"{name} sets a mypy option"
+            assert "no_type_check" not in text, f"{name} turns the check off for a function"
 
 
 def test_mypy_is_pinned():
@@ -47,13 +68,26 @@ def test_mypy_is_pinned():
     assert re.search(r"^mypy==\d+\.\d+\.\d+$", pins, re.M)
 
 
+def _workflow() -> list[str]:
+    return (PROJECT_ROOT / ".github/workflows/tests.yml").read_text().splitlines()
+
+
 def test_the_workflow_runs_mypy_after_ruff_and_before_pytest():
-    steps = [
-        line.strip()
-        for line in (PROJECT_ROOT / ".github/workflows/tests.yml").read_text().splitlines()
-        if line.strip().startswith("- run:")
-    ]
+    steps = [line.strip() for line in _workflow() if line.strip().startswith("- run:")]
     assert "- run: mypy" in steps, "CI no longer runs mypy with the pyproject scope"
     mypy = steps.index("- run: mypy")
     assert steps.index("- run: ruff format --check .") < mypy
     assert mypy < next(i for i, s in enumerate(steps) if "pytest" in s)
+
+
+def test_no_step_of_the_workflow_may_fail_or_be_skipped():
+    # a failing step must fail the job: no continue-on-error anywhere, and the mypy step runs
+    # unconditionally (no `if:` among its keys) (PR #916 gatekeeper)
+    lines = _workflow()
+    assert not any("continue-on-error" in line for line in lines)
+    start = next(i for i, line in enumerate(lines) if line.strip() == "- run: mypy")
+    indent = len(lines[start]) - len(lines[start].lstrip())
+    for line in lines[start + 1 :]:
+        if line.strip() and len(line) - len(line.lstrip()) <= indent:
+            break
+        assert not line.strip().startswith("if:"), "the mypy step runs only on a condition"
