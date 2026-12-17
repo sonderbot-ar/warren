@@ -1,6 +1,6 @@
 # Backlog #917: the type check widens to cases, news and market
 
-Status: in review (dec.17.2026), PR #919; gatekeeper GO with no blocking items (its non-blocking notes 1, 2 and 4 fixed in the PR). Branch `backlog-917-mypy-widen`. Follow-up to #905 (v0.10.157, PR #916; design in `docs/designs/backlog-905-type-check.md`).
+Status: merged (dec.17.2026) as v0.10.158, PR #919, merge `e7ef055`; gatekeeper GO with no blocking items (its non-blocking notes 1, 2 and 4 fixed in the PR; note 3, a typo'd `pandas.*` submodule, is the known cost in Step 1.2). Branch `backlog-917-mypy-widen`. Follow-up to #905 (v0.10.157, PR #916; design in `docs/designs/backlog-905-type-check.md`).
 
 ## Problem
 
