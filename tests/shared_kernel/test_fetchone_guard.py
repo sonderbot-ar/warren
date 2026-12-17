@@ -48,16 +48,58 @@ def _sql_parts(node: ast.expr) -> tuple[str, list[str], bool] | None:
 
 def _quoted(values: list[ast.expr], i: int) -> bool:
     """Whether placeholder i sits alone inside an open SQL quote (backlog #909): the text before it
-    ends with a quote that is open (an odd count of that quote so far; SQL's escaped `''` counts
-    two, so it keeps the count even) and the text after it starts with the same quote."""
+    ends with a quote, the text after it starts with the same quote, and a SQL lexer reading the
+    text before it (earlier placeholders as one letter) ends inside a string (`'`) or a quoted
+    identifier (`"`), so another quote kind or a comment can't fake an open quote (backlog #912).
+    `!r`, `!s`, `!a` and a format spec are refused: repr adds quotes of its own."""
+    placeholder = values[i]
+    if (
+        not isinstance(placeholder, ast.FormattedValue)
+        or placeholder.conversion != -1
+        or placeholder.format_spec is not None
+    ):
+        return False
     before, after = values[i - 1] if i else None, values[i + 1] if i + 1 < len(values) else None
     if not (isinstance(before, ast.Constant) and isinstance(after, ast.Constant)):
         return False  # at an edge, or next to another placeholder
     quote = before.value[-1:]
     if quote not in ("'", '"') or not after.value.startswith(quote):
         return False
-    text = "".join(v.value for v in values[:i] if isinstance(v, ast.Constant))
-    return text.count(quote) % 2 == 1
+    text = "".join(v.value if isinstance(v, ast.Constant) else "x" for v in values[:i])
+    return _sql_state(text) == quote
+
+
+# where SQLite's tokenizer is: "code", a quote it is inside ("'", '"', "[", "`"), or a comment
+_CLOSE = {"'": "'", '"': '"', "`": "`", "[": "]"}
+
+
+def _sql_state(text: str) -> str:
+    """Where the end of `text` sits for SQLite's tokenizer (backlog #912): "code"; inside a string
+    `'`, an identifier `"`, `[` or a backtick; or in a comment "--" or "/*". A doubled closing
+    quote inside its own quote is an escape (`[...]` has none); a quote at the very end of `text`
+    has no next character to pair with, so it closes. Block comments do not nest and an unclosed
+    one runs to the end."""
+    state, k = "code", 0
+    while k < len(text):
+        c, pair = text[k], text[k : k + 2]
+        if state == "code":
+            if c in _CLOSE:
+                state = c
+            elif pair in ("--", "/*"):
+                state, k = pair, k + 1
+        elif state == "--":
+            if c == "\n":
+                state = "code"
+        elif state == "/*":
+            if pair == "*/":
+                state, k = "code", k + 1
+        elif c == _CLOSE[state]:
+            if state != "[" and pair == c + c:
+                k += 1  # an escaped quote: the quote stays open
+            else:
+                state = "code"
+        k += 1
+    return state
 
 
 def always_one_row(sql: tuple[str, list[str], bool]) -> bool:
@@ -196,6 +238,20 @@ def test_no_new_keyed_fetchone_reads():
         'conn.execute("SELECT COUNT(*) FROM t").fetchall()[i]',
         'conn.execute("SELECT COUNT(*) FROM t").fetchmany(5)[0]',
         "cur.fetchall()[0]",
+        # backlog #912: another quote kind, a comment or repr fakes an open quote
+        """conn.execute(f'SELECT COUNT(*) FROM t """
+        """WHERE a = \\'"\\' AND b = "x"{g}"y"').fetchone()[0]""",
+        """conn.execute(f"SELECT COUNT(*) FROM t -- it's\\n WHERE b = 'x'{g}'y'").fetchone()[0]""",
+        """conn.execute(f"SELECT COUNT(*) FROM t /* ' */ WHERE b = 'x'{g}'y'").fetchone()[0]""",
+        """conn.execute(f"SELECT COUNT(*) FROM t -- '{g}'\\n").fetchone()[0]""",
+        """conn.execute(f"SELECT COUNT(*) FROM t /* '{g}'").fetchone()[0]""",
+        """conn.execute(f'SELECT COUNT(*) FROM t """
+        """WHERE "it\\'s" = \\'x\\'{g}\\'y\\'').fetchone()[0]""",
+        """conn.execute(f"SELECT COUNT(*) FROM [it's] WHERE b = 'x'{g}'y'").fetchone()[0]""",
+        """conn.execute(f"SELECT COUNT(*) FROM `it's` WHERE b = 'x'{g}'y'").fetchone()[0]""",
+        """conn.execute(f"SELECT COUNT(*) FROM t WHERE b = '{g!r}'").fetchone()[0]""",
+        """conn.execute(f"SELECT COUNT(*) FROM t WHERE b = '{g!s}'").fetchone()[0]""",
+        """conn.execute(f"SELECT COUNT(*) FROM t WHERE b = '{g:>5}'").fetchone()[0]""",
     ],
 )
 def test_guard_flags(line):
@@ -224,6 +280,15 @@ def test_guard_flags(line):
         'conn.execute("SELECT k FROM t").fetchmany(5)[:2]',
         'conn.execute("PRAGMA journal_mode").fetchone().__getitem__(0)',
         'conn.execute("PRAGMA journal_mode").fetchall()[0]',
+        # backlog #912
+        """conn.execute(f'SELECT COUNT(*) FROM t """
+        """WHERE a = \\'"\\' AND d = \\'{d}\\'').fetchone()[0]""",
+        """conn.execute(f"SELECT COUNT(*) FROM t -- it's\\n WHERE d = '{d}'").fetchone()[0]""",
+        """conn.execute(f'SELECT COUNT(*) /* \\' " */ FROM "{n}"').fetchone()[0]""",
+        """conn.execute(f"SELECT COUNT(*) FROM t WHERE a = 'a--b' AND d = '{d}'").fetchone()[0]""",
+        """conn.execute(f"SELECT COUNT(*) FROM t WHERE a = 'it''{d}'").fetchone()[0]""",
+        """conn.execute(f"SELECT COUNT(*) FROM [a--b] WHERE d = '{d}'").fetchone()[0]""",
+        """conn.execute(f"SELECT COUNT(*) FROM t WHERE a = '{a}' AND d = '{d}'").fetchone()[0]""",
     ],
 )
 def test_guard_passes(line):
@@ -233,3 +298,35 @@ def test_guard_passes(line):
 def test_guard_names_the_function():
     src = 'def f(conn):\n    return conn.execute("SELECT k FROM t").fetchone()[0]\n'
     assert keyed_reads(src, "x.py") == [(2, "f")]
+
+
+@pytest.mark.parametrize(
+    ("text", "state"),
+    [
+        ("", "code"),
+        ("SELECT 'a'", "code"),
+        ("SELECT 'a", "'"),
+        ("SELECT 'it''", "'"),  # an escaped quote at the end keeps the string open
+        ("SELECT 'it'''", "code"),
+        ("SELECT 'x'", "code"),  # a quote at the very end closes
+        ("SELECT 'a\"", "'"),  # the other quote kind means nothing inside a string
+        ('SELECT "a', '"'),
+        ('SELECT "it""', '"'),
+        ("SELECT \"it's\" = '", "'"),
+        ("SELECT [it's] = '", "'"),
+        ("SELECT [a]]", "code"),  # [...] has no escape: the first ] closes it
+        ("SELECT `it``s` = '", "'"),
+        ("SELECT `a", "`"),
+        ("SELECT 1 -- it's", "--"),
+        ("SELECT 1 --", "--"),
+        ("SELECT 1 -- x\n'", "'"),
+        ("SELECT 1 /* ' */ '", "'"),
+        ("SELECT 1 /* a /* b */ '", "'"),  # block comments do not nest
+        ("SELECT 1 /* open", "/*"),
+        ("SELECT 1 /*/ '", "/*"),  # /*/ opens and does not close
+        ("SELECT '*/' /* '", "/*"),
+        ("SELECT 'a--b' '", "'"),
+    ],
+)
+def test_sql_state(text, state):
+    assert _sql_state(text) == state
