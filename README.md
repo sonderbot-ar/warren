@@ -25,6 +25,7 @@ cp .env.example .env    # then fill in SEC_USER_AGENT
 pytest                  # run the tests
 ruff check .            # lint
 ruff format .           # format
+mypy                    # type check (scope in pyproject.toml, backlog #905)
 ```
 
 ## Fundamentals data (M1)

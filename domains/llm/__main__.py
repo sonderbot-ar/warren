@@ -67,8 +67,10 @@ def _cases(args) -> list[Case]:
     return cases
 
 
-def _variants(args) -> tuple[str, ...]:
-    return extract.VARIANTS if args.variant == "both" else (args.variant,)
+def _variants(args) -> tuple[extract.Variant, ...]:
+    if args.variant == "both":
+        return extract.VARIANTS
+    return tuple(v for v in extract.VARIANTS if v == args.variant)
 
 
 def _batch(command: str) -> str:
@@ -119,7 +121,7 @@ def _run_work(args, work) -> int:
                 print(f"Stopped: {e}. Run the same command again to continue.")
                 return 3
         return 0
-    client = DryRunClient()
+    dry = DryRunClient()
     with tempfile.TemporaryDirectory() as tmp:
         copy = Path(tmp) / "dry.db"
         if DB_PATH.exists():  # the backup API also copies what is still in the WAL file
@@ -127,10 +129,10 @@ def _run_work(args, work) -> int:
                 src.backup(dst)
         with get_db_connection(copy) as conn:
             apply_migrations(conn)
-            work(conn, client)
-    first = client.requests[:: calls.ATTEMPTS]  # each question is asked ATTEMPTS times
+            work(conn, dry)
+    first = dry.requests[:: calls.ATTEMPTS]  # each question is asked ATTEMPTS times
     by_model = Counter(m for m, _ in first)
-    tokens = Counter()
+    tokens: Counter[str] = Counter()
     for m, t in first:
         tokens[m] += t
     for model, n in sorted(by_model.items()):

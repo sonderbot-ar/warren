@@ -26,6 +26,7 @@ from domains.news.gdelt import window_bounds
 from domains.news.matching import AliasSet, HeadlineRule
 from domains.news.store import iso
 from shared_kernel.calendar import CASE_TZ
+from shared_kernel.database import inserted_id
 
 NODE = "extract_events"
 PROMPT = "extract_event"
@@ -36,8 +37,8 @@ MAX_EVENTS = 15  # per case, the largest by source count
 # this a 2022 case would read 2019 news (M6 Step 8, analyst review of the real run)
 WINDOW_DAYS = 7
 MAX_HEADLINES = 25  # per event
-VARIANTS = ("named", "masked")
 Variant = Literal["named", "masked"]
+VARIANTS: tuple[Variant, ...] = ("named", "masked")
 
 
 class HeadlineAbout(BaseModel):
@@ -96,7 +97,9 @@ def choose_events(events: list[dict], start: str) -> list[dict]:
 def choose_headlines(items: list[cluster.Item]) -> list[cluster.Item]:
     """Up to `MAX_HEADLINES`: one per source first, earliest first, then the earliest rest."""
     items = sorted(items, key=lambda i: (i.seen_at, i.article_id))
-    first, rest, seen = [], [], set()
+    first: list[cluster.Item] = []
+    rest: list[cluster.Item] = []
+    seen: set[str] = set()
     for i in items:
         (rest if i.source in seen else first).append(i)
         seen.add(i.source)
@@ -229,8 +232,8 @@ def classify_event(
             key,
         )
         conn.commit()
-        return cur.lastrowid
-    value: EventClassification = result.value
+        return inserted_id(cur, f"classification of event {event['event_id']}")
+    value = result.value
     by_id = {h.id: h.article_id for h in headlines}
     about = {by_id[h.id]: h.about for h in value.headlines}
     event_type = value.event_type if any(about.values()) else NOT_ABOUT
@@ -244,7 +247,7 @@ def classify_event(
          json.dumps(about, sort_keys=True)),
     )  # fmt: skip
     conn.commit()
-    return cur.lastrowid
+    return inserted_id(cur, f"classification of event {event['event_id']}")
 
 
 def classify_case(
@@ -255,7 +258,7 @@ def classify_case(
     as_of: date,
     aliases: AliasSet,
     rule: HeadlineRule | None,
-    variants: tuple[str, ...] = VARIANTS,
+    variants: tuple[Variant, ...] = VARIANTS,
     batch_id: str = "classify",
     budget: int = calls.DEFAULT_BUDGET,
     tz: ZoneInfo = CASE_TZ,
@@ -332,7 +335,7 @@ def stability(
     Current models take no temperature setting, so the runs use the model's default sampling: a
     harder test than the temperature 0 the design first planned."""
     prompt, types = calls.latest_prompt(PROMPT), load_event_types()
-    out = []
+    out: list[Stability] = []
     for case in sorted(cases, key=lambda c: c.case_id):
         if len(out) == STABILITY_CASES:
             break

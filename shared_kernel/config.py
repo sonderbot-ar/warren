@@ -7,6 +7,7 @@ import os
 from dataclasses import dataclass
 from datetime import date
 from pathlib import Path
+from typing import Literal
 
 from dotenv import load_dotenv
 
@@ -68,11 +69,16 @@ def anthropic_base_url() -> str:
     return os.environ.get("WARREN_ANTHROPIC_BASE_URL", "").strip() or ANTHROPIC_API_URL
 
 
+# The efforts Warren sets; a subset of the SDK's `OutputConfigParam` effort values, which mypy
+# checks where `domains.llm.client` sends it (backlog #905)
+Effort = Literal["low", "medium", "high"]
+
+
 @dataclass(frozen=True)
 class NodeModel:
     model: str
     training_cutoff: date | None  # from the model card; None until checked (M6 Step 8)
-    effort: str = "low"  # how hard the model thinks: low, medium, high (M6 Step 8)
+    effort: Effort = "low"  # how hard the model thinks (M6 Step 8)
 
 
 # Training data cutoffs from Anthropic's models overview
@@ -90,7 +96,7 @@ NODE_MODELS: dict[str, NodeModel] = {
 }
 
 
-def model_effort(model: str) -> str:
+def model_effort(model: str) -> Effort:
     """The effort for a model, from the node that uses it (one effort per model)."""
     efforts = {m.effort for m in NODE_MODELS.values() if m.model == model}
     if len(efforts) != 1:

@@ -25,6 +25,8 @@ jobs:
       - run: python -m playwright install --with-deps chromium
       - run: ruff check .
       - run: ruff format --check .
+      # static type check, scope in pyproject.toml [tool.mypy] (backlog #905)
+      - run: mypy
       - run: python -m pytest -q
         env:
           WARREN_BROWSER_TESTS: "1" # a missing browser fails the run instead of skipping

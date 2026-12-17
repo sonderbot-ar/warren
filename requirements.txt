@@ -51,6 +51,15 @@ hypothesis==6.169.4
 pytest-xdist==3.8.0
 execnet==2.1.2
 ruff==0.17.0
+# static type check in CI (backlog #905): mypy MIT, its runtime librt MIT, ast-serialize MIT,
+# mypy-extensions MIT, pathspec MPL-2.0. typing-extensions is shared with pydantic, anthropic and
+# anyio: upgrade it on purpose with them
+mypy==2.5.0
+mypy-extensions==1.2.0
+librt==0.17.0
+ast-serialize==0.13.1
+pathspec==1.1.1
+typing-extensions==4.16.0
 # the web app's tests: FastAPI's test client needs httpx (BSD-3); Playwright (Apache-2.0) drives
 # Chromium for keyboard tests and screenshots (CI installs the browser)
 httpx==0.28.1

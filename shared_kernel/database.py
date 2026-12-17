@@ -33,6 +33,19 @@ def one_row(cursor: sqlite3.Cursor, what: str) -> sqlite3.Row:
     return row
 
 
+def inserted_id(cursor: sqlite3.Cursor, what: str) -> int:
+    """The rowid an executed `INSERT` gave its row, or `MissingRow("no <what>")`.
+
+    `cursor.lastrowid` is typed `int | None`; after an `INSERT` on a rowid table it is always the
+    new row's id, so this never raises on Warren's tables. It exists so a function that returns an
+    id says so in its type, and a cursor that inserted nothing is named instead of returning
+    `None` (backlog #905)."""
+    rowid = cursor.lastrowid
+    if rowid is None:
+        raise MissingRow(f"no {what}")
+    return rowid
+
+
 @contextmanager
 def get_db_connection(db_path: Path | None = None) -> Generator[sqlite3.Connection, None, None]:
     """Atomic context manager that ensures a connection is SAFELY closed even if an agent crashes.
