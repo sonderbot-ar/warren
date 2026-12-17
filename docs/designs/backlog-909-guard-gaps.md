@@ -45,6 +45,10 @@ dec.17.2026, Step 0.
 - **Analyst: GO with changes.** Re-ran the scan on today's code: 16 `fetchone()[...]` reads, all literal `COUNT`/`MAX`/PRAGMA except `shared_kernel/snapshot.py:178`, which the new rule passes; no `fetchall`, `fetchmany` or `__getitem__` index anywhere; implicit string joins and format specs don't change the f-string's parts. Taken: the blocker, "ends with a quote" is not "inside a quote" (`'x'{g}'y'` passed the first rule and returns no row on an empty table with `g = " AND 0 GROUP BY "`), so the quote before must be open (odd count); `fetchall()` only at `[0]` or `[-1]`; every `fetchmany` index flagged (`fetchmany(0)` is `[]`); tests for a placeholder at the start, inside the prefix, and the `{n=}` debug form (flagged).
 - **Explainer:** 11 points. Fixed: what a quoted placeholder means at the edges, side by side and with mixed quotes; a placeholder at the start or in the prefix; that `__getitem__`, `fetchall` and `fetchmany` on a cursor in a variable are flagged like `fetchone`; which index each fetch allows; slices of every kind; the PRAGMA case for `fetchall`; which test functions hold the cases. Points 10 and 11 (unverified claims, the empty review) are answered by the analyst's scan and this section.
 
+## Gatekeeper
+
+dec.17.2026: **GO** (352 tests in `tests/shared_kernel/`, full suite 4387 passed, ruff clean; the scan over real code clean; the code matches Step 1 point for point). Admitted limit, filed as #912: the open-quote count reads one quote type and ignores the other kind and SQL comments, so a placeholder after `'"'`, `-- it's` or `/* ' */` can pass outside any quote; no such shape is in Warren's code, and the guard is stricter than v0.10.154 either way.
+
 ## Results
 
 dec.17.2026.
