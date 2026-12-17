@@ -18,6 +18,7 @@ import sqlite3
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import UTC, date, datetime, timedelta
+from typing import Any
 
 from langgraph.types import interrupt
 
@@ -27,6 +28,7 @@ from domains.analysis.reading_rules import READING_RULES_VERSION
 from domains.analysis.runs import load_assumptions, run_baseline, stored_choices
 from domains.analysis.schemas import SINGLE
 from domains.fundamentals.concepts import concept_map_sha256
+from domains.fundamentals.edgar_client import EdgarClient
 from domains.fundamentals.ingest import ingest_company
 from domains.fundamentals.universe import get_universe_company
 from domains.llm import extract, propose, review
@@ -47,16 +49,12 @@ from domains.news.matching import (
     load_headline_rule,
     run_rule,
 )
-from domains.orchestration.state import PipelineState, SimSummary
+from domains.orchestration.state import PipelineError, PipelineState, SimSummary, filled
 from domains.orchestration.telemetry import batch_id
 from shared_kernel.calendar import case_today, known_by
-from shared_kernel.database import one_row
+from shared_kernel.database import MissingRow, one_row
 
 NEWS_DAYS = 7  # the case window: the 7 New York days ending on the as-of date (M5)
-
-
-class PipelineError(RuntimeError):
-    """A step can't run: missing data offline, a date not yet closed, inputs that disagree."""
 
 
 @dataclass
@@ -65,7 +63,7 @@ class Deps:
 
     conn: sqlite3.Connection
     llm: Callable[[], LLMClient] | None = None  # built on first use, so a key is read only then
-    edgar: Callable[[], object] | None = None  # an EdgarClient
+    edgar: Callable[[], EdgarClient] | None = None
     prices_download: Callable | None = None
     yields_download: Callable | None = None
     gdelt_master: Callable[[], dict] | None = None
@@ -92,6 +90,11 @@ def _iso(ts: datetime) -> str:
 def _parse(ts: str | None) -> datetime | None:
     if not ts:
         return None
+    return _parse_ts(ts)
+
+
+def _parse_ts(ts: str) -> datetime:
+    """A stored UTC time stamp (a `NOT NULL` column), aware."""
     parsed = datetime.fromisoformat(ts.replace("Z", "+00:00"))
     return parsed if parsed.tzinfo else parsed.replace(tzinfo=UTC)
 
@@ -107,26 +110,29 @@ def check_closed(as_of: date, now: datetime) -> None:
 # -- data -----------------------------------------------------------------------------------------
 
 
+def _latest_ingest(conn: sqlite3.Connection, ticker: str) -> tuple[sqlite3.Row, sqlite3.Row] | None:
+    """The company's row and its newest filings download, or None if either is missing."""
+    company = conn.execute("SELECT * FROM companies WHERE ticker = ?", (ticker.upper(),)).fetchone()
+    if company is None:
+        return None
+    ingest = conn.execute(
+        "SELECT * FROM ingest_runs WHERE cik = ? ORDER BY run_id DESC LIMIT 1", (company["cik"],)
+    ).fetchone()
+    return None if ingest is None else (company, ingest)
+
+
 def load_fundamentals(state: PipelineState, deps: Deps) -> dict:
     check_closed(state.as_of, deps.now())  # before any price or filing is read
     conn = deps.conn
     universe = get_universe_company(state.ticker)
-    company = conn.execute(
-        "SELECT * FROM companies WHERE ticker = ?", (state.ticker.upper(),)
-    ).fetchone()
-    ingest = (
-        conn.execute(
-            "SELECT * FROM ingest_runs WHERE cik = ? ORDER BY run_id DESC LIMIT 1",
-            (company["cik"],),
-        ).fetchone()
-        if company
-        else None
+    found = _latest_ingest(conn, state.ticker)
+    fetched = _parse(found[1]["companyfacts_fetched_at"]) if found else None
+    fresh = (
+        fetched is not None
+        and fetched >= known_by(state.as_of)
+        and (not state.refresh or fetched >= state.started_at)
     )
-    fetched = _parse(ingest["companyfacts_fetched_at"]) if ingest else None
-    fresh = fetched is not None and fetched >= known_by(state.as_of)
-    if state.refresh:
-        fresh = fresh and fetched >= state.started_at
-    if not fresh:
+    if found is None or not fresh:  # found is None only when not fresh
         if state.offline:
             raise PipelineError(
                 f"{state.ticker}: no EDGAR download from after {state.as_of} is stored, and the "
@@ -134,13 +140,11 @@ def load_fundamentals(state: PipelineState, deps: Deps) -> dict:
             )
         client = deps.edgar() if deps.edgar else None
         ingest_company(conn, state.ticker, client=client, cik=universe.cik, refresh=True)
-        company = conn.execute(
-            "SELECT * FROM companies WHERE ticker = ?", (state.ticker.upper(),)
-        ).fetchone()
-        ingest = conn.execute(
-            "SELECT * FROM ingest_runs WHERE cik = ? ORDER BY run_id DESC LIMIT 1",
-            (company["cik"],),
-        ).fetchone()
+        found = _latest_ingest(conn, state.ticker)
+        if found is None:
+            raise MissingRow(f"no company row or ingest run for {state.ticker.upper()} after "
+                             "its ingest")  # fmt: skip
+    company, ingest = found
     return {"cik": company["cik"], "company": company["name"], "ingest_run_id": ingest["run_id"]}
 
 
@@ -152,27 +156,30 @@ def load_market(state: PipelineState, deps: Deps) -> dict:
     ids = {}
     for source, symbol in MARKET_SERIES:
         symbol = symbol or state.ticker.upper()
+        fetch: sqlite3.Row | None
         try:
             fetch = require_coverage(conn, source, symbol, state.as_of)
-            fetched = _parse(fetch["fetched_at"])
+            fetched = _parse_ts(fetch["fetched_at"])
             # require_coverage already refuses a download made before the as-of day ended in
             # New York (backlog #112); only a --refresh run can still find one stale
             stale = state.refresh and fetched < state.started_at
         except MarketDataError:
             fetch, stale = None, True
-        if stale:
+        if stale or fetch is None:  # fetch is None only when stale
             if state.offline:
                 raise PipelineError(
                     f"{symbol}: no {source} download made after {state.as_of} ended is stored, "
                     "and the run is offline"
                 )
+            kwargs: dict[str, Any]
             if source == "fred":
                 kwargs = {"download": deps.yields_download} if deps.yields_download else {}
                 load_yields(conn, symbol, refresh=True, now=deps.now, **kwargs)
             else:
                 kwargs = {"download": deps.prices_download} if deps.prices_download else {}
-                start = {"start": MARKET_INDEX_HISTORY_START} if symbol == MARKET_INDEX else {}
-                load_prices(conn, symbol, refresh=True, now=deps.now, **kwargs, **start)
+                if symbol == MARKET_INDEX:
+                    kwargs["start"] = MARKET_INDEX_HISTORY_START
+                load_prices(conn, symbol, refresh=True, now=deps.now, **kwargs)
             fetch = require_coverage(conn, source, symbol, state.as_of)
         ids[f"{source}:{symbol}"] = fetch["fetch_id"]
     return {"market_fetch_ids": ids}
@@ -295,7 +302,7 @@ def fetch_news(state: PipelineState, deps: Deps) -> dict:
         master_list = deps.gdelt_master or (
             lambda: gdelt.parse_master_list(gdelt.http_download(gdelt.MASTER_LIST_URL).decode())
         )
-        kwargs = {"download": deps.gdelt_download} if deps.gdelt_download else {}
+        kwargs: dict[str, Any] = {"download": deps.gdelt_download} if deps.gdelt_download else {}
         store.ingest_window(conn, master_list(), start, end, aliases, now=deps.now, **kwargs)
     kept = conn.execute(
         "SELECT COUNT(DISTINCT s.article_id) FROM article_sightings s "
@@ -342,7 +349,7 @@ def cluster_events(state: PipelineState, deps: Deps) -> dict:
     conn = deps.conn
     aliases = load_aliases(conn)
     rule = pipeline_rule(conn, state, aliases)
-    run = cluster.run_events(conn, state.cik, state.as_of, aliases, rule=rule)
+    run = cluster.run_events(conn, filled(state.cik, "cik"), state.as_of, aliases, rule=rule)
     events = cluster.stored_events(conn, run)
     in_window = extract.choose_events(events, extract.window_start(state.as_of))
     # a run with no rule keeps the state's version; the event run itself is the record
@@ -357,10 +364,11 @@ def extract_events(state: PipelineState, deps: Deps) -> dict:
     conn = deps.conn
     aliases = load_aliases(conn)
     rule = pipeline_rule(conn, state, aliases)
+    event_run_id = filled(state.event_run_id, "event_run_id")
     chosen = extract.choose_events(
-        cluster.stored_events(conn, state.event_run_id), extract.window_start(state.as_of)
+        cluster.stored_events(conn, event_run_id), extract.window_start(state.as_of)
     )
-    out = {}
+    out: dict[str, dict[str, int]] = {}
     if not chosen:  # nothing to classify: no call, so no key is needed
         for variant in state.variants:
             conn.execute(
@@ -376,19 +384,19 @@ def extract_events(state: PipelineState, deps: Deps) -> dict:
                                 batch_id(state.pipeline_id, "extract_events"),
                                 state.budget)  # fmt: skip
     latest = {v: propose.latest_event_run(conn, state.case_id, v) for v in state.variants}
-    if set(latest.values()) != {state.event_run_id}:
+    if set(latest.values()) != {event_run_id}:
         raise PipelineError(
-            f"the news changed between steps: events {state.event_run_id[:12]} were clustered, "
+            f"the news changed between steps: events {event_run_id[:12]} were clustered, "
             f"but {sorted(v[:12] for v in latest.values() if v)} were classified"
         )
-    for variant, rows in ids.items():
+    for classified, rows in ids.items():
         marks = ",".join("?" * len(rows))
         found = conn.execute(
             f"SELECT status, event_type FROM event_classifications "
             f"WHERE classification_id IN ({marks})",
             rows,
         ).fetchall()
-        out[variant] = {
+        out[classified] = {
             "events": len(rows),
             "ok": sum(r["status"] == "ok" for r in found),
             "failed": sum(r["status"] == "failed" for r in found),
@@ -408,7 +416,9 @@ def propose_shocks(state: PipelineState, deps: Deps) -> dict:
     conn = deps.conn
     aliases = load_aliases(conn)
     co = extract.company(conn, state.ticker)
-    sets, words = {}, {}
+    run_id = filled(state.run_id, "run_id")
+    sets: dict[str, int | None] = {}
+    words: dict[str, list[str]] = {}
     for variant in state.variants:
         rows = propose.case_events(conn, state.case_id, variant,
                                    *propose.current_keys()[2:], state.event_run_id)  # fmt: skip
@@ -416,7 +426,7 @@ def propose_shocks(state: PipelineState, deps: Deps) -> dict:
             sets[variant], words[variant] = None, []
             continue
         set_id = propose.propose_case(conn, deps.client(), state.case_id, co, state.as_of,
-                                      state.run_id, aliases, variant,
+                                      run_id, aliases, variant,
                                       batch_id(state.pipeline_id, "propose_shocks"),
                                       state.budget, event_run_id=state.event_run_id)  # fmt: skip
         sets[variant] = set_id
@@ -434,7 +444,7 @@ def propose_shocks(state: PipelineState, deps: Deps) -> dict:
 
 def open_proposals(conn: sqlite3.Connection, state: PipelineState) -> dict[str, list[dict]]:
     """Per variant, the proposals with no review status yet, as plain data for the reviewer."""
-    out = {}
+    out: dict[str, list[dict]] = {}
     for variant in state.variants:
         set_id = state.proposal_set.get(variant)
         if set_id is None:
@@ -474,7 +484,7 @@ def review_shocks(state: PipelineState, deps: Deps) -> dict:
             )
             if problem is None:
                 break
-    counts = {}
+    counts: dict[str, dict[str, int]] = {}
     for variant in state.variants:
         set_id = state.proposal_set.get(variant)
         status = (
@@ -482,7 +492,7 @@ def review_shocks(state: PipelineState, deps: Deps) -> dict:
             if set_id is not None
             else None
         )
-        if status is None or status["status"] != "ok":
+        if set_id is None or status is None or status["status"] != "ok":
             counts[variant] = {}
             continue
         if state.review == "auto":
@@ -513,24 +523,25 @@ def simulate(state: PipelineState, deps: Deps) -> dict:
         if not shock_list:
             out[variant] = None
             continue
+        run_id = filled(state.run_id, "run_id")
         sized_on = conn.execute("SELECT run_id FROM proposal_sets WHERE set_id = ?", (set_id,))
         sized_on = one_row(sized_on, f"proposal set {set_id}")["run_id"]
-        if sized_on != state.run_id:
+        if sized_on != run_id:
             raise PipelineError(
                 f"proposal set {set_id} was sized on {sized_on}, not on this pipeline's "
-                f"baseline {state.run_id}"
+                f"baseline {run_id}"
             )
         digest = shocks.shocks_sha256(shock_list)
         stored = conn.execute(
             "SELECT sim_id FROM simulations WHERE run_id = ? AND seed = ? AND n_samples = ? "
             "AND shocks_sha256 = ? ORDER BY sim_id LIMIT 1",
-            (state.run_id, state.seed, state.n_samples, digest),
+            (run_id, state.seed, state.n_samples, digest),
         ).fetchone()
         sim_id = (
             stored["sim_id"]
             if stored
             else montecarlo.save_simulation(
-                conn, state.run_id, shock_list, state.n_samples, state.seed
+                conn, run_id, shock_list, state.n_samples, state.seed
             )  # fmt: skip
         )
         vps = conn.execute(

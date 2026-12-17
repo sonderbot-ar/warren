@@ -44,3 +44,53 @@ None. No call, field, code, text or number the app reads changes; `webapp/` stay
 ## What is next
 
 `domains/orchestration/` (42 findings) and `webapp/` (4, the front-end team's code: post in `docs/team-sync.md` first), then fundamentals, evaluation and analysis, each its own patch under #917.
+
+---
+
+# Part 2: the type check widens to the pipeline (`domains/orchestration/`)
+
+Status: in review (dec.17.2026). Branch `backlog-917-mypy-orchestration`.
+
+## Problem
+
+After part 1, `domains/orchestration/` (the M7 pipeline: nodes, graph, report, simulations list, command line) is the next directory #917 names: 42 findings in 5 files on dec.17.2026 (mypy 2.3.1, the part 1 configuration, every pinned dependency installed; LangGraph ships its own types, so no override is needed). They fall in five kinds:
+
+- **State fields an earlier node fills** (19): `run_id`, `cik`, `event_run_id`, `actuals_on` are `X | None` on `PipelineState`, because the state starts empty; a later node passed them on as if filled.
+- **Loop variables typed by their first loop** (6): `for v in state.variants` makes `v` a `Literal["named", "masked"]`; a later `for v in some_dict` over `str` keys then mismatches.
+- **Empty dicts with no type** (6): `{}` later filled with known shapes.
+- **Optional values the control flow already rules out** (9): a stored download time read through the `None`-tolerant parser, a fetch that is only `None` when stale, the pause's question and a finished pipeline's state in the command line, a revenue actual on a reported quarter.
+- **Two real gaps** (2): `Deps.edgar` was typed `Callable[[], object]` though it must return an `EdgarClient`; and numpy's fresh seed (`SeedSequence().entropy`) is typed `int | Sequence[int] | None`.
+
+## Plan
+
+**Step 0. This section.** As in part 1, the design review is the gatekeeper's PR review: configuration plus type fixes, and two error types change on paths real runs do not reach.
+
+**Step 1. The scope and the 42 findings (one commit).**
+
+1. `pyproject.toml` `files` gains `domains/orchestration`; `tests/shared_kernel/test_type_check.py` `SCOPE` keeps it there (so its no-`# type: ignore` scan covers it).
+2. `state.py` gains `filled(value, name)`: the value, or `PipelineError("the pipeline state has no <name> yet: ...")`. `PipelineError` moves to `state.py` (so `report.py` and `nodes.py` share it without a cycle); `nodes.PipelineError` is the same class, so every `except`/`raises` keeps working. Nodes, the report and the range section read `run_id`, `cik`, `event_run_id`, `actuals_on` through it. **Behaviour:** none on a pipeline the graph runs (nodes run in order, so the field is always filled); a hand-built state missing one now gets a named `PipelineError` instead of `None` reaching SQL or a `TypeError`.
+3. `load_fundamentals` reads the company and its newest download through one helper, `_latest_ingest`, before and after an ingest. **Behaviour:** an ingest that stored no row now raises `MissingRow` naming the ticker (before: `TypeError: 'NoneType' object is not subscriptable`). The freshness test is one expression, the same truth table as before.
+4. `load_market`: the stored fetch time is read with `_parse_ts` (the column is `NOT NULL`); `if stale or fetch is None` (fetch is `None` only when stale); download keyword arguments typed `dict[str, Any]`, the index's start date put into them.
+5. `graph.start`: a seed not given is `secrets.randbits(63)`; before it was `SeedSequence().entropy % 2**63`, which is the OS's 128 random bits cut to 63, the same distribution. Seeds are stored with every pipeline, so nothing stored changes and every run still reproduces from its seed. `montecarlo.save_simulation` has the same line; it moves with the `analysis` patch.
+6. Loop variables and empty dicts get their types; `simulations.run_simulations` names its second list `run_sets`; `__main__` names a paused pipeline with no question, or a done one with no state, as a `PipelineError` (`graph` always sets both).
+7. Tests (`tests/orchestration/test_nodes.py`): `filled` passes a value (including `0`) and names a missing one; `cluster_events` on a state with no `cik` names it; `nodes.PipelineError` is `state.PipelineError`; an ingest that stores no row raises `MissingRow`.
+
+Exit: `mypy` clean on 48 files; ruff, ruff format and the full pytest suite green.
+
+## Alternatives considered
+
+- **Make the state fields non-optional.** The state is checkpointed after every node and starts empty; required fields would need placeholder values, which are worse than `None`.
+- **`assert x is not None`.** Asserts vanish under `python -O`; `filled` names the field (part 1's reason for `inserted_id`).
+- **`typing.cast` for the seed.** Hides the `Sequence` case instead of removing it.
+
+## Files
+
+`pyproject.toml`, `domains/orchestration/{state,nodes,graph,report,simulations,__main__}.py`, `tests/orchestration/test_nodes.py`, `tests/shared_kernel/test_type_check.py`, this doc.
+
+## Product impact
+
+None. `webapp/` imports `PipelineError` nowhere (checked), and no call, field, code, text or number the app reads changes.
+
+## What is next (after part 2)
+
+`webapp/` (4 findings, the front-end team's code: post in `docs/team-sync.md` first), then fundamentals (74), evaluation (124), analysis (188), each its own patch under #917.

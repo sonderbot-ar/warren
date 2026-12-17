@@ -346,9 +346,11 @@ def run_simulations(
     for sim in out:
         sim.primary = sim.variant not in seen
         seen.add(sim.variant)
-    sets = _run_sets(conn, run_id, out)
+    run_sets = _run_sets(conn, run_id, out)
     if pipeline_id is not None:
         state = states[pipeline_id]
         mine = set((state.get("proposal_set") or {}).values())
-        sets = [x for x in sets if x.set_id in mine]
-    return RunSimulations(run_id, run["ticker"], str(run["as_of"]), check, pipeline_id, out, sets)
+        run_sets = [x for x in run_sets if x.set_id in mine]
+    return RunSimulations(
+        run_id, run["ticker"], str(run["as_of"]), check, pipeline_id, out, run_sets
+    )

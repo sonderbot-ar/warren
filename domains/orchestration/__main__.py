@@ -52,7 +52,7 @@ def _ask(waiting: dict) -> dict:
     """Ask a person approve, edit or reject for every open proposal (the M6 questions)."""
     if waiting.get("problem"):
         print(f"\nThose answers were not used: {waiting['problem']}")
-    answers = {}
+    answers: dict[int, dict] = {}
     for variant, proposals in waiting["proposals"].items():
         for p in proposals:
             print(f"\n[{variant}] {p['driver']}: low {p['low']:.2f}  base {p['base']:.2f}  "
@@ -67,7 +67,7 @@ def _ask(waiting: dict) -> dict:
             elif choice == "r":
                 answers[p["proposal_id"]] = {"action": "reject", "reason": input("Why? ")}
             else:
-                changes = {}
+                changes: dict[str, int | float] = {}
                 for field in ("low", "base", "high", "start_period", "horizon", "decay"):
                     value = input(f"{field} [{p[field]}]: ").strip()
                     if value:
@@ -77,11 +77,18 @@ def _ask(waiting: dict) -> dict:
     return answers
 
 
+def _waiting(out: graph.Outcome) -> dict:
+    """What a pipeline paused for review asks; `graph` always sets it with that status."""
+    if out.waiting is None:
+        raise nodes.PipelineError(f"{out.pipeline_id} is waiting for review with no question")
+    return out.waiting
+
+
 def _finish(out: graph.Outcome, deps: nodes.Deps, review: str) -> int:
     while out.status == "waiting_review" and review == "manual":
-        out = graph.resume(deps, FOLDERS, out.pipeline_id, answers=_ask(out.waiting))
+        out = graph.resume(deps, FOLDERS, out.pipeline_id, answers=_ask(_waiting(out)))
     if out.status == "waiting_review":
-        n = sum(len(p) for p in out.waiting["proposals"].values())
+        n = sum(len(p) for p in _waiting(out)["proposals"].values())
         print(f"{out.pipeline_id}: waiting for review of {n} proposals. Continue with: "
               f"python main.py resume --pipeline-id {out.pipeline_id}")  # fmt: skip
         return 4
@@ -96,6 +103,8 @@ def _finish(out: graph.Outcome, deps: nodes.Deps, review: str) -> int:
         print(f"Fix the cause, then: python main.py resume --pipeline-id {out.pipeline_id}")
         return 1
     s = out.state
+    if s is None:  # `graph` gives a done pipeline its state
+        raise nodes.PipelineError(f"{out.pipeline_id} is done with no state")
     shocked = "  ".join(
         f"{v} p10 {x.p10:,.2f} p50 {x.p50:,.2f} p90 {x.p90:,.2f}" if x else f"{v} no shock"
         for v, x in s.sim.items()
