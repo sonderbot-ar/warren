@@ -32,6 +32,7 @@ files = [
     "domains/market",
     "domains/orchestration",
     "domains/fundamentals",
+    "domains/evaluation",
 ]
 python_version = "3.11"
 plugins = ["pydantic.mypy"]

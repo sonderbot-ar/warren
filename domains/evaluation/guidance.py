@@ -137,7 +137,8 @@ def _mid(low: float, high: float) -> float:
 
 
 def _index(rows: list[Assumption]) -> dict[tuple[str, str], float]:
-    return {(a.name, a.period): a.value for a in rows}
+    """Numeric rows only: a user's choice of method has no value and is never a shock's base."""
+    return {(a.name, a.period): a.value for a in rows if a.value is not None}
 
 
 def to_shocks(guides: list[Guide], rows: list[Assumption]) -> list[Shock]:
@@ -190,8 +191,8 @@ def to_shocks(guides: list[Guide], rows: list[Assumption]) -> list[Shock]:
                 (amounts["new_high"] - done) / old - 1,
             ]
             for quarter in unreported:
-                g = index[("revenue_growth", quarter)]
-                low, base, high = (100 * level * (1 + g) for level in levels)
+                growth = index[("revenue_growth", quarter)]
+                low, base, high = (100 * level * (1 + growth) for level in levels)
                 shocks.append(
                     _shock(
                         f"{guide_id}:revenue:{quarter}",

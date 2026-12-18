@@ -130,7 +130,8 @@ def label(
     """Rows gain `b` and `signal`; rows with no correction or a flagged scored quarter are
     left out and counted by (ticker, item, reason)."""
     cache: dict = {}
-    kept, left = [], Counter()
+    kept: list[dict] = []
+    left: Counter[tuple[str, str, str]] = Counter()
     for r in rows:
         t, item = r["ticker"], r["item"]
         if (r["origin_id"], r["period"], item) in scored_flags.get(t, set()):
@@ -280,8 +281,8 @@ class Verdict:
 def verdict(rows: list[dict], m: Measures) -> Verdict:
     tickers = sorted({r["ticker"] for r in rows})
     loo = {t: skill_point([r for r in rows if r["ticker"] != t]) for t in tickers}
-    own = [skill_point([r for r in rows if r["ticker"] == t]) for t in tickers]
-    own = [s for s in own if s is not None]
+    points = [skill_point([r for r in rows if r["ticker"] == t]) for t in tickers]
+    own = [s for s in points if s is not None]
     every = bool(loo) and all(s is not None and s > 0 for s in loo.values())
     return Verdict(holds(*m.skill) and every, loo, sum(own) / len(own) if own else None)
 

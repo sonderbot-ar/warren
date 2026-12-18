@@ -13,7 +13,7 @@ Errors (financial_math): revenue as ln(actual / forecast); EBIT in margin points
 import hashlib
 import math
 import sqlite3
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import UTC, date, datetime
 
 import numpy as np
@@ -326,7 +326,7 @@ def ranges(
         rev_s, ebit_s = samples[h]
         revenue = fm.apply_revenue_error(np.asarray(rev_s, dtype=float), e_rev)
         ebit = fm.apply_margin_error(np.asarray(ebit_s, dtype=float), e_ebit, revenue)
-        q = [draw_percentiles(x, idx, len(pool_h)) for x in (revenue, ebit)]
+        q = [p10_p50_p90(x, idx, len(pool_h)) for x in (revenue, ebit)]
         out[h] = Range(h, len(pool_h), quarters, q[0], q[1])
     return out
 
@@ -335,6 +335,12 @@ def _float64_line(x) -> bool:
     """True for a one-dimensional float64 numpy array: the only input whose bits the fast
     paths below may read as int64, one sample per value (backlog #770)."""
     return isinstance(x, np.ndarray) and x.dtype == np.float64 and x.ndim == 1
+
+
+def p10_p50_p90(x: np.ndarray, idx: np.ndarray, pool_size: int) -> tuple[float, float, float]:
+    """`draw_percentiles` at PERCENTILES, as the three a `Range` holds."""
+    p10, p50, p90 = draw_percentiles(x, idx, pool_size, PERCENTILES)
+    return p10, p50, p90
 
 
 def draw_percentiles(
@@ -673,7 +679,7 @@ class BuildReproduction:
     code_now: str
     errors_checked: int = 0
     rows_checked: int = 0
-    mismatches: list[str] | None = None
+    mismatches: list[str] = field(default_factory=list)
 
     @property
     def ok(self) -> bool:
@@ -710,25 +716,27 @@ def reproduce_build(conn: sqlite3.Connection, build_id: str, guides=None) -> Bui
         now = {
             (r["horizon"], r["item"]): r for r in error_rows(o["origin_id"], o["ticker"], d, rows)
         }
-        for e in conn.execute(
+        for err in conn.execute(
             "SELECT * FROM baseline_errors WHERE origin_id = ?", (o["origin_id"],)
         ).fetchall():
-            if e["status"] != "ok" or date.fromisoformat(e["actual_filed_at"]) > as_of:
+            if err["status"] != "ok" or date.fromisoformat(err["actual_filed_at"]) > as_of:
                 continue  # not part of the build
-            r = now.get((e["horizon"], e["item"]))
+            r = now.get((err["horizon"], err["item"]))
             if r is None or r["status"] != "ok":
-                out.mismatches.append(f"{o['origin_id']} h{e['horizon']} {e['item']}: not ok now")
-                continue
-            if e["actual_filed_at"] != r["actual_filed_at"]:
                 out.mismatches.append(
-                    f"{o['origin_id']} h{e['horizon']} {e['item']} actual_filed_at: stored "
-                    f"{e['actual_filed_at']}, now {r['actual_filed_at']}"
+                    f"{o['origin_id']} h{err['horizon']} {err['item']}: not ok now"
+                )
+                continue
+            if err["actual_filed_at"] != r["actual_filed_at"]:
+                out.mismatches.append(
+                    f"{o['origin_id']} h{err['horizon']} {err['item']} actual_filed_at: stored "
+                    f"{err['actual_filed_at']}, now {r['actual_filed_at']}"
                 )
             for col, tol in (("forecast", MONEY), ("actual", MONEY), ("error", RATIO)):
-                if _differs(e[col], r[col], tol):
+                if _differs(err[col], r[col], tol):
                     out.mismatches.append(
-                        f"{o['origin_id']} h{e['horizon']} {e['item']} {col}: stored {e[col]}, "
-                        f"now {r[col]}"
+                        f"{o['origin_id']} h{err['horizon']} {err['item']} {col}: "
+                        f"stored {err[col]}, now {r[col]}"
                     )
             out.errors_checked += 1
     return reproduce_rows(conn, build, guides, out)

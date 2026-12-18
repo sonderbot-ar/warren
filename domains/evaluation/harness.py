@@ -15,6 +15,7 @@ import json
 import re
 import sqlite3
 import warnings
+from collections.abc import Mapping
 from datetime import UTC, date, datetime, timedelta
 
 from domains.analysis.actuals import ITEMS, Actual, ActualsError, ebit_alternative, label
@@ -37,7 +38,7 @@ from domains.cases.library import (
     store_cases,
 )
 from domains.evaluation.guidance import GuidanceError, Guide, guard_source_dates, to_shocks
-from domains.fundamentals.facts import get_facts, not_quarterly_annual_sql
+from domains.fundamentals.facts import Mode, get_facts, not_quarterly_annual_sql
 from domains.fundamentals.schemas import Fact
 from domains.fundamentals.universe import get_universe_company
 from domains.market.store import MarketDataError
@@ -153,7 +154,7 @@ def _alternative(method: str) -> int:
         raise EvaluationError(str(e)) from e
 
 
-def _quarterly(conn, cik: str, as_of: date | str, mode: str) -> dict[tuple, Fact]:
+def _quarterly(conn, cik: str, as_of: date | str, mode: Mode) -> dict[tuple, Fact]:
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")  # coverage is a hard error here (guard_coverage)
         facts = get_facts(conn, cik, ITEMS, as_of, mode=mode, frequency="quarterly")
@@ -192,7 +193,7 @@ def basis_change(row: dict) -> bool | None:
 
 
 def comparative(
-    facts: dict[tuple, Fact], fiscal_year: int, quarter: int, alternative: int
+    facts: Mapping[tuple, Fact], fiscal_year: int, quarter: int, alternative: int
 ) -> tuple[float | None, float | None]:
     """Revenue and EBIT of the same quarter a year earlier, from `facts` (one as-of date).
 
@@ -207,10 +208,10 @@ def comparative(
         return None if fact is None or fact.mixed_vintage else fact
 
     revenue = basis("revenue")
-    ebit = [basis(item) for item in CHAINS["ebit"][alternative]]
+    ebit = [fact for item in CHAINS["ebit"][alternative] if (fact := basis(item)) is not None]
     return (
         revenue.value if revenue else None,
-        sum(f.value for f in ebit) if all(ebit) else None,
+        sum(f.value for f in ebit) if len(ebit) == len(CHAINS["ebit"][alternative]) else None,
     )
 
 
@@ -362,15 +363,18 @@ def evaluate_case(
         known_revenue = history.get(("history:revenue", prior))
         if known_ebit is None or known_revenue is None:
             raise EvaluationError(f"{run_id}: no history row for {prior}, the year before {period}")
+        if known_ebit.value is None or known_revenue.value is None:
+            raise EvaluationError(f"{run_id}: the history row for {prior} has no value")
+        known_values = (("revenue", known_revenue.value), ("ebit", known_ebit.value))
         alternative = _alternative(known_ebit.method)
         actual = first_reported(actuals, year, quarter, alternative)
         if actual is not None and actual.filed_at not in at_filing:
             at_filing[actual.filed_at] = _quarterly(conn, cik, actual.filed_at, "latest")
-        comp = None
+        comp: tuple[float | None, float | None] = (None, None)
         if actual is not None:
             comp = comparative(at_filing[actual.filed_at], year, quarter, alternative)
 
-        for item, known in (("revenue", known_revenue.value), ("ebit", known_ebit.value)):
+        for item, known in known_values:
             forecasts = {"baseline": outputs[(item, period)], "naive_srw": known}
             for variant, band in bands.items():
                 forecasts[variant] = band[(item, period)].p50

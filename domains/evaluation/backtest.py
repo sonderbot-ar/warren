@@ -19,6 +19,7 @@ docs/designs/m8-backtest.md (Metrics).
 import math
 import statistics
 from collections import defaultdict
+from collections.abc import Set as AbstractSet
 from dataclasses import dataclass
 
 import numpy as np
@@ -60,7 +61,10 @@ def moved(rows: list[dict], variant: str) -> set[tuple[str, str]]:
 
 
 def pairs(
-    rows: list[dict], variant: str, population: str = "all", scope_cases: set[str] = frozenset()
+    rows: list[dict],
+    variant: str,
+    population: str = "all",
+    scope_cases: AbstractSet[str] = frozenset(),
 ) -> list[Pair]:
     """Matched scored quarters of `variant` against the baseline, for one population."""
     if population not in POPULATIONS:
@@ -113,8 +117,8 @@ def skill(ps: list[Pair]) -> tuple[float, float] | None:
 
 def skill_against(variant_ps: list[Pair], reference_rows: dict[tuple, dict]) -> float | None:
     """Mean skill of the variant against another variant (e.g. naive_srw) on matched quarters."""
-    matched = [(p, reference_rows.get(_key(p.baseline))) for p in variant_ps]
-    matched = [(p, r) for p, r in matched if r is not None and r["status"] == "ok"]
+    looked_up = [(p, reference_rows.get(_key(p.baseline))) for p in variant_ps]
+    matched = [(p, r) for p, r in looked_up if r is not None and r["status"] == "ok"]
     if not matched:
         return None
     ref = statistics.fmean(r["error"] for _, r in matched)

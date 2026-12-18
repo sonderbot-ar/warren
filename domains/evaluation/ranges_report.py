@@ -126,6 +126,8 @@ def edge_read(rows: list[dict], interval: tuple[float, float] | None) -> EdgeRea
     if not k or interval is None:
         return None
     c = cover(rs)
+    if c.share is None:  # k > 0 scored quarters, so never: a guard for the type check
+        return None
     side = "inside" if c.share >= 0.5 else "outside"
     perfect = perfect_bound(k, side)
     if c.inside in (0, c.n):

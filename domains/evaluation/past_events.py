@@ -589,17 +589,20 @@ def build_case(
     # a deal consolidated after the question's date was not public yet: no scope text, no flag
     closed = scope_from(case.scope_change)
     scope = "" if on is not None and closed is not None and closed > on else case.scope_change
-    common = dict(
-        case_id=case.case_id, ticker=case.ticker, event_date=case.event_date,
-        event_type=case.event_type, description=case.description, source_url=case.source_url,
-        scope_change=scope or None, same_company=case.ticker == ticker,
-        same_type=case.event_type == event_type, same_mechanism=None, direction=None,
-        run_id=run_id,
-    )  # fmt: skip
+
+    def past_case(**rest) -> PastCase:
+        return PastCase(
+            case_id=case.case_id, ticker=case.ticker, event_date=case.event_date,
+            event_type=case.event_type, description=case.description, source_url=case.source_url,
+            scope_change=scope or None, same_company=case.ticker == ticker,
+            same_type=case.event_type == event_type, same_mechanism=None, direction=None,
+            run_id=run_id, **rest,
+        )  # fmt: skip
+
     if run_id is None or seen is None:
         missing = Coded("not_scored", {"case_id": case.case_id},
                         f"{case.case_id} has no stored baseline run")  # fmt: skip
-        return PastCase(**common, run_as_of=None, reported_quarters=0, compared_quarters=0,
+        return past_case(run_as_of=None, reported_quarters=0, compared_quarters=0,
                         quarters=[], missing=missing)  # fmt: skip
     quarters, reported, compared = [], 0, 0
     for q in seen.quarters[: case.horizon_quarters]:
@@ -625,7 +628,7 @@ def build_case(
             q.period, q.period_end, q.horizon, scoped, before, _margin(ebit.forecast, rev.forecast),
             _margin(ebit.actual, rev.actual), items,
         ))  # fmt: skip
-    return PastCase(**common, run_as_of=seen.as_of, reported_quarters=reported,
+    return past_case(run_as_of=seen.as_of, reported_quarters=reported,
                     compared_quarters=compared, quarters=quarters)  # fmt: skip
 
 
@@ -654,7 +657,7 @@ def past_events(
             f"{', '.join(sorted(ASKABLE))}",
         )  # fmt: skip
     default = as_of is None
-    if default:
+    if as_of is None:
         as_of = last_ended_day(now or datetime.now(UTC))
     library = cases if cases is not None else load_cases(CASES_PATH)
     chosen, others = select_cases(library, ticker, event_type, as_of)

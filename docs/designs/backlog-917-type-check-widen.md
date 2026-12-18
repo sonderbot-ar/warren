@@ -142,3 +142,54 @@ None. The app reads `revenue_parts` output; no key, code, text or number in it c
 ## What is next (after part 3)
 
 `webapp/` (4 findings, the front-end team's: post in `docs/team-sync.md` first), then evaluation (124) and analysis (188), each its own patch under #917.
+
+---
+
+# Part 4: the type check widens to the scoring code (`domains/evaluation/`)
+
+Status: PR open (dec.18.2026). Branch `backlog-917-mypy-evaluation`.
+
+## Problem
+
+After part 3, the next engine directory #917 names is `domains/evaluation/` (the harness, backtest, honest ranges, track record, past events, streak and bias checks). Measured on this branch (mypy 2.5.0, the part 3 configuration, every pinned dependency installed): 124 findings in 14 files, no new third-party library, so no new override. They fall in five kinds:
+
+- **Optional values the control flow already rules out** (about 70): a judged cell always has an interval to read; a quarter whose EBIT parts were all found has no `None` part; a known row has a filing date; a scaled cell has its without-fallback counts; every summary built here has a drift benchmark; the default `as_of` is filled before it is read.
+- **Variables reused with another type** (about 20): a list filtered into itself (`matched`, `ds`, `own`, `news`), a loop variable `g` that was first a guide and then a growth rate, an exception name `e` reused as a database row.
+- **Containers and returns typed looser than what they hold** (about 20): `**dict` keyword bundles passed to dataclasses (`hindsight.Item`, `past_events.PastCase`), an untyped `_fallback_fields` tuple and `(None,) * 4` spread into `RangeCell`, percentiles of unknown length passed as a `Range`'s three, `basis_flag_dates` declared `date` while it stores `None` for a flag with no filing.
+- **Defaults and inferred types** (about 10): `frozenset()` on a `set` parameter, empty lists and counters, `mode: str` where the reader takes `latest` or `first_reported`.
+- **One real gap**: `BuildReproduction.mismatches` defaulted to `None`, so a reproduction built without it could not record a mismatch. Every caller passed `[]`; the default is now an empty list.
+
+## Plan
+
+**Step 0. This section.** As in parts 1 to 3, the design review is the gatekeeper's PR review: configuration plus type fixes, no change on stored data.
+
+**Step 1. The scope and the 124 findings (one commit).**
+
+1. `pyproject.toml` `files` gains `domains/evaluation`; `tests/shared_kernel/test_type_check.py` `SCOPE` keeps it there.
+2. `harness.py`: `_quarterly` takes `Mode`; `comparative` reads any `Mapping` (the shared read-only reads); EBIT parts are kept only when found, and summed only when all were; a history row with no value raises `EvaluationError` naming the run and quarter (before, a `TypeError` in the score).
+3. `hindsight.py`: the same EBIT-parts rule; `actuals` typed; an EBIT item with neither an actual nor a gap raises `EvaluationError` (above, one of the two is always set); `Item` gets `derived` and `filings` by position instead of a `**dict`.
+4. `past_events.py`: a local `past_case(**rest)` fills the fields every case shares, so each is checked by name; `as_of` filled with `if as_of is None`.
+5. `track_record.py`: `mixed_pairs` types its history; `drift_forecast` and `backtest.pairs` take an `AbstractSet`; `_fallback_fields` returns its four fields as a typed tuple, and a pooled cell spreads four `None`s from a typed tuple; `drift_summary` keeps each benchmark miss beside its row; the grid rows keep only found baseline rows; the report reads where an actual fell through `_where_held` (the result, else the gap's code, else `ValueError`) and raises on a scaled cell with no without-fallback counts or a summary with no drift benchmark (both always built today).
+6. `ranges.py`: `p10_p50_p90` returns `draw_percentiles` at the three range percentiles as a 3-tuple (the same numbers, unpacked); `BuildReproduction.mismatches` defaults to an empty list; the reproduce loop's row is `err`, not the exception's `e`.
+7. `run_ranges.py`, `scaled_ranges.py`, `streak.py`, `ranges_report.py`, `guidance.py`, `bias_check.py`, `backtest_report.py`: `basis_flag_dates` returns `date | None` values, as it stores; `streak` reads flags as a `Mapping`; `_has_scale` is a `TypeGuard`; `_share_of` for rows known not to be empty; `_index` keeps only numeric rows (a choice of method has no value and is never a shock's base); renamed reused variables; annotated containers.
+8. Tests: `tests/evaluation/test_type_guards.py` checks the guidance index skips a choice, `p10_p50_p90` equals `draw_percentiles`, two reproductions do not share a mismatch list, the streak shares read as before, and `_where_held` gives the result, the gap or a named error.
+
+Exit: `mypy` clean on 85 files; ruff, ruff format and the full pytest suite green (4,457 passed, 10 skipped before the new test file; it adds 5).
+
+## Alternatives considered
+
+- **`assert x is not None` and `typing.cast`.** Rejected as in parts 1 to 3: asserts vanish under `python -O`, a cast hides the case.
+- **`dict[str, Any]` for the `**dict` bundles.** Simpler, but the dataclass fields would go unchecked; a local function with named arguments keeps them checked.
+- **Split `track_record.py` (38 findings) into its own patch.** The scope is per directory (part 3's reason).
+
+## Files
+
+`pyproject.toml`, `domains/evaluation/{harness,hindsight,past_events,track_record,ranges,ranges_report,run_ranges,scaled_ranges,streak,guidance,bias_check,backtest,backtest_report}.py`, `tests/shared_kernel/test_type_check.py`, `tests/evaluation/test_type_guards.py`, this doc.
+
+## Product impact
+
+None. The app reads the track record, run ranges and past events; no key, code, text or number in them changes. The new errors fire only on inputs the engine never builds. No real-data reproduce check was run in this patch: no stored number is read differently (the one changed read, the guidance index, drops rows that have no number and are never looked up).
+
+## What is next (after part 4)
+
+`webapp/` (4 findings, the front-end team's: post in `docs/team-sync.md` first), then `domains/analysis` (188), its own patch under #917.
