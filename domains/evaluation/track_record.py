@@ -13,6 +13,7 @@ gaps are coded, never raised. Design: docs/designs/backlog-145-track-record.md.
 import re
 import sqlite3
 import statistics
+from collections.abc import Set as AbstractSet
 from dataclasses import asdict, dataclass, field
 from datetime import UTC, date, datetime
 
@@ -361,7 +362,11 @@ def _history(conn: sqlite3.Connection, run_id: str) -> tuple[dict, dict[tuple[in
 
 
 def mixed_pairs(
-    reads: FactReads, cik: str, run_as_of: date, hist: dict, alts: dict[tuple[int, int], int]
+    reads: FactReads,
+    cik: str,
+    run_as_of: date,
+    hist: dict[str, dict[tuple[int, int], float]],
+    alts: dict[tuple[int, int], int],
 ) -> dict[str, set[tuple[int, int]]]:
     """Per item, the quarters s whose seasonal change Q(s) − Q(s−4) in the run's history may
     span two bases. F is the filing that first reported s (known on the run's date); the pair
@@ -380,11 +385,12 @@ def mixed_pairs(
         prior = step_quarter(*s, -4)
         alt = alts.get(s, 0)
         f0 = first.get(("revenue", s[0], f"Q{s[1]}"))
-        if f0 is None:
-            reported, comp = (None, None), (None, None)
-        else:
-            ebit = [first.get((n, s[0], f"Q{s[1]}")) for n in CHAINS["ebit"][alt]]
-            reported = (f0.value, sum(f.value for f in ebit) if all(ebit) else None)
+        reported: tuple[float | None, float | None] = (None, None)
+        comp: tuple[float | None, float | None] = (None, None)
+        if f0 is not None:
+            chain = CHAINS["ebit"][alt]
+            ebit = [f for n in chain if (f := first.get((n, s[0], f"Q{s[1]}"))) is not None]
+            reported = (f0.value, sum(f.value for f in ebit) if len(ebit) == len(chain) else None)
             comp = comparative(reads.quarterly(cik, f0.filed_at, "latest"), *s, alt)
         for idx, item in enumerate(ITEMS):
             if s not in hist[item] or prior not in hist[item]:
@@ -403,7 +409,9 @@ def benchmark(conn: sqlite3.Connection, run_id: str, period: str) -> dict[str, f
 
 
 def drift_forecast(
-    known: dict[tuple[int, int], float], period: str, skip: set[tuple[int, int]] = frozenset()
+    known: dict[tuple[int, int], float],
+    period: str,
+    skip: AbstractSet[tuple[int, int]] = frozenset(),
 ) -> tuple[float | None, float | None, int]:
     """The seasonal random walk with drift (one of Foster's 1977 models) for `period` from one
     item's history `known`: (Q(t−4) + δ, δ, n), δ the mean of Q(s) − Q(s−4) over every s in
@@ -585,24 +593,34 @@ def range_cell(
     judged = missing is None and iv is not None
     edge = RR.edge_read(rows, iv) if judged else None
     read = edge.read if edge else iv
-    differs = (not (read[0] <= other <= read[1])) if judged and other is not None else None
+    differs = (
+        (not (read[0] <= other <= read[1]))
+        if judged and read is not None and other is not None
+        else None
+    )
     changes = outside = None
     if flagged is not None:
         hit = [r for r in rows if (r["period"], r["horizon"]) in flagged]
         changes, outside = len(hit), sum(not RR.is_inside(r) for r in hit)
+    fallback: tuple[int | None, int | None, dict | None, int | None] = (None, None, None, None)
+    if scaled:
+        fallback = _fallback_fields(rows, others, by_origin)
     return RangeCell(
         c.inside, c.below, c.above, c.n, quarters, clusters, c.share, list(iv) if iv else None,
         TARGET, list(ACCEPTABLE), None if missing else RN.verdict(c.share),
-        read[0] <= TARGET <= read[1] if judged else None, width, other, differs,
+        read[0] <= TARGET <= read[1] if judged and read is not None else None, width, other,
+        differs,
         RR.cover(RR.scored(by_origin)).share, changes, outside, missing, _many_inside(c, edge),
         list(w) if (w := wilson(c.share, clusters) if c.share is not None else None) else None,
         clusters if c.share is not None else None,
-        *(_fallback_fields(rows, others, by_origin) if scaled else (None,) * 4),
+        *fallback,
         list(edge.read) if edge else None,
     )  # fmt: skip
 
 
-def _fallback_fields(rows: list[dict], others: list[dict], by_origin: list[dict]) -> tuple:
+def _fallback_fields(
+    rows: list[dict], others: list[dict], by_origin: list[dict]
+) -> tuple[int, int, dict, int]:
     """n_fallback, n_fallback_by_origin, without_fallback and others_n_fallback of a scaled
     cell (backlog #785 part 2b): `rows` are its scored deduplicated rows."""
     own = [r for r in rows if not r.get("fallback")]
@@ -672,13 +690,13 @@ def _drift_diffs(xs: list[tuple[Row, ItemRow]], per_quarter: bool) -> list[float
 
 def drift_summary(xs: list[tuple[Row, ItemRow]], h: int | None) -> DriftSummary:
     """The drift benchmark over one summary cell; skill on the rows that have its forecast."""
-    have = [(r, x) for r, x in xs if x.drift is not None and x.drift.miss is not None]
-    quarters = len({r.period for r, _ in have})
+    have = [(r, x, m) for r, x in xs if x.drift is not None and (m := x.drift.miss) is not None]
+    quarters = len({r.period for r, _, _ in have})
     missing = _few("few_quarters", quarters) if quarters < MIN_QUARTERS else None
     st, verdict = _test(_drift_diffs(xs, per_quarter=h is None), h, missing)
-    bench = [x.drift.miss for _, x in have]
+    bench = [m for _, _, m in have]
     mean_b = statistics.fmean(bench) if bench else None
-    mean_w = statistics.fmean([x.miss for _, x in have]) if have else None
+    mean_w = statistics.fmean([x.miss for _, x, _ in have]) if have else None
     skill = 1 - mean_w / mean_b if mean_w is not None and mean_b else None
     return DriftSummary(
         len(have), statistics.median(bench) if bench else None, mean_b, skill,
@@ -765,7 +783,7 @@ def track_record(
     if conn.execute("SELECT 1 FROM companies WHERE ticker = ?", (ticker,)).fetchone() is None:
         raise EvaluationError(f"{ticker} has not been ingested")
     default = as_of is None
-    if default:
+    if as_of is None:
         as_of = last_ended_day(now or datetime.now(UTC))
     pairs = R.load_pairs(conn)
     known = [p for p in pairs if p.filed_at <= as_of]
@@ -979,12 +997,14 @@ def grid_rows(
     keys = sorted({(r["event_date"], r["case_id"], r["horizon"]) for r in rows
                    if r["variant"] == BASIS})  # fmt: skip
     for made, case_id, h in keys:
-        base = {i: by.get((case_id, BASIS, i, h)) for i in ITEMS}
-        if any(b is None or not _filed_by(b, on) for b in base.values()):
+        base = {i: b for i in ITEMS if (b := by.get((case_id, BASIS, i, h))) is not None}
+        if len(base) < len(ITEMS) or not all(_filed_by(b, on) for b in base.values()):
             continue
         # a masked row that is not ok stands aside, as backtest.pairs fills the baseline
-        news = {i: by.get((case_id, NEWS_VARIANT, i, h)) for i in ITEMS}
-        news = {i: r if r is not None and r["status"] == "ok" else None for i, r in news.items()}
+        looked_up = {i: by.get((case_id, NEWS_VARIANT, i, h)) for i in ITEMS}
+        news = {
+            i: r if r is not None and r["status"] == "ok" else None for i, r in looked_up.items()
+        }
         items = {i: _grid_item(i, base[i], news[i]) for i in ITEMS}
         rev = base["revenue"]
         m = month.get((rev["period"], h))
@@ -1097,6 +1117,15 @@ def grid_section(
 # -- text --------------------------------------------------------------------------------------
 
 
+def _where_held(cell: RangeHeld) -> str:
+    """Where the actual fell, or the gap's code: a range with no `held` has a `missing`."""
+    if cell.held:
+        return cell.held
+    if cell.missing is None:
+        raise ValueError(f"a range made on {cell.made_on} has neither a result nor a gap")
+    return cell.missing.code
+
+
 def _pct(value: float | None, digits: int = 1) -> str:
     return "–" if value is None else f"{value * 100:.{digits}f}%"
 
@@ -1124,6 +1153,8 @@ def render(t: TrackRecord) -> str:
             if pool == SCALED:
                 cells[-1] = cells[-1][:-1] + f", {c.n_fallback} fallback)"
                 w = c.without_fallback
+                if w is None:
+                    raise ValueError(f"the scaled cell of {s.item} has no without_fallback")
                 v = w["missing"].code if w["missing"] else w["verdict"]
                 cells.append(f"{_pct(w['share'], 0)} of {w['n_rows']} ({v})")
         verdict = s.missing.code if s.missing else (s.verdict or "–")
@@ -1140,11 +1171,13 @@ def render(t: TrackRecord) -> str:
             "|---|---|---|---|---|---|---|---|---|" + ("---|" if scaled else "")]  # fmt: skip
     for s in t.summaries:
         d = s.drift
+        if d is None:
+            raise ValueError(f"the {s.item} summary has no drift benchmark")
         verdict = d.missing.code if d.missing else (d.verdict or "–")
         wil = []
         for pool in shown:
-            w = s.ranges[pool].wilson_interval
-            wil.append(f"{_pct(w[0], 0)}–{_pct(w[1], 0)}" if w else "–")
+            wi = s.ranges[pool].wilson_interval
+            wil.append(f"{_pct(wi[0], 0)}–{_pct(wi[1], 0)}" if wi else "–")
         out.append(
             f"| {s.item} | {s.horizon or 'all'} | {d.n_rows} | {_pct(d.median_miss)} | "
             f"{_pct(d.skill, 0)} | {d.wins} of {d.wins + d.losses + d.ties} | {verdict} | "
@@ -1157,7 +1190,7 @@ def render(t: TrackRecord) -> str:
                 "|---" * (11 if scaled else 10) + "|"]  # fmt: skip
         for r in t.rows:
             x = r.items[item]
-            held = [x.ranges[p].held or x.ranges[p].missing.code for p in shown or R.POOLS]
+            held = [_where_held(x.ranges[p]) for p in shown or R.POOLS]
             if scaled and x.ranges[SCALED].fallback:
                 held[-1] += " (fallback)"
             mark = " *" if r.basis_change else ""

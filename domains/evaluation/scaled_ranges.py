@@ -15,6 +15,7 @@ from collections import defaultdict
 from collections.abc import Collection
 from dataclasses import dataclass, field
 from datetime import date
+from typing import TypeGuard
 
 import numpy as np
 
@@ -66,7 +67,7 @@ def scales(known_h: list[R.ErrorPair]) -> dict[str, dict[str, Scale | None]]:
     return {t: {i: company_scale(ps, i) for i in ITEMS} for t, ps in by_ticker.items()}
 
 
-def _has_scale(s: dict[str, Scale | None] | None) -> bool:
+def _has_scale(s: dict[str, Scale | None] | None) -> TypeGuard[dict[str, Scale]]:
     return s is not None and all(s[i] is not None for i in ITEMS)
 
 
@@ -88,7 +89,9 @@ def rescaled(
     target = sc.get(ticker)
     if not _has_scale(target):
         return [], None, 0, {}
-    out, left_out, tail = [], 0, defaultdict(lambda: [0, 0])
+    out: list[tuple[float, float]] = []
+    left_out = 0
+    tail: defaultdict[str, list[int]] = defaultdict(lambda: [0, 0])
     for p in known_h:
         own = sc[p.ticker]
         if not _has_scale(own):
@@ -96,9 +99,9 @@ def rescaled(
             continue
         # rescale_error refuses a miss below the smallest normal float (#802); unreachable here:
         # stored misses are 2.7e-5 or more and both scales are floored (FLOOR).
-        out.append(tuple(
-            fm.rescale_error(getattr(p, i), own[i].value, target[i].value) for i in ITEMS
-        ))  # fmt: skip
+        revenue, ebit = (fm.rescale_error(getattr(p, i), own[i].value, target[i].value)
+                         for i in ITEMS)  # fmt: skip
+        out.append((revenue, ebit))
         z = max(abs(getattr(p, i)) / own[i].value for i in ITEMS)
         tail[p.ticker][0] += 1
         tail[p.ticker][1] += z > Z_TAIL
@@ -131,7 +134,7 @@ def scaled_ranges(
         rev_s, ebit_s = samples[h]
         revenue = fm.apply_revenue_error(np.asarray(rev_s, dtype=float), e_rev)
         ebit = fm.apply_margin_error(np.asarray(ebit_s, dtype=float), e_ebit, revenue)
-        q = [R.draw_percentiles(x, idx, len(moved)) for x in (revenue, ebit)]
+        q = [R.p10_p50_p90(x, idx, len(moved)) for x in (revenue, ebit)]
         out[h] = ScaledRange(h, R.Range(h, len(moved), quarters, q[0], q[1]), target, left_out,
                              tail)  # fmt: skip
     return out
@@ -257,9 +260,10 @@ def better(results: list[ItemResult]) -> bool:
             return False
         if x.in_band[POOL] < x.in_band["pooled"]:
             return False
-        if x.mean_score[POOL] is None or x.mean_score["pooled"] is None:
+        mine, pooled = x.mean_score[POOL], x.mean_score["pooled"]
+        if mine is None or pooled is None:
             return False
-        if not x.mean_score[POOL] < x.mean_score["pooled"]:
+        if not mine < pooled:
             return False
     return any(x.in_band[POOL] > x.in_band["pooled"] for x in results)
 

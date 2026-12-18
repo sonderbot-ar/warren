@@ -21,6 +21,7 @@ import sqlite3
 import threading
 from dataclasses import asdict, dataclass, field, replace
 from datetime import date
+from typing import Any
 
 import numpy as np
 
@@ -472,7 +473,7 @@ def bands(
             bs.append(third[h])
             for b in bs:
                 share = very_wide(b.revenue, middle[h][0])
-                if share is not None:
+                if share is not None and b.revenue is not None:  # share is None without one
                     b.notes.append(_very_wide(h, b.revenue, middle[h][0], share))
     return out
 
@@ -486,14 +487,14 @@ def basis_flags(conn: sqlite3.Connection, ticker: str, on: date) -> set[tuple[st
 
 def basis_flag_dates(
     conn: sqlite3.Connection, ticker: str, on: date
-) -> dict[tuple[str, str, str], date]:
+) -> dict[tuple[str, str, str], date | None]:
     """`basis_flags` with each flag's own date: the newest filing behind its quarter's revenue
     and EBIT actuals (the day `hindsight` reads the year-before comparative on), so a check can
     compare it with the stored `actual_filed_at` (backlog #789)."""
     from domains.evaluation.hindsight import FactReads, against_actuals
 
     reads = FactReads(conn)  # every origin of the company reads the same filings (#252)
-    out = {}
+    out: dict[tuple[str, str, str], date | None] = {}
     for o in conn.execute(
         "SELECT origin_id, run_id FROM forecast_origins WHERE ticker = ? AND status = 'ok' "
         "AND as_of < ? ORDER BY origin_id",
@@ -707,8 +708,13 @@ def coverage_cells(
                     bound = edge.read
                     notes.append(edge_note(edge))
                 read = bound or iv
-                if scope == "company" and judged and alls.get(item) is not None:
-                    differs = not (read[0] <= alls[item] <= read[1])
+                if (
+                    scope == "company"
+                    and judged
+                    and read is not None
+                    and (whole := alls.get(item)) is not None
+                ):
+                    differs = not (read[0] <= whole <= read[1])
                 changes = outside = None
                 if scope == "company" and flags is not None:
                     hit = [r for r in rs if (r["subject_id"], r["period"], item) in flags]
@@ -720,7 +726,7 @@ def coverage_cells(
                     pool, scope, item, c.inside, c.below, c.above, c.n, quarters, clusters,
                     share, list(iv) if iv else None, TARGET, list(ACCEPTABLE),
                     None if missing else verdict(share),
-                    None if not judged else read[0] <= TARGET <= read[1],
+                    None if not judged or read is None else read[0] <= TARGET <= read[1],
                     differs, width[item], changes, outside, R.ROLLING_FROM, missing, notes,
                     sum(bool(r.get("fallback")) for r in rs) if pool == SCALED else None,
                     per_horizon(rs), list(bound) if bound else None,
@@ -775,7 +781,7 @@ def path_note(conn: sqlite3.Connection, run_id: str) -> Coded | None:
     if grand["parent_run_id"] is not None:  # whatif.revalue refuses a what-if of a what-if
         raise EvaluationError(f"{run_id}'s parent {parent} is itself a what-if")
     mine, theirs = _path(load_assumptions(conn, run_id)), _path(load_assumptions(conn, parent))
-    changed = []
+    changed: list[dict[str, Any]] = []
     for p, (rev, ebit) in mine.items():
         items = [i for i, a, b in (("revenue", rev, theirs[p][0]), ("ebit", ebit, theirs[p][1]))
                  if a != b]  # fmt: skip
@@ -874,7 +880,7 @@ def choices_note(conn: sqlite3.Connection, run_id: str, known: list[R.ErrorPair]
     rows = _user_rows(conn, sorted({*origin_runs, root}))
     mine = _choices(rows[root])
     theirs = [_choices(rows[r]) for r in origin_runs]
-    differs = []
+    differs: list[dict[str, Any]] = []
     for name, value in mine.items():
         counts: dict = {}
         for c in theirs:

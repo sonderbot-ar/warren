@@ -12,6 +12,7 @@ import json
 import sqlite3
 import statistics
 from collections import defaultdict
+from collections.abc import Mapping
 from dataclasses import asdict, dataclass
 from datetime import date
 from pathlib import Path
@@ -94,7 +95,7 @@ def streak(
     ticker: str,
     item: str,
     on: date,
-    flags: dict[tuple[str, str, str], date | None],
+    flags: Mapping[tuple[str, str, str], date | None],
     coverage_ends: date | None = None,
 ) -> Streak:
     """The run of same-sign quarter-1 misses ending at the newest quarter reported by `on`.
@@ -109,7 +110,7 @@ def streak(
     if not by_period:
         return Streak(ticker, item, 0, None, None, None, None, "history")
     last = max(by_period, key=parse_label)
-    last_filed = max(r.filed_at for r in by_period[last])
+    last_filed = max(r.filed_at for r in by_period[last] if r.filed_at is not None)
     if coverage_ends is not None and coverage_ends <= on:
         return Streak(ticker, item, 0, None, None, last, last_filed, "history_cut")
     oldest = min(by_period, key=parse_label)
@@ -228,7 +229,12 @@ class ItemTest:
 
 
 def _share(rows: list[dict]) -> float | None:
-    return sum(map(RR.is_inside, rows)) / len(rows) if rows else None
+    return _share_of(rows) if rows else None
+
+
+def _share_of(rows: list[dict]) -> float:
+    """Share inside, of rows that are not empty."""
+    return sum(map(RR.is_inside, rows)) / len(rows)
 
 
 def within_difference(on: list[dict], off: list[dict], leave: str | None = None) -> float | None:
@@ -240,7 +246,7 @@ def within_difference(on: list[dict], off: list[dict], leave: str | None = None)
         a = [r for r in on if r["ticker"] == t]
         b = [r for r in off if r["ticker"] == t]
         if a and b:
-            num += len(a) * (_share(b) - _share(a))
+            num += len(a) * (_share_of(b) - _share_of(a))
             den += len(a)
     return num / den if den else None
 
@@ -326,7 +332,8 @@ def months(start: date, end: date) -> list[date]:
 
 def mark(rows: list[dict], states: dict[tuple[str, str, str], Streak]):
     """Split rows into on and off by their company and item's streak on the origin's date."""
-    on, off = [], []
+    on: list[dict] = []
+    off: list[dict] = []
     for r in rows:
         (on if states[(r["ticker"], r["item"], r["as_of"])].on else off).append(r)
     return on, off
@@ -366,7 +373,7 @@ def run_test(conn: sqlite3.Connection, n: int | None = None) -> StreakTest:
     ms = months(R.ROLLING_FROM, newest)
     fire, counts = {}, {}
     for item in ITEMS:
-        f = {"months": len(ms)}
+        f: dict[str, float] = {"months": len(ms)}
         all_on = 0
         dist: dict[str, dict[int, int]] = {"all": defaultdict(int), "2021": defaultdict(int)}
         for t in tickers:

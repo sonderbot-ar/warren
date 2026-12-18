@@ -28,6 +28,7 @@ from domains.evaluation.harness import (
     parse_label,
     score,
 )
+from domains.fundamentals.facts import Mode
 from domains.fundamentals.schemas import Fact
 
 MISS_UNITS = {"revenue": "fraction_of_actual", "ebit": "fraction_of_actual_revenue"}
@@ -151,7 +152,7 @@ class FactReads:
         self._facts: dict[tuple[str, date, str], Mapping[tuple, Fact]] = {}
         self._filings: dict[str, Filings] = {}
 
-    def quarterly(self, cik: str, on: date, mode: str) -> Mapping[tuple, Fact]:
+    def quarterly(self, cik: str, on: date, mode: Mode) -> Mapping[tuple, Fact]:
         """Read-only: one run can't change what the next run reads."""
         key = (cik, on, mode)
         if key not in self._facts:
@@ -202,7 +203,9 @@ def against_actuals(
         known = history.get(("history:ebit", prior)) or (
             history[("history:ebit", ebit_rows[-1])] if ebit_rows else None
         )
-        ebit_facts, ebit_gap, alternative = None, None, None
+        ebit_facts: list[Fact] | None = None
+        ebit_gap: Coded | None = None
+        alternative: int | None = None
         if known is None:
             ebit_gap = Coded(
                 "no_definition",
@@ -212,8 +215,8 @@ def against_actuals(
         else:
             alternative = _alternative(known.method)
             chain = CHAINS["ebit"][alternative]
-            chosen = [facts.get((n, year, f"Q{q}")) for n in chain]
-            if all(chosen):
+            chosen = [f for n in chain if (f := facts.get((n, year, f"Q{q}"))) is not None]
+            if len(chosen) == len(chain):
                 ebit_facts = chosen
             else:
                 others = [
@@ -238,17 +241,19 @@ def against_actuals(
             if alternative is not None
             else (None, None)
         )
-        actuals = {"revenue": ([revenue], revenue.value)}
+        actuals: dict[str, tuple[list[Fact], float]] = {"revenue": ([revenue], revenue.value)}
         if ebit_facts:
             actuals["ebit"] = (ebit_facts, sum(f.value for f in ebit_facts))
         items = []
         for idx, name in enumerate(ITEMS):
             if name not in actuals:
+                if ebit_gap is None:  # above, either ebit_facts or ebit_gap is set
+                    raise EvaluationError(f"{run_id} {period}: {name} has no actual and no gap")
                 items.append(_gap(name, forecasts[name], ebit_gap, revenue.unit))
                 continue
             used, value = actuals[name]
-            extra = {"actual": value, "derived": any(f.derived for f in used),
-                     "filings": _filings(used, filings)}  # fmt: skip
+            derived, used_filings = any(f.derived for f in used), _filings(used, filings)
+            extra = {"actual": value, "derived": derived, "filings": used_filings}
             code = _basis_change(name, period, prior, basis.get((name, prior)), comp[idx],
                                  (name, prior) in changed)  # fmt: skip
             basis[(name, period)] = value
@@ -263,9 +268,8 @@ def against_actuals(
                              f"{period}: the actual is zero, so the miss has no scale")  # fmt: skip
                 items.append(_gap(name, forecasts[name], code, revenue.unit, **extra))
                 continue
-            extra.pop("actual")
             items.append(Item(name, revenue.unit, forecasts[name], value, abs(signed), signed,
-                              MISS_UNITS[name], **extra))  # fmt: skip
+                              MISS_UNITS[name], derived, used_filings))  # fmt: skip
         start = revenue.period_start
         days = (revenue.period_end - start).days + 1 if start else None
         quarters.append(Quarter(period, year, f"Q{q}", horizon, revenue.period_end, days, items))

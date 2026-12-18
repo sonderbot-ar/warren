@@ -346,8 +346,8 @@ def _groups(rows, info, shocks) -> list[str]:
         cells = []
         for v in SHOCKED[:2]:
             for item in ITEMS:
-                ds = [diffs.get((v, item), {}).get(c) for c in cases]
-                ds = [d for d in ds if d is not None]
+                looked_up = [diffs.get((v, item), {}).get(c) for c in cases]
+                ds = [d for d in looked_up if d is not None]
                 cells.append(_pts(statistics.fmean(ds)) if ds else "n/a")
         out.append(f"| {name} | {len(cases)} | {' | '.join(cells)} |")
     controls = sorted(c for c, r in info.items() if r["event_type"] == "control")
