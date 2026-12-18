@@ -728,13 +728,20 @@ def coverage_cells(
                 elif scope == "all":
                     notes.append(_unchecked(ticker))
                 cells.append(Cell(
-                    pool, scope, item, c.inside, c.below, c.above, c.n, quarters, clusters,
-                    share, list(iv) if iv else None, TARGET, list(ACCEPTABLE),
-                    None if missing else verdict(share),
-                    None if not judged or read is None else read[0] <= TARGET <= read[1],
-                    differs, width[item], changes, outside, R.ROLLING_FROM, missing, notes,
-                    sum(bool(r.get("fallback")) for r in rs) if pool == SCALED else None,
-                    per_horizon(rs), list(bound) if bound else None,
+                    pool=pool, scope=scope, item=item, inside=c.inside, below=c.below,
+                    above=c.above, n=c.n, n_quarters=quarters, n_clusters=clusters,
+                    share=share, interval=list(iv) if iv else None, target=TARGET,
+                    acceptable=list(ACCEPTABLE), verdict=None if missing else verdict(share),
+                    target_in_interval=(
+                        None if not judged or read is None else read[0] <= TARGET <= read[1]
+                    ),
+                    differs_from_all=differs, width=width[item], basis_changes=changes,
+                    basis_changes_outside=outside, origins_from=R.ROLLING_FROM,
+                    missing=missing, notes=notes,
+                    n_fallback=(
+                        sum(bool(r.get("fallback")) for r in rs) if pool == SCALED else None
+                    ),
+                    by_horizon=per_horizon(rs), bound=list(bound) if bound else None,
                 ))  # fmt: skip
     return cells
 
