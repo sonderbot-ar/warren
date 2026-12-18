@@ -72,6 +72,12 @@ def _clusters(rows: list[dict]) -> dict[tuple[int, int], list[bool]]:
     return dict(sorted(out.items()))
 
 
+def n_clusters(rows: list[dict]) -> int:
+    """The scored rows' distinct calendar quarters: the bootstrap's clusters, a cell's
+    `n_clusters` and the `k` of its edge read (backlog #862), counted in this one place."""
+    return len(_clusters(rows))
+
+
 def _interval(shares: np.ndarray) -> tuple[float, float]:
     lo, hi = np.percentile(shares, [5, 95])
     return float(lo), float(hi)
@@ -122,7 +128,7 @@ def edge_read(rows: list[dict], interval: tuple[float, float] | None) -> EdgeRea
     calendar quarters (scored clusters, as the bootstrap resamples). None: the bootstrap
     stands."""
     rs = scored(rows)
-    k = len(_clusters(rs))
+    k = n_clusters(rs)
     if not k or interval is None:
         return None
     c = cover(rs)

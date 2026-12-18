@@ -586,7 +586,7 @@ def range_cell(
     rows = RR.scored(mine)
     c = RR.cover(rows)
     quarters = len({r["period"] for r in rows})
-    clusters = len({RR.calendar_quarter(r["period_end"]) for r in rows})
+    clusters = RR.n_clusters(rows)
     iv = RR.cluster_bootstrap(rows) if rows else None
     other = RR.cover(RR.scored(others)).share
     missing = _few("few_scored", quarters) if quarters < MIN_QUARTERS else None

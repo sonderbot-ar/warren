@@ -681,10 +681,11 @@ def coverage_cells(
                     and (scope == "all" or r["ticker"] == ticker)]  # fmt: skip
             width = RR.widths(mine)
             for item in ITEMS:
-                rs = [r for r in mine if r["item"] == item]
+                # scored rows only, as the cover and the edge read count (backlog #862)
+                rs = RR.scored([r for r in mine if r["item"] == item])
                 c = cover(rs)
                 quarters = len({(r["ticker"], r["period"]) for r in rs})
-                clusters = len({RR.calendar_quarter(r["period_end"]) for r in rs})
+                clusters = RR.n_clusters(rs)
                 missing = None
                 if on <= R.ROLLING_FROM:
                     missing = Coded(
