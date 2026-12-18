@@ -16,7 +16,7 @@ from collections import defaultdict
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
 from datetime import date, timedelta
-from typing import Literal
+from typing import Literal, TypeGuard
 
 from domains.fundamentals.filing_order import Filing, later_same_day
 from domains.fundamentals.schemas import Fact, OwnTagCheck
@@ -208,8 +208,8 @@ class FilingDates(dict[str, date]):
 
     later: frozenset[str] = frozenset()
 
-    def __init__(self, dates: Mapping[str, date] = (), later: Iterable[str] = ()):
-        super().__init__(dates)
+    def __init__(self, dates: Mapping[str, date] | None = None, later: Iterable[str] = ()):
+        super().__init__(dates or {})
         self.later = frozenset(later)
 
 
@@ -971,9 +971,20 @@ def _derive(minuend: Fact, subtrahends: list[Fact], fiscal_period: str) -> Fact:
         filed_at=max(f.filed_at for f in inputs),
         restated=any(restated),
         derived=True,
-        inputs=list(dict.fromkeys(a for f in inputs for a in (f.inputs or [f.accession_no]))),
+        inputs=list(dict.fromkeys(a for f in inputs for a in _sources(f))),
         mixed_vintage=any(restated) and not all(restated),
     )
+
+
+def _sources(fact: Fact) -> list[str]:
+    """The filings behind a fact: a derived fact's inputs, or a reported fact's own accession."""
+    if fact.inputs:
+        return fact.inputs
+    if fact.accession_no is None:
+        raise ValueError(
+            f"{fact.canonical_name} {fact.period_end} has neither inputs nor an accession"
+        )
+    return [fact.accession_no]
 
 
 # Which periods make a quarter, in the order they are tried: minuend, then what is subtracted.
@@ -1133,7 +1144,7 @@ def _quarters_for_flow(
     its year's is derived on the year's tag instead (backlog #324, `_on_year_tag`), unless
     `tagged` shows the quarter's own tag no longer agrees with its year (backlog #329).
     """
-    q = {p: year[p] for p in ("Q1", "Q2", "Q3", "Q4") if p in year}
+    q: dict[str, Fact] = {p: year[p] for p in ("Q1", "Q2", "Q3", "Q4") if p in year}
 
     def place(period: str, minuend: str, subtrahends: list[Fact]) -> None:
         derived = _derive(year[minuend], subtrahends, period)
@@ -1157,18 +1168,23 @@ def _quarters_for_flow(
                 place("Q4", "FY", [year["M9"]])
             elif {"Q1", "Q2", "Q3"} <= q.keys():
                 place("Q4", "FY", [q["Q1"], q["Q2"], q["Q3"]])
-        for period in ("Q2", "Q3", "Q4") if ranks else ():
-            if period not in year or q.get(period) is not year[period]:
-                continue  # not reported, or already derived
-            on_year_tag = _on_year_tag(year, period, ranks, tagged)
-            if on_year_tag is not None and on_year_tag.kept is not None:
-                q[period] = year[period].model_copy(update={"kept_on_own_tag": on_year_tag.kept})
-            elif on_year_tag is not None:
-                minuend, subtracted = on_year_tag.minuend, on_year_tag.subtracted
-                derived = _derive(minuend, subtracted, period)
-                if basis is not None:
-                    derived = basis.place(derived, minuend, subtracted)
-                q[period] = derived.model_copy(update={"narrower_tag": year[period].xbrl_concept})
+        if ranks:  # a narrower quarter tag moves to its year's only with the concept map
+            for period in ("Q2", "Q3", "Q4"):
+                if period not in year or q.get(period) is not year[period]:
+                    continue  # not reported, or already derived
+                on_year_tag = _on_year_tag(year, period, ranks, tagged)
+                if on_year_tag is not None and on_year_tag.kept is not None:
+                    q[period] = year[period].model_copy(
+                        update={"kept_on_own_tag": on_year_tag.kept}
+                    )
+                elif on_year_tag is not None:
+                    minuend, subtracted = on_year_tag.minuend, on_year_tag.subtracted
+                    derived = _derive(minuend, subtracted, period)
+                    if basis is not None:
+                        derived = basis.place(derived, minuend, subtracted)
+                    q[period] = derived.model_copy(
+                        update={"narrower_tag": year[period].xbrl_concept}
+                    )
     return [q[p] for p in ("Q1", "Q2", "Q3", "Q4") if p in q]
 
 
@@ -1209,7 +1225,7 @@ def _flow_years(facts: list[Fact]) -> tuple[list[Fact], dict[tuple, dict[str, Fa
     for fact in _one_per_period(_as_q4(facts)):
         if fact.period_start is None:
             instants.append(fact)
-        else:
+        elif fact.fiscal_period is not None:  # placed: ingest sets the year and period together
             years[(fact.canonical_name, fact.fiscal_year)][fact.fiscal_period] = fact
     return instants, years
 
@@ -1240,7 +1256,8 @@ class _Basis:
     filed_at: Mapping[str, date] = field(default_factory=FilingDates)
 
     def place(self, derived: Fact, minuend: Fact, subtrahends: list[Fact]) -> Fact:
-        if not derived.restated:
+        period = derived.fiscal_period
+        if not derived.restated or period is None:
             return derived
         newest = max(self._vintage(f) for f in subtrahends)
         versions = self._paired_tag(minuend, subtrahends)
@@ -1251,12 +1268,13 @@ class _Basis:
             for v in versions
             if fact_moment(v, self.filed_at) >= newest and v.value * minuend.value >= 0
         ]
+        paired: Fact | None
         if later:
-            paired = _derive(later[0], subtrahends, derived.fiscal_period)
+            paired = _derive(later[0], subtrahends, period)
         elif versions and versions[0].value * minuend.value < 0:
             return derived  # the year as first filed has the wrong sign: no fallback
         else:
-            paired = self.first.get(derived.fiscal_period)
+            paired = self.first.get(period)
             if paired is None or not paired.derived:
                 return derived  # no first-filed derivation of this quarter: kept as it is
         if paired.value == derived.value:
@@ -1339,7 +1357,9 @@ def _quarterly(
             first_quarters = _quarters_for_flow(
                 first_year, ranks=ranks, tagged=tagged, filed_at=filed_at
             )
-            first = {q.fiscal_period: q for q in first_quarters}
+            first: dict[str, Fact] = {
+                q.fiscal_period: q for q in first_quarters if q.fiscal_period is not None
+            }
             basis = _Basis(versions or {}, first, tagged or {}, filed_at or FilingDates())
         quarters.extend(_quarters_for_flow(year, earliest, basis, ranks, tagged, filed_at))
     return sorted(quarters, key=lambda f: (f.canonical_name, f.period_end))
@@ -1371,7 +1391,7 @@ SMALLEST_ROUNDING_UNIT = 10**7
 NOTE_TAGS = frozenset({"us-gaap:LongTermDebtMaturitiesRepaymentsOfPrincipalInNextTwelveMonths"})
 
 
-def lease_inclusive(fact: Fact | None) -> bool:
+def lease_inclusive(fact: Fact | None) -> TypeGuard[Fact]:
     """Whether a debt fact's tag includes finance (capital) leases."""
     return fact is not None and (
         "CapitalLease" in fact.xbrl_concept or "FinanceLease" in fact.xbrl_concept

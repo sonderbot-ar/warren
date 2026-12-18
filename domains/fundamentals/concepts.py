@@ -91,7 +91,8 @@ def load_concept_map(
         paths = [CONCEPT_MAP_PATH, reported_path or CONCEPT_MAP_REPORTED_PATH]
     else:
         paths = [path] + ([reported_path] if reported_path else [])
-    raw, files = [], {}
+    raw: list[tuple[str, dict[str, str]]] = []
+    files: dict[str, set[str]] = {}
     for source in paths:
         with open(source, newline="") as f:
             reader = csv.DictReader(f)
@@ -104,22 +105,24 @@ def load_concept_map(
 
     known = {c.ticker for c in load_universe()}
     errors, rows, lines = [], [], []  # lines[i]: the file and line of rows[i] (backlog #528)
-    for line, r in raw:
-        if None in r or None in r.values():
+    for line, cells in raw:
+        if None in cells or None in cells.values():
             errors.append(f"{line}: wrong number of fields (quote any field with a comma)")
             continue
-        if not r["priority"].isdigit():
+        if not cells["priority"].isdigit():
             errors.append(f"{line}: priority must be a positive integer")
             continue
         row = ConceptRow(
-            canonical_name=r["canonical_name"].strip(),
-            xbrl_concept=r["xbrl_concept"].strip(),
-            priority=int(r["priority"]),
-            unit=r["unit"].strip(),
-            period_type=r["period_type"].strip(),
-            definition=r["definition"].strip(),
-            gate=r["gate"].strip(),
-            companies=frozenset(t.strip() for t in r.get("companies", "").split(";") if t.strip()),
+            canonical_name=cells["canonical_name"].strip(),
+            xbrl_concept=cells["xbrl_concept"].strip(),
+            priority=int(cells["priority"]),
+            unit=cells["unit"].strip(),
+            period_type=cells["period_type"].strip(),
+            definition=cells["definition"].strip(),
+            gate=cells["gate"].strip(),
+            companies=frozenset(
+                t.strip() for t in cells.get("companies", "").split(";") if t.strip()
+            ),
         )
         if not row.xbrl_concept.startswith(TAXONOMIES):
             errors.append(f"{line}: {row.xbrl_concept} must start with one of {TAXONOMIES}")

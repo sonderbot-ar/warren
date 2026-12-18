@@ -202,14 +202,14 @@ def coverage_gap(cik: str | None, as_of: date) -> tuple[str, dict] | None:
         if cik is not None and company.cik == cik and ends and as_of >= ends:
             text = (
                 f"{company.ticker} (CIK {cik}) as of {as_of.isoformat()}: filings from "
-                f"{company.history_ends.isoformat()} onward are on another CIK and are "
+                f"{ends.isoformat()} onward are on another CIK and are "
                 f"missing here, so recent periods will be absent. {company.note}"
             )
             fields = {
                 "ticker": company.ticker,
                 "cik": cik,
                 "as_of": as_of.isoformat(),
-                "history_ends": company.history_ends.isoformat(),
+                "history_ends": ends.isoformat(),
                 "reason": company.reason,
                 "successor_cik": company.successor_cik,
                 "successor_name": company.successor_name,

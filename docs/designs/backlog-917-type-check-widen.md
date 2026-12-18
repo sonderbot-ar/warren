@@ -94,3 +94,51 @@ None. `webapp/` imports `PipelineError` nowhere (checked), and no call, field, c
 ## What is next (after part 2)
 
 `webapp/` (4 findings, the front-end team's code: post in `docs/team-sync.md` first), then fundamentals (74), evaluation (124), analysis (188), each its own patch under #917.
+
+---
+
+# Part 3: the type check widens to the filings layer (`domains/fundamentals/`)
+
+Status: PR open (dec.18.2026). Branch `backlog-917-mypy-fundamentals`.
+
+## Problem
+
+After part 2, the next directory #917 names that is engine code is `domains/fundamentals/` (SEC filings: ingest, facts, quality report, revenue parts). `webapp/` (4 findings) is the front-end team's code and waits for its lead. Measured on this branch (mypy 2.5.0, the part 2 configuration, every pinned dependency installed): 74 findings in 7 files, no new third-party library, so no new override. They fall in four kinds:
+
+- **Optional values the control flow already rules out** (46): a derived quarter's parts each carry a filing and a cut-off; a fact placed in the fiscal calendar has a fiscal period as well as a year; a quarter kept on its own tag carries its check; a gap is computed whenever a total is; a year-earlier result exists whenever its period does.
+- **Fields typed wider than any value they hold** (14): `AxisView.tag` and `AxisView.filing` were `X | None`, but both constructors always set them; now `str` and `Row`.
+- **Variables reused with another type** (9): a loop variable or `params` dict reused for a second shape (`concepts.py`, `quality.py`, `__main__.py`, `revenue_parts.py`).
+- **Defaults and inferred types** (5): `FilingDates(dates=())`, `_left_out(used=frozenset())` on a `set` parameter, two empty lists, `parse_segments` building `tuple[str, ...]`.
+
+## Plan
+
+**Step 0. This section.** As in parts 1 and 2, the design review is the gatekeeper's PR review: configuration plus type fixes, no change on stored data.
+
+**Step 1. The scope and the 74 findings (one commit).**
+
+1. `pyproject.toml` `files` gains `domains/fundamentals`; `tests/shared_kernel/test_type_check.py` `SCOPE` keeps it there.
+2. `facts.py`: `_sources(fact)` gives a fact's filings (a derived fact's `inputs`, else its own accession) and raises `ValueError` naming the fact when it has neither (before, `None` went into `inputs` and failed the model's validation). `lease_inclusive` returns `TypeGuard[Fact]`. `_flow_years` files a duration fact only when it has a fiscal period (ingest sets the year and period together, and `_one_per_period` already drops a fact with no year); `_Basis.place` returns a quarter with no period as it is. The narrower-tag pass runs under `if ranks:` instead of looping over an empty tuple. `FilingDates` defaults to `None` dates.
+3. `revenue_parts.py`: `AxisView.tag: str`, `AxisView.filing: Row`; `_cutoff(view)` reads a derived view's cut-off or raises `ValueError`; `_filing_dict` raises `ValueError` on a missing filing (before, `AttributeError`); the Q4 subtraction, reconciliation and split difference read totals and the gap after a `None` check the earlier code already implied; `_with_changes` adds changes only with a year-earlier result (both callers compute it whenever the earlier period exists, so this is the same branch).
+4. `quality.py`, `concepts.py`, `universe.py`, `ingest.py`, `__main__.py`: renamed loop variables, annotated containers, the `ends` already checked read instead of the field again, the successor branch tested on both arguments the guard above it pairs.
+5. `domains/analysis/reading_rules.md`: a row under version 19 for the new fingerprint (facts, concepts, quality and universe are in it); no read, selection or derivation changes.
+6. Tests: `tests/fundamentals/test_type_guards.py` checks each new guard names what is missing, `FilingDates()` and `lease_inclusive(None)`, and that `parse_segments` keeps a value with `=` in it as before.
+
+Exit: `mypy` clean on 64 files; ruff, ruff format and the full pytest suite green.
+
+## Alternatives considered
+
+- **`assert x is not None`.** Asserts vanish under `python -O` (parts 1 and 2).
+- **`typing.cast`.** Hides the case instead of naming it.
+- **Split `revenue_parts.py` (40 findings) into its own patch.** mypy's scope is per directory here; listing files one by one would make the scope test weaker. One reviewer pass covers the directory.
+
+## Files
+
+`pyproject.toml`, `domains/fundamentals/{facts,revenue_parts,quality,concepts,universe,ingest,__main__}.py`, `domains/analysis/reading_rules.md`, `tests/shared_kernel/test_type_check.py`, `tests/fundamentals/test_type_guards.py`, this doc.
+
+## Product impact
+
+None. The app reads `revenue_parts` output; no key, code, text or number in it changes. The only new errors fire on inputs the engine never builds.
+
+## What is next (after part 3)
+
+`webapp/` (4 findings, the front-end team's: post in `docs/team-sync.md` first), then evaluation (124) and analysis (188), each its own patch under #917.
