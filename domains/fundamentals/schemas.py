@@ -83,3 +83,18 @@ class Fact(BaseModel):
             "its own tag disagrees with its year (backlog #329, #336); otherwise None"
         ),
     )
+
+    def fiscal(self) -> tuple[int, str]:
+        """The fiscal year and period, for a fact read by them. Ingest sets the two together and
+        the quarterly and annual reads keep only facts with both, so a ValueError naming the
+        fact here means a broken row, not a balance or a derived figure."""
+        if self.fiscal_year is None or self.fiscal_period is None:
+            raise ValueError(f"{self.canonical_name} {self.period_end}: no fiscal year or period")
+        return self.fiscal_year, self.fiscal_period
+
+    def own_accession(self) -> str:
+        """The filing of a reported (not derived) fact. Ingest stores every reported figure with
+        its accession, so a ValueError naming the fact here means a broken row."""
+        if self.accession_no is None:
+            raise ValueError(f"{self.canonical_name} {self.period_end}: a figure with no filing")
+        return self.accession_no

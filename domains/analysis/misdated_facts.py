@@ -119,6 +119,8 @@ def misdated_fact(
 ) -> MisdatedFact | None:
     """The listed row for a fact, or None: listed exactly when `is_misdated` says so, since both
     read the same table (backlog #613, the cost-of-debt chart's `misdated_fact_left_out`)."""
+    if fiscal_year is None or accession_no is None:
+        return None  # no listed row lacks either
     return _by_key().get((item, fiscal_year, accession_no))
 
 

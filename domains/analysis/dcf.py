@@ -89,12 +89,17 @@ class Valuation:
 
 
 def index_rows(assumptions: Iterable[Assumption]) -> dict[str, dict[str, float]]:
-    """A run's rows as {name: {period: value}}; two rows for one name and period are refused."""
+    """A run's rows with a value as {name: {period: value}}; two rows for one name and period are
+    refused. A choice of method has no value (`Assumption.value` is None only there) and no number
+    to look up, so it is left out; `terminal_method` reads it from the rows."""
     rows: dict[str, dict[str, float]] = {}
+    seen: set[tuple[str, str]] = set()
     for a in assumptions:
-        if a.period in rows.get(a.name, {}):
+        if (a.name, a.period) in seen:
             raise DCFInputError(f"two rows for {a.name} {a.period}")
-        rows.setdefault(a.name, {})[a.period] = a.value
+        seen.add((a.name, a.period))
+        if a.value is not None:
+            rows.setdefault(a.name, {})[a.period] = a.value
     return rows
 
 

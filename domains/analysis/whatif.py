@@ -191,6 +191,22 @@ class RowChange:
     # buyback (shares, equity_market_value), relevered (beta), floored_at_risk_free (cost_of_debt)
     how: str
 
+    @property
+    def before_value(self) -> float:
+        """`before` for a row read as a number: every row but the terminal switch's."""
+        return _number(self, self.before)
+
+    @property
+    def after_value(self) -> float:
+        """`after` for a row read as a number: every row but the terminal switch's."""
+        return _number(self, self.after)
+
+
+def _number(change: RowChange, value: float | str) -> float:
+    if isinstance(value, str):
+        raise ValueError(f"{change.name} {change.period} changes a method, not a number")
+    return value
+
 
 @dataclass(frozen=True)
 class Line:
@@ -310,18 +326,18 @@ def _changed_rows(
     # stage 3: the numbers, in the order the changes were given
     for c in list(out.values()):
         if c.how in ("set", "add"):
-            _check_bounds(c.name, c.after)
+            _check_bounds(c.name, c.after_value)
     if (DEBT, SINGLE) in out:
         out |= _leverage_rows(index, out, floored)
     rf_key, tg_key = ("risk_free", SINGLE), ("terminal_growth", SINGLE)
     if rf_key in out and tg_key not in out and _follows_risk_free(rows):
-        before = index[tg_key].value
-        out[tg_key] = RowChange(*tg_key, before, out[rf_key].after, "follows_risk_free")
+        before = index[tg_key].number()
+        out[tg_key] = RowChange(*tg_key, before, out[rf_key].after_value, "follows_risk_free")
     touched_growth = any(c.name == "revenue_growth" for c in changes)
     if tg_key in out and not touched_growth and _fades(rows):
-        shift = out[tg_key].after - out[tg_key].before
+        shift = out[tg_key].after_value - out[tg_key].before_value
         for i, period in enumerate(periods):
-            before = index[("revenue_growth", period)].value
+            before = index[("revenue_growth", period)].number()
             after = before + shift * (forecast_year(i) - 1) / 4
             if after != before:
                 _check_bounds("revenue_growth", after)
@@ -341,7 +357,8 @@ def _shape_rows(
     (backlog #241)."""
     index = {(a.name, a.period): a for a in rows}
     # the parent has no `wacc` row: a set WACC starts from the WACC the parent computed
-    before_of = {key: a.value for key, a in index.items()}
+    # a choice of method (no value) is never a number to change: `_targets` refuses its name
+    before_of = {key: a.value for key, a in index.items() if a.value is not None}
     before_of.setdefault((dcf.WACC_SET, SINGLE), parent_outputs[("wacc", SINGLE)])
     periods = dcf.forecast_periods(dcf.index_rows(rows))[1]
     out: dict[tuple[str, str], RowChange] = {}
@@ -391,8 +408,13 @@ def _shape_rows(
             before = before_of[key]
             if change.value is not None:
                 after, how = change.value, "set"
-            else:
+            elif change.delta is not None:
                 after, how = before + change.delta, "add"
+            else:  # unreachable: `_targets` refuses a change with neither
+                raise _refuse(
+                    "value_and_delta",
+                    f"{change.name}: give a value or a delta, not both or neither",
+                )
             out[key] = RowChange(change.name, period, before, after, how)  # bounds in stage 3
     return index, out, periods
 
@@ -413,13 +435,14 @@ def _leverage_rows(
 
     def child(name: str) -> float:
         c = out.get((name, SINGLE))
-        return index[(name, SINGLE)].value if c is None else c.after
+        return index[(name, SINGLE)].number() if c is None else c.after_value
 
     debt = out[(DEBT, SINGLE)]
     price = index[("price", SINGLE)]  # checked by _refuse_debt_request
-    d_before, d_after = debt.before, debt.after
-    shares, equity = index[("shares", SINGLE)].value, index[("equity_market_value", SINGLE)].value
-    shares_after = shares - (d_after - d_before) / price.value
+    d_before, d_after = debt.before_value, debt.after_value
+    shares = index[("shares", SINGLE)].number()
+    equity = index[("equity_market_value", SINGLE)].number()
+    shares_after = shares - (d_after - d_before) / price.number()
     if not shares_after > 0:
         raise _refuse(
             "buyback_exceeds_market_value",
@@ -427,16 +450,16 @@ def _leverage_rows(
             debt_change=d_after - d_before,
             equity_market_value=equity,
         )
-    equity_after = price.value * shares_after
+    equity_after = price.number() * shares_after
     moved: dict[tuple[str, str], RowChange] = {}
     if d_after != d_before:
         moved[("shares", SINGLE)] = RowChange("shares", SINGLE, shares, shares_after, "buyback")
         moved[("equity_market_value", SINGLE)] = RowChange(
             "equity_market_value", SINGLE, equity, equity_after, "buyback"
         )
-        beta = index[("beta", SINGLE)].value
+        beta = index[("beta", SINGLE)].number()
         unlevered = fm.unlevered_beta(
-            beta, d_before, equity, index[("debt_tax_rate", SINGLE)].value
+            beta, d_before, equity, index[("debt_tax_rate", SINGLE)].number()
         )
         relevered = fm.relevered_beta(unlevered, d_after, equity_after, child("debt_tax_rate"))
         moved[("beta", SINGLE)] = RowChange("beta", SINGLE, beta, relevered, "relevered")
@@ -444,7 +467,7 @@ def _leverage_rows(
             moved[("cost_of_debt", SINGLE)] = RowChange(
                 "cost_of_debt",
                 SINGLE,
-                index[("cost_of_debt", SINGLE)].value,
+                index[("cost_of_debt", SINGLE)].number(),
                 child("risk_free"),
                 "floored_at_risk_free",
             )
@@ -460,11 +483,11 @@ def _would_floor(
     place this condition lives (backlog #238): stage 2 reads it to decide a refusal, and
     `_leverage_rows` gets its answer to write the floored row."""
     debt = out[(DEBT, SINGLE)]
-    if ("cost_of_debt", SINGLE) in out or debt.after == debt.before or not debt.after > 0:
+    if ("cost_of_debt", SINGLE) in out or debt.after == debt.before or not debt.after_value > 0:
         return False
-    rf = out.get(("risk_free", SINGLE))
-    rf = index[("risk_free", SINGLE)].value if rf is None else rf.after
-    return index[("cost_of_debt", SINGLE)].value < rf
+    given = out.get(("risk_free", SINGLE))
+    rf = index[("risk_free", SINGLE)].number() if given is None else given.after_value
+    return index[("cost_of_debt", SINGLE)].number() < rf
 
 
 def _refuse_debt_request(
@@ -486,10 +509,10 @@ def _refuse_debt_request(
     if price is None or price.value is None or not price.value > 0:
         raise _refuse("no_price", "the run has no positive as-of share price to trade at")
     debt = out[(DEBT, SINGLE)]
-    d_before, d_after = debt.before, debt.after
+    d_before, d_after = debt.before_value, debt.after_value
     floored = _would_floor(index, out)
     given = out.get(("cost_of_debt", SINGLE))
-    kd = index[("cost_of_debt", SINGLE)].value if given is None else given.after
+    kd = index[("cost_of_debt", SINGLE)].number() if given is None else given.after_value
     # a run with no debt stores cost of debt 0 as a placeholder, not a rate to hold or floor:
     # new debt on it needs the student's rate, even where the floor would give one
     new_debt_without_a_rate = d_before == 0 and floored
@@ -586,10 +609,10 @@ def _child_rows(rows: list[Assumption], moved: list[RowChange], parent: str) -> 
             continue
         how = {
             "set": f"set to {c.after!r}",
-            "add": f"{c.before!r} + {c.after - c.before!r}",
+            "add": f"{c.before!r} + {c.after_value - c.before_value!r}",
             "follows_risk_free": "follows the risk-free rate (terminal_growth_method risk_free)",
             "follows_terminal_growth": (
-                f"{c.before!r} + {c.after - c.before!r}: the fade to terminal growth, "
+                f"{c.before!r} + {c.after_value - c.before_value!r}: the fade to terminal growth, "
                 "with the new terminal growth"
             ),
             "buyback": f"{c.after!r}: follows the debt change, swapped with equity at the "
@@ -785,7 +808,7 @@ def revalue(conn: sqlite3.Connection, run_id: str, changes: list[Change]) -> Wha
     # when debt rises, cost_of_debt_held_on_leverage says it (one reason, product lead); debt
     # lowered or unchanged leaves it to this note (backlog #234)
     debt = next((c for c in moved if c.name == DEBT), None)
-    debt_rose = debt is not None and debt.after > debt.before
+    debt_rose = debt is not None and debt.after_value > debt.before_value
     if "risk_free" in changed and "cost_of_debt" not in changed and not debt_rose:
         notes.append(
             Coded(
@@ -970,7 +993,7 @@ def _gordon_notes(outputs: dict, rows: list[Assumption]) -> list[Coded]:
     investment; otherwise the return on new investment it implies, g ÷ the reinvestment rate. The
     rule is `gordon`'s, shared with the grid (backlog #216)."""
     last = dcf.YEARS[-1]
-    growth = next(a.value for a in rows if a.name == "terminal_growth" and a.period == SINGLE)
+    growth = next(a.number() for a in rows if a.name == "terminal_growth" and a.period == SINGLE)
     reinvest = gordon.year5_reinvestment(outputs[("fcff", last)], outputs[("nopat", last)])
     notes = gordon.reinvestment_notes(
         reinvest,

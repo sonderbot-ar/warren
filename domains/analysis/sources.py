@@ -124,7 +124,7 @@ def rule(code: str) -> dict:
     return {"kind": "rule", "code": code}
 
 
-def what_if(parent_run_id: str, before: float | None, how: str, parent_sources: list) -> dict:
+def what_if(parent_run_id: str, before: float | str | None, how: str, parent_sources: list) -> dict:
     return {
         "kind": "what_if",
         "parent_run_id": parent_run_id,
@@ -201,7 +201,9 @@ def load(conn: sqlite3.Connection, run_id: str) -> dict[Key, list[dict]]:
 
 
 def for_child(
-    parent: dict[Key, list[dict]], parent_run_id: str, changed: dict[Key, tuple[float, str]]
+    parent: dict[Key, list[dict]],
+    parent_run_id: str,
+    changed: dict[Key, tuple[float | str, str]],
 ) -> dict[Key, list[dict]]:
     """A what-if child's sources from its parent's: a changed row (key -> (before, how)) gets a
     `what_if` source holding the parent's list; a copied row keeps the parent's list, except that
@@ -362,7 +364,8 @@ def output_trace(rows: Iterable[Assumption]) -> dict[Key, dict]:
         "present_value_of_cash_flows",
         *(x for p in periods for x in (_out("fcff", p), _out("discount_factor", p))),
     )
-    method = [_row("terminal_method", one)] if "terminal_method" in index else []
+    chosen = any(r.name == "terminal_method" for r in rows)  # a choice: no value, not in `index`
+    method = [_row("terminal_method", one)] if chosen else []
     if dcf.terminal_method(rows) == dcf.VALUE_DRIVER:
         tv = ("value_driver_terminal_value", _out("nopat", last))
     else:

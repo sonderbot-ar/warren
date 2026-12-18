@@ -41,6 +41,7 @@ import json
 import sys
 from datetime import UTC, date, datetime
 from pathlib import Path
+from typing import Literal
 
 from domains.analysis import sim_report
 from domains.analysis.inputs import DEFAULT_YEARS, InputsError, inputs_behind
@@ -173,9 +174,10 @@ def cmd_reproduce(args: argparse.Namespace) -> int:
             print(f"{status} {run_id:22} {result.outputs_checked} outputs")
             for name, period, stored, now in result.mismatches:
                 print(f"         {name} {period}: stored {stored}, now {now}")
-            for name, period, stored, now in result.gap_mismatches:
+            for name, period, reason, now_reason in result.gap_mismatches:
                 print(
-                    f"         {name} {period}: no value because {stored}, now {now or 'a value'}"
+                    f"         {name} {period}: no value because {reason}, "
+                    f"now {now_reason or 'a value'}"
                 )
             if result.stored_code_version != result.current_code_version:
                 print(f"         code {result.stored_code_version} → {result.current_code_version}")
@@ -365,7 +367,7 @@ def render_reported(r: ReportedPeriod) -> str:
         line = f"  {x.name:32} {_fmt(x.value, x.unit):>26}  {x.latest.xbrl_concept}  {where}"
         if x.changed:
             line += f"  (first reported {_fmt(x.first_reported.value, x.unit)})"
-        if x.one_basis:
+        if x.one_basis and x.plain is not None:  # set together (`reported._line`)
             line += f"  (on one basis; plain derivation {_fmt(x.plain.value, x.unit)})"
         for note in x.sign_notes:
             skipped = note.params["skipped"]
@@ -431,6 +433,8 @@ def render_series(s: ReportedSeries) -> str:
     out.append(f"  {'period':10} {'revenue':>26}  " + "  ".join(f"{n:>16}" for n in names))
     for r in s.periods:
         line = r.line("revenue")
+        if line is None:  # every period of a series is built on its revenue
+            raise ValueError(f"{s.ticker} {r.period}: no revenue line")
         ratios = {x.name: x for x in r.ratios}
         cells = "  ".join(
             f"{_fmt(ratios[n].value, ratios[n].unit) if n in ratios else '':>16}" for n in names
@@ -462,7 +466,7 @@ def cmd_series(args: argparse.Namespace) -> int:
     return 0
 
 
-def parse_change(text: str, kind: str) -> Change:
+def parse_change(text: str, kind: Literal["value", "delta"]) -> Change:
     """NAME=NUMBER or NAME@PERIOD=NUMBER, for --set (kind value) or --add (kind delta)."""
     target, sep, number = text.partition("=")
     if not sep:
@@ -472,7 +476,9 @@ def parse_change(text: str, kind: str) -> Change:
         amount = float(number)
     except ValueError as e:
         raise argparse.ArgumentTypeError(f"{text!r}: {number!r} is not a number") from e
-    return Change(name.strip(), period=period.strip() or None, **{kind: amount})
+    if kind == "value":
+        return Change(name.strip(), value=amount, period=period.strip() or None)
+    return Change(name.strip(), delta=amount, period=period.strip() or None)
 
 
 def parse_switch(text: str) -> Change:

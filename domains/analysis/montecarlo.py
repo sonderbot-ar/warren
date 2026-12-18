@@ -9,6 +9,7 @@ A simulation is stored with its seed and its shocks in order, and reproduces to 
 """
 
 import csv
+import secrets
 import sqlite3
 from dataclasses import dataclass
 from pathlib import Path
@@ -151,7 +152,7 @@ def rate_warnings(shocked: Inputs, n: int) -> list[str]:
     shocks_advice = "check the risk-premium shocks' ranges"
     one = shocked.one
     no_premium = one["beta"] * one["erp"] <= 0  # the run itself has none: not the shocks' fault
-    checks = (
+    checks: tuple[tuple[list, float, str, str, str], ...] = (
         (
             dcf.costs_of_equity(shocked),
             one["risk_free"],
@@ -321,7 +322,7 @@ def save_simulation(
 ) -> str:
     """Simulate a stored run under the shocks and store it all in one transaction; its id."""
     if seed is None:
-        seed = int(np.random.SeedSequence().entropy % 2**63)
+        seed = secrets.randbits(63)  # OS entropy, as in the pipeline (orchestration.graph.start)
     bands, warnings = simulate_checked(load_assumptions(conn, run_id), shock_list, n, seed)
     count = conn.execute("SELECT COUNT(*) FROM simulations WHERE run_id = ?", (run_id,)).fetchone()[
         0
