@@ -198,7 +198,7 @@ None. The app reads the track record, run ranges and past events; no key, code, 
 
 # Part 5: the type check widens to the valuation code (`domains/analysis/`)
 
-Status: in review. Branch `backlog-917-mypy-analysis`.
+Status: merged (dec.18.2026) as v0.10.162, PR #927, merge `d555e48`; gatekeeper GO with no blocking items (its notes: the undated-filing skip in `run_ranges` and the prior-missing ratio in `_growth` are on paths stored data never reaches; the seed source keeps the same range). Branch `backlog-917-mypy-analysis`.
 
 ## Problem
 
