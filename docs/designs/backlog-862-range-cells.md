@@ -1,0 +1,30 @@
+# Backlog #862: range cells built by name, and one count of calendar quarters
+
+Items 1 and 2 of #862 (from the PR #860 gatekeeper, backlog #845). Item 3, a Kupiec / Christoffersen frame for every verdict, changes every verdict and needs its own design; it stays open on #862.
+
+## Problem
+
+1. `track_record.range_cell` builds its `RangeCell` (25 fields) from positional arguments (`domains/evaluation/track_record.py`, the `return RangeCell(...)` in `range_cell`). #845 had to pad the non-scaled case with `(None,) * 4` so `bound` landed in its slot. A new field added in the middle of the dataclass would shift every later value one slot without an error, as long as the types happen to fit. `run_ranges.coverage_cells` builds its `Cell` (27 fields) the same way.
+2. A judged cell's `n_clusters` (the calendar quarters the bootstrap resamples) and the `k` of its edge read (`ranges_report.edge_read`, shown to the student as "the N calendar quarters" in the `all_or_none` and `surer_than_perfect` notes) are counted in two places. They agree today, but nothing pins it. In `run_ranges.coverage_cells` they could even drift: `n_clusters` and `n_quarters` count every row passed in, while `edge_read` and the cover count only scored rows. Every row `scored_origin_rows` returns is scored, so no stored number differs, but `coverage_cells` is public and does not say it needs scored rows.
+
+## Plan
+
+**Step 0.** This doc.
+
+**Step 1. Build both cells by name.** `range_cell` and `coverage_cells` pass every field as a keyword; the scaled-only tuple becomes a dict of the four names (`_fallback_fields` returns it), so no padding is needed. Test (`tests/evaluation/test_cells_by_name.py`): an AST scan of `track_record.py` and `run_ranges.py` fails on any `RangeCell(...)` or `Cell(...)` call with a positional argument or a `*` spread; the existing track record and run ranges tests (unchanged) show every value still lands where it did. Exit: the scan passes, the suite is green.
+
+**Step 2. One count of calendar quarters.** `ranges_report.n_clusters(rows)` (the scored rows' distinct calendar quarters, `len(_clusters(rows))`) is what `edge_read`, `range_cell` and `coverage_cells` use. `coverage_cells` counts `n_quarters` on scored rows too, as `per_horizon` already does. Tests: on both cells, for an all-inside, an all-outside, a surer-than-perfect and an unjudged cell, `edge_read(...).k == cell.n_clusters` and the note's `n_calendar_quarters` equals it; a `coverage_cells` call with unscored rows mixed in (a calendar quarter with only an unscored row) gives the same `n`, `n_quarters`, `n_clusters`, interval and notes as without them. Exit: tests green; `reproduce --all` unchanged; no stored or shown number changes.
+
+## Alternatives considered
+
+- **Keep the edge read's `k` on the cell** and assert in code. A runtime assert would fire in a student's request; a test pins it without a new failure mode on the screen.
+- **Make `RangeCell` keyword-only (`kw_only=True`).** Stronger, since Python then refuses a positional call anywhere, but `Cell` and `RangeCell` are also built in tests and by `asdict` round trips elsewhere; the scan covers the two builders that matter without touching other callers. Can follow if a third builder appears.
+- **Leave `coverage_cells` counting all rows** and document that it takes scored rows. A comment does not stop a caller; counting on scored rows matches the cover and costs nothing.
+
+## Files
+
+`domains/evaluation/track_record.py`, `domains/evaluation/run_ranges.py`, `domains/evaluation/ranges_report.py`, `tests/evaluation/test_cells_by_name.py`, `tests/evaluation/test_cluster_count.py`, this doc.
+
+## Product impact
+
+None. No field, code, text or number the app reads changes: the cells keep the same fields in the same order, and every row the app's calls pass is already scored. The notes' "N calendar quarters" and the cell's `n_clusters` are now pinned to be the same number, which the answer screen (#861) already assumes.
