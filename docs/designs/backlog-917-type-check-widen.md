@@ -99,7 +99,7 @@ None. `webapp/` imports `PipelineError` nowhere (checked), and no call, field, c
 
 # Part 3: the type check widens to the filings layer (`domains/fundamentals/`)
 
-Status: PR open (dec.18.2026). Branch `backlog-917-mypy-fundamentals`.
+Status: PR #923 open (dec.18.2026); gatekeeper GO with no blocking items (its note 2, name the two callers of `_with_changes`, fixed; note 1, a `revenue_parts._axis_dict` check on `view.filing` that can no longer be false, left as harmless). Branch `backlog-917-mypy-fundamentals`.
 
 ## Problem
 
@@ -118,7 +118,7 @@ After part 2, the next directory #917 names that is engine code is `domains/fund
 
 1. `pyproject.toml` `files` gains `domains/fundamentals`; `tests/shared_kernel/test_type_check.py` `SCOPE` keeps it there.
 2. `facts.py`: `_sources(fact)` gives a fact's filings (a derived fact's `inputs`, else its own accession) and raises `ValueError` naming the fact when it has neither (before, `None` went into `inputs` and failed the model's validation). `lease_inclusive` returns `TypeGuard[Fact]`. `_flow_years` files a duration fact only when it has a fiscal period (ingest sets the year and period together, and `_one_per_period` already drops a fact with no year); `_Basis.place` returns a quarter with no period as it is. The narrower-tag pass runs under `if ranks:` instead of looping over an empty tuple. `FilingDates` defaults to `None` dates.
-3. `revenue_parts.py`: `AxisView.tag: str`, `AxisView.filing: Row`; `_cutoff(view)` reads a derived view's cut-off or raises `ValueError`; `_filing_dict` raises `ValueError` on a missing filing (before, `AttributeError`); the Q4 subtraction, reconciliation and split difference read totals and the gap after a `None` check the earlier code already implied; `_with_changes` adds changes only with a year-earlier result (both callers compute it whenever the earlier period exists, so this is the same branch).
+3. `revenue_parts.py`: `AxisView.tag: str`, `AxisView.filing: Row`; `_cutoff(view)` reads a derived view's cut-off or raises `ValueError`; `_filing_dict` raises `ValueError` on a missing filing (before, `AttributeError`); the Q4 subtraction, reconciliation and split difference read totals and the gap after a `None` check the earlier code already implied; `_with_changes` adds changes only with a year-earlier result (both callers, `revenue_parts` for one period and `revenue_parts_series`, compute it whenever the earlier period exists, and `before` needs that period too, so this is the same branch).
 4. `quality.py`, `concepts.py`, `universe.py`, `ingest.py`, `__main__.py`: renamed loop variables, annotated containers, the `ends` already checked read instead of the field again, the successor branch tested on both arguments the guard above it pairs.
 5. `domains/analysis/reading_rules.md`: a row under version 19 for the new fingerprint (facts, concepts, quality and universe are in it); no read, selection or derivation changes.
 6. Tests: `tests/fundamentals/test_type_guards.py` checks each new guard names what is missing, `FilingDates()` and `lease_inclusive(None)`, and that `parse_segments` keeps a value with `=` in it as before.
