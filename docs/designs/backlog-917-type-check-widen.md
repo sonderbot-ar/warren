@@ -147,7 +147,7 @@ None. The app reads `revenue_parts` output; no key, code, text or number in it c
 
 # Part 4: the type check widens to the scoring code (`domains/evaluation/`)
 
-Status: PR open (dec.18.2026). Branch `backlog-917-mypy-evaluation`.
+Status: merged (dec.18.2026) as v0.10.161, PR #925, merge `c3309da`; gatekeeper GO with no blocking items (its notes: the new named errors are unreachable today and replace an `AttributeError` or `TypeError`). Branch `backlog-917-mypy-evaluation`.
 
 ## Problem
 
