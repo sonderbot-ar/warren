@@ -76,8 +76,8 @@ def cmd_ingest(args: argparse.Namespace) -> int:
                 print(f"      renumbered: {entry}")
             for problem in result.label_collisions:
                 print(f"      label names two periods: {problem}")
-            for problem in result.year_breaks:
-                print(f"      fiscal years not consecutive: {problem}")
+            for year_break in result.year_breaks:
+                print(f"      fiscal years not consecutive: {year_break}")
             # a warning only, the command does not fail on it (backlog #671)
             for crowded in crowded_openings(result):
                 print(f"      warning, many opening balances on one date: {crowded}")

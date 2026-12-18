@@ -61,7 +61,7 @@ Q4 (`facts._derive`); no model or valuation number is computed.
 
 import sqlite3
 from collections import defaultdict
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Collection, Iterable
 from dataclasses import dataclass, field, replace
 from datetime import UTC, date, datetime, timedelta
 from itertools import combinations
@@ -246,7 +246,8 @@ def _store_filings(
     that file; the file that holds a filing's facts writes its row over any other; a filing with
     no facts anywhere keeps the first file's row. The SEC states one `sub` per filing, so every
     copy carries the same fields; the rule only fixes which file is named."""
-    replace_rows, ignore_rows = [], []
+    replace_rows: list[tuple] = []
+    ignore_rows: list[tuple] = []
     for sub in filtered.subs:
         if known.get(sub["adsh"], filtered.name) != filtered.name:
             continue
@@ -323,7 +324,10 @@ def period_checks(conn: sqlite3.Connection) -> dict[str, list[dict]]:
 
 def parse_segments(text: str) -> list[tuple[str, str]]:
     """'BusinessSegments=Europe;ProductOrService=IPhone;' -> [(axis, member), ...]."""
-    return [tuple(p.split("=", 1)) for p in text.split(";") if "=" in p]
+    return [
+        (axis, member)
+        for axis, _, member in (p.partition("=") for p in text.split(";") if "=" in p)
+    ]
 
 
 def shown_axis(text: str) -> tuple[str, str] | None:
@@ -674,11 +678,11 @@ class Period:
 @dataclass
 class AxisView:
     axis: str
-    tag: str | None
+    tag: str
     total: float | None
     decimals: int | None
     members: dict[str, float]
-    filing: Row | None
+    filing: Row
     derived: bool = False
     notes: list[dict] = field(default_factory=list)
     # A derived Q4: the views subtracted, as (fiscal period, view): FY, Q1, Q2, Q3 (#682)
@@ -1098,7 +1102,7 @@ def _history(rows: list[Row], axis: str) -> list[Step]:
         view = _filing_view(rows, axis, filing.accession_no)
         changed = anchor is not None and not _same(anchor, view)
         moved = False
-        if changed:
+        if anchor is not None and changed:
             both = set(anchor.members) & set(view.members)
             half = max(_unit(anchor.decimals), _unit(view.decimals))
             moved = not both or any(abs(anchor.members[m] - view.members[m]) > half for m in both)
@@ -1117,7 +1121,7 @@ def _relabels(histories: list[list[Step]]) -> dict[tuple[date, int], dict[str, s
     by_day: dict[tuple[date, int], dict[str, set[str]]] = defaultdict(lambda: defaultdict(set))
     for h in histories:
         for step in h:
-            if not step.changed or step.moved:
+            if not step.changed or step.moved or step.before is None:
                 continue
             old, new = step.before.members, step.view.members
             half = max(_unit(step.before.decimals), _unit(step.view.decimals))
@@ -1365,7 +1369,7 @@ def derive_q4(
     for cutoff in cutoffs:
         views = _presentation(parts, axis, cutoff, renames)
         code = "q4_recast" if views is None else _mismatch(views, revenues)
-        if code is None:
+        if views is not None and code is None:
             return _subtract(views, parts, axis, cutoff), None
         first_code = first_code or code
     return None, first_code
@@ -1382,8 +1386,9 @@ def _subtract(views: list[AxisView], parts: list[list[Row]], axis: str, cutoff: 
     }
     item_decimals = [v.items_decimals for v in views if v.items_decimals is not None]
     total = None
-    if fy.total is not None and all(q.total is not None for q in qs):
-        total = fy.total - sum(q.total for q in qs)
+    q_totals = [q.total for q in qs if q.total is not None]
+    if fy.total is not None and len(q_totals) == len(qs):
+        total = fy.total - sum(q_totals)
     known = [v.decimals for v in views if v.decimals is not None]
     changed_later = []
     for fp, rows in zip(("FY", "Q1", "Q2", "Q3"), parts, strict=True):
@@ -1424,7 +1429,9 @@ def _subtract(views: list[AxisView], parts: list[list[Row]], axis: str, cutoff: 
     )
 
 
-def _filing_dict(row: Row, company_cik: str) -> dict:
+def _filing_dict(row: Row | None, company_cik: str) -> dict:
+    if row is None:  # a derived Q4's parts each carry their newest and first filing
+        raise ValueError("a derived quarter's part has no filing to name")
     filer = None
     if row.cik != company_cik:
         for company in PHASE1_UNIVERSE:
@@ -1548,13 +1555,20 @@ def _unreconciled_reason(view: AxisView, gap: float, counted: int, precision: in
     return "items_do_not_match" if view.items else "no_items_filed"
 
 
+def _cutoff(view: AxisView) -> date:
+    """The presentation date of a derived Q4 (`_subtract` sets it on every derived view)."""
+    if view.cutoff is None:
+        raise ValueError(f"the {view.axis} split was not derived, so it has no cut-off")
+    return view.cutoff
+
+
 def _presentation_dict(
     view: AxisView, fiscal_year: int, company_cik: str, newest_members: set[str] | None
 ) -> dict:
     """Which presentation a derived Q4 comes from (#680): its cut-off date, the parts a later
     filing changed, and whether its members are the newest filed split's on the axis."""
     return {
-        "as_of": view.cutoff.isoformat(),
+        "as_of": _cutoff(view).isoformat(),
         "changed_later": [
             {
                 "fiscal_period": fp,
@@ -1586,7 +1600,7 @@ def _axis_dict(
                 "code": "q4_earlier_presentation",
                 "params": {
                     "axis": view.axis,
-                    "as_of": view.cutoff.isoformat(),
+                    "as_of": _cutoff(view).isoformat(),
                     "periods": [
                         {
                             "fiscal_period": fp,
@@ -1657,7 +1671,7 @@ def _axis_dict(
                 ),
             }
         )
-    gap = None
+    gap: float | None = None
     if view.total is not None:
         gap = (
             0.0
@@ -1665,20 +1679,21 @@ def _axis_dict(
             else view.total - sum(v for m, v in view.members.items() if m not in subtotals)
         )
     reconciled, chosen, roles = None, [], {}
-    if view.total is not None and split is None:
+    if view.total is not None and split is None and gap is not None:
         counted = [m for m in view.members if m not in subtotals]
         known = [d for d in (view.decimals, view.items_decimals) if d is not None]
         precision = min(known) if known else None
         per_figure = DERIVED_PER_FIGURE if view.derived else 1
-        found = None
+        match: list[str] | None = None
         # no match over the caps: the subset searches grow as 2^n (#703 items 2 and 5)
         if len(view.members) <= MAX_MEMBERS and len(view.items) <= MAX_ITEMS:
             roles = item_roles(
                 view.items, view.total - gap, len(counted), precision, view.outside_sales
             )
             usable = {i: v for i, v in view.items.items() if roles[i] == "reconciling"}
-            found = reconcile(gap, usable, len(counted), precision, per_figure)
-        reconciled, chosen = found is not None, found or []
+            match = reconcile(gap, usable, len(counted), precision, per_figure)
+        reconciled, chosen = match is not None, match or []
+        params: dict[str, object]
         if reconciled:
             params = {
                 "axis": view.axis,
@@ -1721,7 +1736,11 @@ def _axis_dict(
         "total": view.total,
         "adds_up": split is not None,
         "tolerance": split_tolerance(len(split), view.decimals) if split else None,
-        "split_difference": (view.total - sum(view.members[m] for m in split) if split else None),
+        "split_difference": (
+            view.total - sum(view.members[m] for m in split)
+            if split and view.total is not None
+            else None
+        ),
         # a derived quarter's figures each carry four roundings; the split search allows one
         "tolerance_basis": (
             ("derived_one_unit_per_figure" if view.derived else "filed") if split else None
@@ -1813,7 +1832,7 @@ def _include_intersegment(
     return None, None, None
 
 
-def _left_out(rows: list[Row], used: set[tuple[str, str]] = frozenset()) -> list[str]:
+def _left_out(rows: list[Row], used: Collection[tuple[str, str]] = frozenset()) -> list[str]:
     """The axes and pairs not shown, in the newest filing that reports the period. `used`:
     (accession, segments) of the halves a shown segment was summed from (#708 item 1)."""
     if not rows:
@@ -1866,14 +1885,16 @@ def _period_dict(
             qs = [_find(periods, period.fiscal_year, q) for q in ("Q1", "Q2", "Q3")]
             if fy is None or not _filings_on_axis(_in_period(rows, fy), axis):
                 continue  # the year has no split on this axis: nothing to derive, nothing to say
-            if None in qs:
+            found_qs = [q for q in qs if q is not None]
+            code: str | None
+            if len(found_qs) < len(qs):
                 code = "q4_missing_quarter"
             else:
                 view, code = derive_q4(
                     _in_period(rows, fy),
-                    [_in_period(rows, q) for q in qs],
+                    [_in_period(rows, q) for q in found_qs],
                     axis,
-                    [fy.revenue, *(q.revenue for q in qs)],
+                    [fy.revenue, *(q.revenue for q in found_qs)],
                 )
             if view is None:
                 notes.append({"code": code, "params": {"axis": axis}})
@@ -2221,7 +2242,7 @@ def add_changes(
         low, high = sorted((_read_on(previous), _read_on(axis)))
         between = [d.isoformat() for d in recasts if low < d <= high]
         code = "previous_basis_differs" if between else "previous_from_other_filing"
-        params = {"read_on": _read_on(axis).isoformat()}
+        params: dict[str, object] = {"read_on": _read_on(axis).isoformat()}
         params["previous_read_on"] = _read_on(previous).isoformat()
         if between:
             params["recasts"] = between
@@ -2479,14 +2500,18 @@ def _with_changes(
     own = {a["axis"]: a for a in previous["axes"]} if previous else {}
     for axis in result["axes"]:
         before = _comparative(axis, period, earlier, ctx) if earlier else None
-        if before is not None or axis["axis"] in own:
+        if previous is not None and (before is not None or axis["axis"] in own):
             add_changes(
                 axis,
                 before or own[axis["axis"]],
                 previous,
                 ctx,
                 before is not None,
-                _first_items(before, earlier, ctx) if before is not None else None,
+                (
+                    _first_items(before, earlier, ctx)
+                    if before is not None and earlier is not None
+                    else None
+                ),
             )
             note = _period_length_note(period, earlier)
             if note is not None:

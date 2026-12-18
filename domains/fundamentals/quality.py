@@ -455,8 +455,8 @@ class QualityReport:
                 f"{where} ([check]({link}))" if link else where
             )
         lines = []
-        for (name, reason), where in grouped.items():
-            line = f"- **{name}** ({len(where)}): {', '.join(where)}"
+        for (name, reason), places in grouped.items():
+            line = f"- **{name}** ({len(places)}): {', '.join(places)}"
             lines.append(line + (f". *{reason}*" if with_reason else ""))
         return lines
 
@@ -488,7 +488,7 @@ def build_report(
     quarterly = get_facts(conn, company["cik"], names, as_of, frequency="quarterly")
     annual = get_facts(conn, company["cik"], names, as_of, frequency="annual")
     for fact in quarterly + annual:
-        if fact.fiscal_year in years:
+        if fact.fiscal_year in years and fact.fiscal_period is not None:
             report.cells[(fact.canonical_name, fact.fiscal_year, fact.fiscal_period)] = fact
     for fact in annual:
         if fact.fiscal_year in years:
@@ -530,8 +530,9 @@ def build_report(
         if name not in flows or unit_of[name] not in DERIVABLE_UNITS:
             continue
         for year in FISCAL_YEARS:
-            facts = [report.cells.get((name, year, period)) for period in PERIODS]
-            if any(f is None for f in facts) or facts[-1].value == 0:
+            found = [report.cells.get((name, year, period)) for period in PERIODS]
+            facts = [f for f in found if f is not None]
+            if len(facts) < len(found) or facts[-1].value == 0:
                 continue
             total = sum(f.value for f in facts[:-1])
             if abs(total - facts[-1].value) / abs(facts[-1].value) > CONSISTENCY_TOLERANCE:
@@ -566,7 +567,7 @@ def build_report(
         report.last_ingest = dict(run)
         report.concept_map_changed = run["concept_map_sha256"] != concept_map_sha256()
     for gap in report.explained:
-        if gap.reason.startswith("[inferred]"):
+        if gap.reason is not None and gap.reason.startswith("[inferred]"):
             link = _filing_link(conn, company["cik"], gap.fiscal_year, gap.period)
             if link:
                 report.gap_links[(gap.canonical_name, gap.fiscal_year, gap.period)] = link
@@ -598,6 +599,8 @@ def _filing_link(conn: sqlite3.Connection, cik: str, fiscal_year: int, period: s
 def _kept_line(fact: Fact) -> str:
     """One quarter kept on its own lower-ranked tag (backlog #336)."""
     kept = fact.kept_on_own_tag
+    if kept is None:
+        raise ValueError(f"{fact.canonical_name} {fact.period_end} was not kept on its own tag")
 
     def amount(value: float) -> str:
         return _amount(fact.model_copy(update={"value": value}))
