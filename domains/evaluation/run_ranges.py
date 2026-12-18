@@ -501,7 +501,12 @@ def basis_flag_dates(
         (ticker, on.isoformat()),
     ).fetchall():
         for q in against_actuals(conn, o["run_id"], on, reads).quarters[:MAX_HORIZON]:
-            days = [_day(f.filed_at) for i in q.items for f in i.filings if f is not None]
+            days = [
+                _day(f.filed_at)
+                for i in q.items
+                for f in i.filings
+                if f is not None and f.filed_at is not None  # a filing no stored fact names
+            ]
             for item in q.items:
                 if item.missing is not None and item.missing.code == "restated_basis":
                     out[(o["origin_id"], q.period, item.name)] = max(days) if days else None

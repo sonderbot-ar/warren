@@ -23,6 +23,7 @@ from domains.analysis.coded import Coded
 from domains.analysis.reported import (
     LATEST_QUARTER,
     LATEST_YEAR,
+    Filing,
     Line,
     Period,
     ReportedError,
@@ -299,9 +300,11 @@ def _parse(label: str) -> tuple[int, str]:
     return year, quarter or "FY"
 
 
-def _filing(f) -> dict | None:
-    if f is None:
-        return None
+def _filing(f: Filing | None) -> dict | None:
+    return None if f is None else _filing_dict(f)
+
+
+def _filing_dict(f: Filing) -> dict:
     out = asdict(f)
     out["filed_at"] = f.filed_at.isoformat() if f.filed_at else None
     return out
@@ -314,7 +317,7 @@ def _part(line: Line) -> Part:
         period=_label(line.fiscal_year, line.fiscal_period),
         filing=_filing(line.latest.filing),
         derived=line.derived,
-        inputs=[_filing(f) for f in line.latest.inputs],
+        inputs=[_filing_dict(f) for f in line.latest.inputs],
     )
 
 
@@ -436,7 +439,9 @@ def _contributions(reader: _Reader, point: Point) -> Point:
     if point.value is None:
         return point
     year = point.fiscal_year
-    annual = reader.period(f"FY{year}")
+    annual = reader.period(f"FY{year}") if year is not None else None
+    if year is None or annual is None:  # a growth point with a value was read from its year
+        raise ValueError(f"{point.period}: growth with no fiscal year to split into quarters")
     prior_year = next((x for x in annual.prior_lines if x.name == "revenue"), None)
     if prior_year is None or prior_year.value <= 0:
         return Point(
@@ -461,7 +466,7 @@ def _contributions(reader: _Reader, point: Point) -> Point:
         before = (
             next((x for x in answer.prior_lines if x.name == "revenue"), None) if answer else None
         )
-        if now is None or before is None:
+        if answer is None or now is None or before is None:
             return Point(
                 **{
                     **_fields(point),
@@ -490,7 +495,7 @@ def _contributions(reader: _Reader, point: Point) -> Point:
                 period=f"FY{year}Q{q}",
                 filing=_filing(now.latest.filing),
                 derived=now.derived,
-                inputs=[_filing(f) for f in now.latest.inputs],
+                inputs=[_filing_dict(f) for f in now.latest.inputs],
                 contribution=share,
                 notes=part_notes,
             )
@@ -567,6 +572,8 @@ def _same_filing_growth(
             points.append(Point(label, year, "FY", None, None, label in used, missing=missing))
             continue
         notes = []
+        if c.current.period_start is None or c.prior.period_start is None:  # revenue is a flow
+            raise ValueError(f"{label}: revenue with no period start")
         days = (c.current.period_end - c.current.period_start).days + 1
         prior_days = (c.prior.period_end - c.prior.period_start).days + 1
         length = period_length_note(days, prior_days)
@@ -577,7 +584,7 @@ def _same_filing_growth(
                 "revenue",
                 f.value,
                 f"FY{f.fiscal_year}",
-                _filing(filings.get(f.accession_no)),
+                _filing_dict(filings.get(f.own_accession())),
             )
             for f in (c.current, c.prior)
         ]
@@ -617,6 +624,8 @@ def _nwc_series(conn, cik: str, as_of: date, labels: list[str], used: set[str], 
         try:
             nwc, _method, facts, missing = _operating_nwc(get, label)
         except EngineError as e:
+            if e.code is None:  # an uncoded refusal is an internal check, not a chart gap
+                raise
             code = Coded(e.code, e.params, str(e))
             points.append(Point(label, year, "FY", None, None, label in used, missing=code))
             continue
@@ -625,9 +634,9 @@ def _nwc_series(conn, cik: str, as_of: date, labels: list[str], used: set[str], 
                 f.canonical_name,
                 f.value,
                 label,
-                None if f.derived else _filing(filings.get(f.accession_no)),
+                None if f.derived else _filing_dict(filings.get(f.own_accession())),
                 f.derived,
-                [_filing(filings.get(a)) for a in f.inputs],
+                [_filing_dict(filings.get(a)) for a in f.inputs],
             )
             for f in [*facts, revenue]
         ]
@@ -798,10 +807,12 @@ def _reference(cell: "Cell", series: Series) -> Reference | None:
             )
         )
     else:
-        values = [p.value for p in used]
+        # no gaps: every value is set, and when pooled every numerator and base too
+        values = [p.value for p in used if p.value is not None]
         simple = fm.mean(values)
         if how == "pooled":
-            nums, bases = [p.numerator for p in used], [p.base for p in used]
+            nums = [p.numerator for p in used if p.numerator is not None]
+            bases = [p.base for p in used if p.base is not None]
             if sum(bases) > 0:
                 value = fm.pooled_ratio(nums, bases)
                 num_sum, base_sum = sum(nums), sum(bases)
@@ -832,7 +843,9 @@ def _reference(cell: "Cell", series: Series) -> Reference | None:
 
             low, high = TAX_RATE_BOUNDS
             held = min(max(value, low), high)
-            clipped = [r for r in off if held != value and _same(r.value, held)]
+            clipped = [
+                r for r in off if held != value and r.value is not None and _same(r.value, held)
+            ]
             if clipped:
                 notes.append(
                     Coded(
@@ -889,7 +902,7 @@ def _fields_of(series: Series) -> dict:
 
 def _growth_filings(stored_sources: dict) -> dict[str, tuple[float, float]]:
     """{FY label: (current, prior)} from the filings the growth rows name, as the run read them."""
-    items = next(
+    items: list[dict] = next(
         (v for (n, _p), v in stored_sources.items() if n == "revenue_growth"),
         [],
     )
@@ -954,6 +967,7 @@ def _inputs_behind(
             "output_not_in_run",
             {"run_id": run_id, "outputs": [list(o) for o in unknown]},
         )
+    pairs = [(name, period) for name, period in asked]  # each is a key of `trace`, so a pair
     values = load_outputs(conn, run_id)
     stored = src.load(conn, run_id)
     by_key = {(a.name, a.period): a for a in rows}
@@ -975,7 +989,7 @@ def _inputs_behind(
 
     singles = Singles(conn, run, as_of, years, stored, reader, filings)
     names: dict[str, list[Assumption]] = {}
-    for key in reached_rows(trace, asked):
+    for key in reached_rows(trace, pairs):
         names.setdefault(key[0], []).append(by_key[key])
 
     cells = []
@@ -998,7 +1012,7 @@ def _inputs_behind(
         ticker=run["ticker"],
         as_of=as_of,
         years=years,
-        outputs=[{"name": n, "period": p, "value": values.get((n, p))} for n, p in asked],
+        outputs=[{"name": n, "period": p, "value": values.get((n, p))} for n, p in pairs],
         cells=cells,
     )
 

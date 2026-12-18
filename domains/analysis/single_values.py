@@ -24,7 +24,10 @@ from domains.analysis.coded import Coded
 from domains.analysis.schemas import SINGLE
 
 if TYPE_CHECKING:  # `inputs` imports this module, so its types are read only by type checkers
-    from domains.analysis.inputs import Point
+    from domains.analysis.inputs import Point, _Reader
+    from domains.analysis.math_engine import History
+    from domains.analysis.reported import _Filings
+    from domains.fundamentals.schemas import Fact
 
 # The `missing` code of a point the rule could not compute on that date, with the rule's own
 # refusal code in `params["reason"]`; a closed list the app words as a short chart note (not as a
@@ -172,14 +175,14 @@ class Singles:
     as_of: date
     years: int
     stored: dict  # the run's stored sources, by (name, period)
-    reader: object  # inputs._Reader
-    filings: object  # reported._Filings
-    _history: object = None
+    reader: "_Reader | None"  # None where no fiscal calendar is needed (`cost_of_debt_notes`)
+    filings: "_Filings"
+    _history: "History | None" = None
     _balances: list | None = None
     cache: dict = field(default_factory=dict)
 
     @property
-    def history(self):
+    def history(self) -> "History":
         if self._history is None:
             from domains.analysis.math_engine import load_history
 
@@ -594,7 +597,7 @@ def _erp_first_year(singles: Singles) -> int:
     from domains.analysis.runs import load_assumptions
 
     rows = load_assumptions(singles.conn, singles.run["run_id"])
-    return int(next(a.value for a in rows if a.name == "erp_first_year"))
+    return int(next(a.number() for a in rows if a.name == "erp_first_year"))
 
 
 # -- balance-sheet cells ----------------------------------------------------------------------
@@ -620,7 +623,7 @@ def _balances(singles: Singles) -> list:
         for f in history.instants.get("current_assets", [])
         if start < f.period_end < singles.as_of
     ]
-    out = []
+    out: list[tuple[date, EngineResult | EngineError]] = []
     for day in dates:
         scratch = EngineResult(singles.run["ticker"], singles.run["cik"], day + timedelta(days=1))
         try:
@@ -706,7 +709,8 @@ def _debt_fair_value(singles: Singles):
     # company's total (Coca-Cola's 9,345M at 2010-10-02, the day the CCE deal closed, the debt it
     # took on, beside its 2010-10-01 quarter end), so it is left out and its date listed
     balance_dates = {day for day, _ in _balances(singles)}
-    newest = {}  # one figure per balance date: the newest filing's, as `latest` reads it
+    # one figure per balance date: the newest filing's, as `latest` reads it
+    newest: dict[date, Fact] = {}
     left_out = set()
     for f in get_facts(singles.conn, singles.run["cik"], [FAIR_VALUE_ITEM], singles.as_of):
         if f.period_start is not None or not start < f.period_end < singles.as_of:
@@ -758,6 +762,8 @@ def _cost_of_debt(singles: Singles):
 
     used_year = _cost_of_debt_used_year(singles)
     used_label = f"FY{used_year}" if used_year is not None else None
+    if singles.reader is None:
+        raise ValueError("the cost-of-debt chart reads the fiscal calendar: no reader given")
     last_quarter = singles.reader.latest(quarterly=True)
     last_year = max(singles.reader.latest(quarterly=False).fiscal_year, last_quarter.fiscal_year)
     labels = _year_labels(last_year, singles.years, {used_label} if used_label else set())
@@ -779,13 +785,13 @@ def _cost_of_debt_window(singles: Singles) -> tuple[int, int] | None:
     date, as the chart's reader takes them (`reported.latest_period`). None when either the
     quarterly or the annual facts hold no revenue figure, since the chart's reader then refuses
     and the chart has no window either (backlog #561, #565)."""
-    last = None
+    newest = []  # the fiscal year of the newest quarter, then of the newest year
     for facts in (singles.history.quarterly, singles.history.annual):
         revenue = [f for k, f in facts.items() if k[0] == "revenue" and f.period_start is not None]
         if not revenue:
             return None
-        year = max(revenue, key=lambda f: f.period_end).fiscal_year
-        last = year if last is None else max(last, year)
+        newest.append(max(revenue, key=lambda f: f.period_end).fiscal()[0])
+    last = max(newest)
     return last - singles.years + 1, last
 
 
@@ -949,7 +955,7 @@ def _cost_of_debt_point(singles: Singles, year: int, used: bool):
     label = f"FY{year}"
     found = cost_of_debt_year(singles.history, year)
     if found is None:
-        params = {"fiscal_year": year}
+        params: dict[str, object] = {"fiscal_year": year}
         # fixed for a run (its CIK and date), so read once per answer, not per year (#575)
         filed_year, read_year = _cached(
             singles, "newest_filed_year", lambda: _newest_filed_year(singles)
@@ -1035,7 +1041,7 @@ def _charges_notes(
             f"FY{year}'s interest expense still holds {what}, so Warren cannot take it out "
             "and this cost of debt reads a little high (interest_caveats.csv)"
         )
-        if _prints_differently(today, kd):
+        if today is not None and kd is not None and _prints_differently(today, kd):
             text = (
                 f"FY{year}'s interest expense still holds {what}, so Warren cannot take it out "
                 f"and today's reading, {today:.2%}, reads a little high; this run used "
@@ -1213,7 +1219,7 @@ def _effective_rate(singles: Singles, item: str, period_end: date | None, year: 
 
     if period_end is None:
         return None
-    newest = {}
+    newest: dict[date, Fact] = {}
     for f in get_facts(singles.conn, singles.run["cik"], [item], singles.as_of):
         if f.period_start is not None or f.period_end > period_end or f.filed_at > singles.as_of:
             continue
@@ -1305,7 +1311,7 @@ def _stated_rate_on(singles: Singles, item: str, day: date):
     from domains.fundamentals.facts import get_facts
 
     def read():
-        newest = {}
+        newest: dict[date, Fact] = {}
         for f in get_facts(singles.conn, singles.run["cik"], [item], singles.as_of):
             if f.period_start is not None or f.filed_at > singles.as_of:
                 continue
@@ -1478,7 +1484,7 @@ def _run_risk_free(singles: Singles):
 
 def _below_risk_free(
     singles: Singles,
-    kd: float,
+    kd: float | None,
     used: bool,
     period_end: date | None,
     period_start: date | None = None,
@@ -1504,7 +1510,7 @@ def _below_risk_free(
         # stored values (`whatif._would_floor`; analyst, #481), even on an older run whose
         # year now reads differently (`run_read_differently` says so)
         kd = _run_row(singles, "cost_of_debt")
-        extra = {"against": "run_risk_free"}
+        extra: dict[str, object] = {"against": "run_risk_free"}
         benchmark = f"the run's own risk-free rate, on {rf_date}"
     else:
         if period_end is None or period_end >= singles.as_of:

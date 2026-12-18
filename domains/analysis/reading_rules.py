@@ -113,7 +113,7 @@ def rules_modules(root: Path = REPO_ROOT) -> tuple[str, ...]:
 def rules_fingerprint(modules: tuple[str, ...] | None = None, root: Path = REPO_ROOT) -> str:
     """SHA-256 of the reading rules' code, module by module in sorted path order, then the bytes
     of RULES_DATA when the rules are today's (no `modules` given)."""
-    data = ()
+    data: tuple[str, ...] = ()
     if modules is None:
         modules, data = rules_modules(root), RULES_DATA
     digest = hashlib.sha256()

@@ -62,7 +62,7 @@ from domains.market.coverage import run_covered_through
 from domains.market.erp import equity_risk_premium
 from domains.market.prices import MARKET_INDEX, PricePoint, aligned_weekly_returns, raw_close
 from domains.market.prices import split_factor as price_split_factor
-from domains.market.store import MarketDataError, selected_fetch
+from domains.market.store import MarketDataError, loaded_fetch
 from domains.market.yields import RISK_FREE_SERIES, risk_free_rate
 from shared_kernel.calendar import case_today
 from shared_kernel.database import one_row
@@ -362,8 +362,8 @@ class Resolved:
 def resolve(chain: str, get: Callable[[str], Fact | None], where: str) -> Resolved:
     alternatives = CHAINS[chain]
     for i, items in enumerate(alternatives):
-        facts = [get(item) for item in items]
-        if all(f is not None for f in facts):
+        facts = [f for f in (get(item) for item in items) if f is not None]
+        if len(facts) == len(items):  # every item of the alternative is reported
             method = "; ".join(map(trace, facts))
             if i:
                 method = f"fallback: {' + '.join(items)} = {method}"
@@ -436,9 +436,15 @@ def load_history(conn: sqlite3.Connection, cik: str, as_of: date) -> History:
             or (instants[f.canonical_name][-1].period_end != f.period_end)
         ):
             instants[f.canonical_name].append(f)
+    # every fact the facts layer gives here has a fiscal year and period (ingest sets them
+    # together); one without could never be looked up by year, so leaving it out reads the same
     return History(
-        quarterly={(f.canonical_name, f.fiscal_year, f.fiscal_period): f for f in quarterly},
-        annual={(f.canonical_name, f.fiscal_year): f for f in annual},
+        quarterly={
+            (f.canonical_name, f.fiscal_year, f.fiscal_period): f
+            for f in quarterly
+            if f.fiscal_year is not None and f.fiscal_period is not None
+        },
+        annual={(f.canonical_name, f.fiscal_year): f for f in annual if f.fiscal_year is not None},
         instants=dict(instants),
     )
 
@@ -482,7 +488,7 @@ class EngineResult:
     def add(
         self,
         name: str,
-        value: float | None,
+        value: float,
         method: str,
         period: str = SINGLE,
         *,
@@ -504,7 +510,7 @@ class EngineResult:
         self.sources[(name, period)] = list(sources)
 
     def value_of(self, name: str, period: str = SINGLE) -> float:
-        return next(a.value for a in self.assumptions if (a.name, a.period) == (name, period))
+        return next(a.number() for a in self.assumptions if (a.name, a.period) == (name, period))
 
 
 def build_inputs(
@@ -575,7 +581,8 @@ def period_accessions(
     reported = [f for f in facts if f.accession_no and (f.period_start is None) == balance]
     if not reported:
         return []
-    return [max(reported, key=lambda f: (fact_moment(f, filed_at), f.accession_no)).accession_no]
+    newest = max(reported, key=lambda f: (fact_moment(f, filed_at), f.accession_no))
+    return [newest.own_accession()]  # `reported` keeps only facts with an accession
 
 
 def _build_inputs(
@@ -673,7 +680,7 @@ def _last_actual_quarter(history: History, result: EngineResult) -> tuple[int, i
         # A newer report is loaded but its revenue wasn't read or derived (backlog #352): say so
         # whatever the age; the stale line then keys on the newer period, since "ingest" would be
         # the wrong advice for the unread one.
-        annual = (newer.period_end - newer.period_start).days > ANNUAL_MIN_DAYS
+        annual = _length(newer).days > ANNUAL_MIN_DAYS
         report = "the annual report for the year" if annual else "a report for the period"
         result.warn(
             "newer_report_not_read",
@@ -693,7 +700,8 @@ def _last_actual_quarter(history: History, result: EngineResult) -> tuple[int, i
         _warn_if_stale(result, newer.period_end, "Q4" if annual else newer.fiscal_period)
     else:
         _warn_if_stale(result, last.period_end, last.fiscal_period)
-    return last.fiscal_year, int(last.fiscal_period[1]), last.period_end
+    year, period = last.fiscal()
+    return year, int(period[1]), last.period_end
 
 
 def _warn_if_stale(result: EngineResult, period_end: date, fiscal_period: str | None) -> None:
@@ -726,9 +734,16 @@ def _newer_figure(history: History, last_quarter_end: date) -> Fact | None:
     ]
     return max(
         newer,
-        key=lambda f: (f.period_end, f.period_end - f.period_start, not f.derived),
+        key=lambda f: (f.period_end, _length(f), not f.derived),
         default=None,
     )
+
+
+def _length(fact: Fact) -> timedelta:
+    """A flow figure's period, end less start; a ValueError for a balance (it has no start)."""
+    if fact.period_start is None:
+        raise ValueError(f"{fact.canonical_name} {fact.period_end}: a balance has no period")
+    return fact.period_end - fact.period_start
 
 
 def _history_years(history: History, last_year: int, result: EngineResult) -> list[int]:
@@ -760,9 +775,11 @@ def _revenue_seed(history: History, last_year: int, last_quarter: int, result: E
         result.read("seed", quarter_label(year, quarter), fact)
         # a fiscal year whose quarters don't add up to it mixes restatement bases: use the
         # year (newest basis) times this quarter's share of it
-        quarters = [history.quarterly.get(("revenue", year, f"Q{q}")) for q in range(1, 5)]
+        found = [history.quarterly.get(("revenue", year, f"Q{q}")) for q in range(1, 5)]
+        quarters = [q for q in found if q is not None]
+        complete = len(quarters) == 4  # all four quarters reported
         annual = history.annual.get(("revenue", year))
-        if annual is not None and all(quarters):
+        if annual is not None and complete:
             total = sum(q.value for q in quarters)
             _nonzero(result, annual.value, "revenue_seed", "revenue", f"FY{year}", "year", annual)
             gap = (total - annual.value) / abs(annual.value)
@@ -781,7 +798,7 @@ def _revenue_seed(history: History, last_year: int, last_quarter: int, result: E
                     result.read("seed", quarter_label(year, q), other)
                 if year not in result.seed_years_times_share:
                     result.seed_years_times_share.append(year)
-        if all(quarters) and two_bases(basis_kind(q) for q in quarters):
+        if complete and two_bases(basis_kind(q) for q in quarters):
             if year not in noted:
                 noted[year] = _seed_basis_note(result, year, quarters, shared)
             method = f"{noted[year]}; {method}"
@@ -830,8 +847,8 @@ def _history_rows(history: History, fiscal_years: list[int], result: EngineResul
     """Reported annual values the drivers are computed from, one row per item and year."""
     for year in fiscal_years:
         get = history.year(year)
-        if get("revenue") is not None:
-            result.read("history", f"FY{year}", get("revenue"))
+        if (revenue := get("revenue")) is not None:
+            result.read("history", f"FY{year}", revenue)
         for chain in ("revenue", "ebit", "pretax", "tax", "d_and_a", "capex"):
             r = resolve(chain, get, f"FY{year}")
             result.add(
@@ -841,7 +858,7 @@ def _history_rows(history: History, fiscal_years: list[int], result: EngineResul
                 f"FY{year}",
                 sources=[src.filing(f) for f in r.facts],
             )
-        nwc, method, used, missing = _operating_nwc(lambda item, g=get: g(item), f"FY{year}")
+        nwc, method, used, missing = _operating_nwc(get, f"FY{year}")
         result.add(
             "history:nwc",
             nwc,
@@ -1253,6 +1270,7 @@ def debt_parts(
     used, zero, notes = [], [], []
     noncurrent = get("debt_noncurrent")
     in_place = total_in_place(get, day)
+    current: Fact | None
     if in_place:
         # the filing's total stands for every part; none is judged or counted (backlog #415)
         notes.append(in_place.text)
@@ -1377,7 +1395,12 @@ def _balance(history: History, base_date: date, result: EngineResult) -> date:
         )
 
     def val(item: str) -> float:
-        return facts[item].value if facts[item] else 0.0
+        fact = facts[item]
+        return fact.value if fact else 0.0
+
+    current_assets = facts["current_assets"]
+    if current_assets is None:  # required: refused above
+        raise ValueError(f"{result.ticker}: current_assets missing at {balance_date}")
 
     short_term_investments = val("marketable_securities_current") + val(
         "other_short_term_investments"
@@ -1396,7 +1419,7 @@ def _balance(history: History, base_date: date, result: EngineResult) -> date:
                 "with_cash": False,
                 "securities": short_term_investments,
                 "current_assets": val("current_assets"),
-                "currency": facts["current_assets"].unit,
+                "currency": current_assets.unit,
             },
         )
     if val("cash") + short_term_investments > val("current_assets"):
@@ -1410,7 +1433,7 @@ def _balance(history: History, base_date: date, result: EngineResult) -> date:
                 "with_cash": True,
                 "securities": val("cash") + short_term_investments,
                 "current_assets": val("current_assets"),
-                "currency": facts["current_assets"].unit,
+                "currency": current_assets.unit,
             },
         )
 
@@ -1432,12 +1455,12 @@ def _balance(history: History, base_date: date, result: EngineResult) -> date:
     )
     cash_rows = []
     for item in CASH_ITEMS:
-        if facts[item] is not None:
+        if (cash := facts[item]) is not None:
             result.add(
                 f"balance:{item}",
-                facts[item].value,
-                trace(facts[item]),
-                sources=[src.filing(facts[item])],
+                cash.value,
+                trace(cash),
+                sources=[src.filing(cash)],
             )
             cash_rows.append((f"balance:{item}", SINGLE))
         else:
@@ -2192,15 +2215,15 @@ def _drivers(
         )
 
     # tax rate, reinvestment and working capital: 3-year annual ratios
-    revenue = _sum(result, "revenue", fiscal_years)
+    revenue_sum = _sum(result, "revenue", fiscal_years)
     tax_inputs = _yearly(("tax", "pretax"), fiscal_years)
     tax_sources = [src.derived(*tax_inputs)]
     tax_sum = _sum(result, "tax", fiscal_years)
     pretax_sum = _sum(result, "pretax", fiscal_years)
     # a multiplication, so a zero pretax sum never reaches a division (backlog #385)
-    if pretax_sum <= PRETAX_MARGIN_FLOOR * revenue:
+    if pretax_sum <= PRETAX_MARGIN_FLOOR * revenue_sum:
         clipped, tax_method = _statutory_tax(
-            result, fiscal_years, span, tax_sum, pretax_sum, revenue
+            result, fiscal_years, span, tax_sum, pretax_sum, revenue_sum
         )
         tax_inputs = _yearly(("tax", "pretax", "revenue"), fiscal_years)
         tax_sources = [src.rule("statutory_tax_rate"), src.derived(*tax_inputs)]
@@ -2241,7 +2264,7 @@ def _drivers(
             _ratio(
                 result,
                 _sum(result, "d_and_a", fiscal_years),
-                revenue,
+                revenue_sum,
                 "da_pct",
                 "revenue",
                 span,
@@ -2253,7 +2276,7 @@ def _drivers(
             _ratio(
                 result,
                 _sum(result, "capex", fiscal_years),
-                revenue,
+                revenue_sum,
                 "capex_pct",
                 "revenue",
                 span,
@@ -2526,7 +2549,7 @@ def _meaning_notes(
 
 
 def _meaning_note(
-    change: MeaningChange, state: dict[str, str], parts: list[str], split: list[int]
+    change: MeaningChange, state: Mapping[str, str], parts: list[str], split: list[int]
 ) -> Coded:
     groups = {
         s: sorted((k for k, v in state.items() if v == s), key=_label_order)
@@ -2651,7 +2674,7 @@ def _snapshot(conn: sqlite3.Connection, cik: str, ticker: str, price: PricePoint
         "concept_map_sha256": concept_map_sha256(),
         "ingest_concept_map_sha256": ingest["concept_map_sha256"],
         "reading_rules_version": READING_RULES_VERSION,
-        "price_fetch_sha256": selected_fetch(conn, "yahoo", ticker)["content_sha256"],
+        "price_fetch_sha256": loaded_fetch(conn, "yahoo", ticker)["content_sha256"],
     }
 
 
@@ -2673,7 +2696,8 @@ def post_check_notes(
     assumptions = list(assumptions)
     rows: dict[str, dict[str, float]] = defaultdict(dict)
     for a in assumptions:
-        rows[a.name][a.period] = a.value
+        if a.value is not None:  # a choice of method has no number to check
+            rows[a.name][a.period] = a.value
     out = []
 
     # forecast margins far outside the reported quarterly margins behind them
@@ -2849,18 +2873,22 @@ def fallback_backtest(conn: sqlite3.Connection, as_of: date) -> list[FallbackChe
         warnings.simplefilter("ignore")
         for c in companies:
             facts = get_facts(conn, c["cik"], ITEMS, as_of, frequency="annual")
-            annual[c["ticker"]] = {(f.canonical_name, f.fiscal_year): f for f in facts}
+            annual[c["ticker"]] = {
+                (f.canonical_name, f.fiscal_year): f for f in facts if f.fiscal_year is not None
+            }
     checks = []
     for chain, alternatives in CHAINS.items():
         primary = alternatives[0]
         for fallback in alternatives[1:]:
             gaps = []
-            for ticker, facts in annual.items():
+            for ticker, by_key in annual.items():
                 for year in FISCAL_YEARS:
-                    p = [facts.get((n, year)) for n in primary]
-                    f = [facts.get((n, year)) for n in fallback]
-                    if all(p) and all(f) and sum(x.value for x in p):
-                        base = sum(x.value for x in p)
+                    p = [by_key[(n, year)] for n in primary if (n, year) in by_key]
+                    f = [by_key[(n, year)] for n in fallback if (n, year) in by_key]
+                    if len(p) != len(primary) or len(f) != len(fallback):
+                        continue  # the year does not report both
+                    base = sum(x.value for x in p)
+                    if base:
                         gaps.append((ticker, year, (sum(x.value for x in f) - base) / abs(base)))
             checks.append(FallbackCheck(chain, " + ".join(primary), " + ".join(fallback), gaps))
     return checks
