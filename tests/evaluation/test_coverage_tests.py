@@ -95,6 +95,21 @@ def test_dedup_runs_before_the_2021_cut():
     ]
 
 
+def test_the_dedup_matches_the_track_records_then_cuts():
+    from domains.evaluation import track_record
+
+    rows = [
+        rr("A", d, p, "2021-01-01", status=s)
+        for d, p, s in (("2020-12-01", "FY2021Q1", "ok"), ("2021-01-01", "FY2021Q1", "ok"),
+                        ("2021-02-01", "FY2021Q2", "ok"), ("2021-03-01", "FY2021Q2", "ok"),
+                        ("2021-04-01", "FY2021Q3", "ok"))
+    ]  # fmt: skip
+    theirs = track_record.dedup_scored([{**r, "ticker": "A"} for r in rows])
+    want = [r for r in theirs if r["as_of"] >= "2021-01-01"]
+    got = C.rows_for_test(rows)
+    assert [(r["period"], r["as_of"]) for r in got] == [(r["period"], r["as_of"]) for r in want]
+
+
 def test_sequences_order_by_fiscal_quarter_and_pairs_skip_a_gap():
     rows = [
         {**rr("A", "2021-01-01", p, "2021-01-01"), "ticker": "A"}
