@@ -7,7 +7,8 @@ import pytest
 
 from domains.analysis.runs import run_baseline
 from domains.orchestration import nodes
-from domains.orchestration.state import PipelineState
+from domains.orchestration.state import PipelineError, PipelineState, filled
+from shared_kernel.database import MissingRow
 from tests.analysis.conftest import AS_OF, CHOICES, companyfacts
 from tests.fundamentals.conftest import FakeEdgar
 from tests.orchestration.conftest import new_state, register
@@ -322,3 +323,23 @@ def test_the_report_names_slots_read_under_an_older_alias_set_only_when_there_ar
     assert line not in report.render(world.conn, done)
     text = report.render(world.conn, done.model_copy(update={"news_older_names": 2}))
     assert f"- {line}: 2 (an article about a company only the new list names" in text
+
+
+def test_a_state_field_an_earlier_node_fills_is_named_when_it_is_empty(world, state):
+    """backlog #917 part 2: a node reading a field its earlier node fills (here `cik`, from
+    load_fundamentals) names it instead of passing None into the news code."""
+    assert nodes.PipelineError is PipelineError  # one class, still importable from nodes
+    assert filled("run-1", "run_id") == "run-1" and filled(0, "seed") == 0
+    with pytest.raises(PipelineError, match="no run_id yet"):
+        filled(None, "run_id")
+    with pytest.raises(PipelineError, match="no cik yet"):
+        nodes.cluster_events(state, world.deps())
+
+
+def test_an_ingest_that_stores_no_download_row_is_named(world, state, monkeypatch):
+    """backlog #917 part 2: after a filings ingest the node reads the company's newest download;
+    if the ingest stored none, a MissingRow names it (before: a bare TypeError)."""
+    monkeypatch.setattr(nodes, "ingest_company", lambda *a, **k: None)
+    monkeypatch.setattr(nodes, "_latest_ingest", lambda conn, ticker: None)
+    with pytest.raises(MissingRow, match="no company row or ingest run for TST"):
+        nodes.load_fundamentals(state, world.deps())

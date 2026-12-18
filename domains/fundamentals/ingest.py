@@ -645,7 +645,7 @@ def ingest_company(
     concepts = load_concept_map()
     sync_concepts(conn, concepts)
     result = IngestResult(ticker=company["ticker"], cik=company["cik"])
-    if successor_cik is not None:
+    if successor_cik is not None and successor_since is not None:
         successor_json = client.get_company_facts(successor_cik, refresh=refresh)
         facts_json = merge_company_facts(facts_json, successor_json, successor_since, result)
         # the older download, so a stale copy of either document shows (backlog #573)

@@ -12,6 +12,7 @@ from domains.market.prices import (
 from domains.market.store import (
     MarketDataError,
     fetch_with_hash,
+    loaded_fetch,
     pin_fetches,
     selected_fetch,
 )
@@ -176,3 +177,17 @@ def test_a_pin_must_name_a_download_of_that_symbol(conn):
     load_prices(conn, "MSFT", download=FakeYahoo(AAPL), now=fixed_clock)
     with pin_fetches({("yahoo", "MSFT"): first}), pytest.raises(MarketDataError, match="Pinned"):
         raw_close(conn, "MSFT", date(2020, 9, 1))
+
+
+def test_a_query_with_nothing_loaded_names_what_to_load(conn):
+    # one helper for every reader that needs a download (backlog #917): the equity premium's
+    # hashes raised a bare TypeError here before; now all say which source and symbol to load
+    for call in (
+        lambda: loaded_fetch(conn, "fred", "DGS10"),
+        lambda: split_factor(conn, "AAPL", date(2020, 7, 17), date(2020, 9, 1)),
+    ):
+        with pytest.raises(MarketDataError, match="load it first") as caught:
+            call()
+        assert caught.value.code == "market_data_not_loaded"
+    first = load_prices(conn, "AAPL", download=FakeYahoo(AAPL), now=fixed_clock)
+    assert loaded_fetch(conn, "yahoo", "AAPL")["fetch_id"] == first

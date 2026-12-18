@@ -6,12 +6,30 @@ Large things stay in the database and are named by id: filings (`financial_facts
 """
 
 from datetime import date, datetime
-from typing import Literal
+from typing import Literal, TypeVar
 
 from pydantic import BaseModel, ConfigDict, Field
 
 Variant = Literal["named", "masked"]
 Review = Literal["auto", "manual", "later"]
+
+T = TypeVar("T")
+
+
+class PipelineError(RuntimeError):
+    """A step can't run: missing data offline, a date not yet closed, inputs that disagree."""
+
+
+def filled(value: T | None, name: str) -> T:
+    """A state field an earlier node fills (`run_id`, `cik`, ...), or `PipelineError` naming it.
+
+    The graph runs the nodes in order, so a node never finds its inputs empty; this exists so a
+    node's types say what it reads, and a state built by hand without them is named instead of
+    passing `None` into a domain function (backlog #917)."""
+    if value is None:
+        raise PipelineError(f"the pipeline state has no {name} yet: the step that fills it has "
+                            "not run")  # fmt: skip
+    return value
 
 
 class SimSummary(BaseModel):

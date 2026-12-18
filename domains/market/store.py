@@ -17,6 +17,7 @@ from typing import Any
 
 from shared_kernel.calendar import known_by, last_ended_day
 from shared_kernel.coded import Coded, require_code
+from shared_kernel.database import inserted_id
 
 ROWS_TABLE = {"yahoo": ("prices", "ticker"), "fred": ("yields", "series")}
 
@@ -83,7 +84,7 @@ def record_fetch(
             content_sha256(rows),
         ),
     )
-    return cursor.lastrowid
+    return inserted_id(cursor, f"market_fetches row for the {source} download of {symbol}")
 
 
 def latest_fetch(conn: sqlite3.Connection, source: str, symbol: str) -> sqlite3.Row | None:
@@ -115,6 +116,18 @@ def selected_fetch(conn: sqlite3.Connection, source: str, symbol: str) -> sqlite
     ).fetchone()
     if fetch is None:
         raise MarketDataError(f"Pinned fetch {pinned} is not a {source} download of {symbol}")
+    return fetch
+
+
+def loaded_fetch(conn: sqlite3.Connection, source: str, symbol: str) -> sqlite3.Row:
+    """`selected_fetch`, or `MarketDataError` (`market_data_not_loaded`) when nothing is loaded."""
+    fetch = selected_fetch(conn, source, symbol)
+    if fetch is None:
+        raise MarketDataError(
+            f"No {source} data for {symbol}: load it first",
+            code="market_data_not_loaded",
+            params={"source": source, "symbol": symbol},
+        )
     return fetch
 
 
@@ -155,13 +168,7 @@ def require_coverage(
     The day ends at New York midnight (`known_by`), so a download made during the as-of day,
     whose last row may be a mid-session price, is refused like an older one (backlog #112).
     """
-    fetch = selected_fetch(conn, source, symbol)
-    if fetch is None:
-        raise MarketDataError(
-            f"No {source} data for {symbol}: load it first",
-            code="market_data_not_loaded",
-            params={"source": source, "symbol": symbol},
-        )
+    fetch = loaded_fetch(conn, source, symbol)
     fetched = fetch_time(fetch)
     if fetched < known_by(as_of):
         raise MarketDataError(
