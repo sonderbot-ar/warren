@@ -24,6 +24,7 @@ from __future__ import annotations
 
 import math
 from datetime import date
+from typing import TypedDict
 
 from webapp import formatting
 
@@ -33,18 +34,38 @@ SEED = "revenue_seed"
 GROWTH = "revenue_growth"
 LETTERS = {SEED: "B", GROWTH: "C"}  # the formula bar's letters: forecast = B × (1 + C)
 
+
 # Drawing sizes in viewBox units, laptop ("l") and phone ("s"), as the approved mockup has them.
-MINI = {
+class _Box(TypedDict):
+    """Where a drawing sits in its SVG box (types for the check, backlog #917)."""
+
+    box: str
+    left: float
+    right: float
+    top: float
+    bottom: float
+    xlab_y: float
+
+
+class _MiniBox(_Box):
+    width: float
+
+
+class _QuarterlyBox(_Box):
+    label_width: float
+
+
+MINI: dict[str, _MiniBox] = {
     "l": {"box": "0 0 260 150", "left": 10, "right": 248, "top": 8, "bottom": 114.7, "xlab_y": 146,
           "width": 260},
     "s": {"box": "0 0 140 118", "left": 10, "right": 128, "top": 8, "bottom": 86.2, "xlab_y": 114,
           "width": 140},
 }  # fmt: skip
-ANNUAL = {
+ANNUAL: dict[str, _Box] = {
     "l": {"box": "0 0 600 236", "left": 44, "right": 592, "top": 26, "bottom": 186, "xlab_y": 208},
     "s": {"box": "0 0 320 236", "left": 44, "right": 312, "top": 26, "bottom": 186, "xlab_y": 208},
 }  # fmt: skip
-QUARTERLY = {
+QUARTERLY: dict[str, _QuarterlyBox] = {
     "l": {"box": "0 0 600 210", "left": 44, "right": 592, "top": 18, "bottom": 186, "xlab_y": 204,
           "label_width": 60},
     "s": {"box": "0 0 320 210", "left": 44, "right": 312, "top": 18, "bottom": 186, "xlab_y": 204,
@@ -417,7 +438,7 @@ class CellsBuilder:
         annual_drawings = {}
         used_years = [p["fiscal_year"] for p in annual if p["used"]]
         for size, lay in ANNUAL.items():
-            slots = len(annual) + 1
+            slots: float = len(annual) + 1
             slot = (lay["right"] - lay["left"]) / slots
             width = round(slot * 0.56, 1)
 

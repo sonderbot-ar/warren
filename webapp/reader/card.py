@@ -293,7 +293,8 @@ def _value_asks(item, value: Value) -> list[Item]:
     if item.name in RATES and item.how == "add" and value.unit == "percent":
         # "baja 10%": ten points, or a tenth of its level? The reader cannot tell; the student can
         asks.append(Item("percent_or_points", {"input": item.name, "text": item.value_text}))
-    if item.name in RATES and value.unit == "points" and abs(value.amount) >= 10:
+    points = value.amount if value.unit == "points" else None
+    if item.name in RATES and points is not None and abs(points) >= 10:
         # "sube 50 puntos": the Spanish financial press often means basis points
         asks.append(Item("points_or_bp", {"input": item.name, "text": item.value_text}))
     return asks

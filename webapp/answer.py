@@ -19,6 +19,7 @@ import calendar
 import sqlite3
 from dataclasses import dataclass, field
 from datetime import date
+from typing import TypedDict
 
 from webapp import cells as cells_mod
 from webapp import formatting
@@ -121,7 +122,7 @@ def bundle_for_run(conn: sqlite3.Connection, run_id: str) -> dict:
     }
 
 
-def coverage_interval_line(c: dict, region: str, t, percent) -> str:
+def coverage_interval_line(c: dict, region: formatting.Region, t, percent) -> str:
     """The panel's interval sentence for a coverage cell. When every calendar quarter fell
     inside (or outside) its range, the resampled interval is a degenerate "100% a 100%", so
     the engine's exact bound is shown instead (`bound`, backlog #168; issue #847 item 1). Since
@@ -272,7 +273,7 @@ def answer_view(
         period = q["period"]
         first, last = quarter_months(period, fye)
         months = _month_span(first, last, region)
-        out = outputs_by_period.get(period)
+        out = outputs_by_period[period]
         seed_key = next((i["name"], i["period"]) for i in out["inputs"] if i["name"] == SEED)
         growth_key = next((i["name"], i["period"]) for i in out["inputs"] if i["name"] == GROWTH)
         seed, growth = rows_by_key[seed_key], rows_by_key[growth_key]
@@ -334,7 +335,7 @@ def answer_view(
         )  # fmt: skip
 
     coverage = {c["scope"]: c for c in bundle["ranges"]["coverage"]}
-    cov_figs = {}
+    cov_figs: dict[str, Figure | None] = {}
     for scope in ("all", "company"):
         c = coverage.get(scope)
         if c is None or c["share"] is None:
@@ -457,9 +458,23 @@ def _growth_items(growth: dict, years: dict, millions, percent, region, t) -> li
 
 # -- the chart -----------------------------------------------------------------------------------
 
+
 # The plot area of each drawing, in viewBox units: the laptop's and the phone's. The phone's is
 # narrower in units, so the same type size reads larger once the drawing is scaled to 390 px.
-LAYOUTS = {
+class _ChartBox(TypedDict):
+    """Where the answer's chart sits in its SVG box (types for the check, backlog #917)."""
+
+    box: str
+    left: float
+    right: float
+    top: float
+    bottom: float
+    label_every: int
+    label_from: int
+    xlab_y: float
+
+
+LAYOUTS: dict[str, _ChartBox] = {
     "l": {"box": "-28 0 508 300", "left": 56, "right": 468, "top": 30, "bottom": 260,
           "label_every": 2, "label_from": 1, "xlab_y": 278},
     "s": {"box": "0 0 380 276", "left": 72, "right": 372, "top": 30, "bottom": 230,
@@ -481,13 +496,13 @@ def _chart(bundle: dict, region, t, qlabel) -> dict:
     laptop's drawing ("l") and the phone's ("s"). Only placement: the values are the engine's
     (reported revenue from `inputs_behind`, the forecast and band from `run_ranges`)."""
     seed = next((c for c in bundle["inputs"]["cells"] if c["name"] == SEED), None)
-    reported = []
+    points: list[tuple[str, str, float]] = []  # (period end, period, value)
     if seed is not None:
         for series in seed["history"]:
             for p in series["points"]:
                 if p["value"] is not None:
-                    reported.append((p["period_end"], p["period"], p["value"]))
-    reported = [(per, v) for _, per, v in sorted(reported)[-HISTORY_QUARTERS:]]
+                    points.append((p["period_end"], p["period"], p["value"]))
+    reported = [(per, v) for _, per, v in sorted(points)[-HISTORY_QUARTERS:]]
     forecast = [
         (q["period"], q["revenue_forecast"], (q["band"] or {}).get("revenue"))
         for q in bundle["ranges"]["quarters"]

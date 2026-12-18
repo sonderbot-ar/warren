@@ -82,6 +82,7 @@ def _sentence(
     base = {"empresa": company, "fecha": _date(corte, region)}
     key = f"refusal.code.{code}"
     extra: list[str] = []
+    params: dict[str, object]
     if code == "as_of_too_early":
         params = {"supported_from": d("supported_from"), "as_of": d("as_of")}
     elif code == "as_of_in_future":
@@ -169,9 +170,9 @@ def _button(group: str, code: str | None, p: dict, latest: date, region, t) -> B
 
     if group == "later_date":
         if code == "as_of_too_early":
-            return on(_day(p["supported_from"]), "refusal.button.try_date")
+            return on(date.fromisoformat(p["supported_from"]), "refusal.button.try_date")
         if code == "erp_too_few_years":
-            first = _day(p["first_as_of"])
+            first = date.fromisoformat(p["first_as_of"])
             if first > latest:  # that date has not ended yet: no button (brief)
                 return None
             return on(first, "refusal.button.try_date")
@@ -196,7 +197,7 @@ def _button(group: str, code: str | None, p: dict, latest: date, region, t) -> B
 def _lesson(group: str, code: str | None, region, t) -> Lesson | None:
     """The "¿Por qué?" lesson: the code's own when the engine has one, else its group's. The
     `setup` lesson would repeat the screen's words, so it is left out (brief)."""
-    if group in (GENERIC, "setup"):
+    if group in (GENERIC, "setup") or code is None:  # no code: the generic group
         return None
     engine = refusal_lesson(code)
     key = f"refusal.lesson.{code}" if code in REFUSAL_LESSONS else f"refusal.lesson.{group}"
@@ -237,7 +238,7 @@ def refusal_view(
     p = refused.params if refused is not None else {}
     extra: list[str] = []
     try:
-        if group == GENERIC:
+        if group == GENERIC or code is None:  # no code: the generic group
             raise KeyError(code)
         sentence, extra = _sentence(code, p, company, corte, region, t)
     except (KeyError, TypeError, ValueError):

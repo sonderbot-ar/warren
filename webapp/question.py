@@ -27,10 +27,14 @@ from dataclasses import dataclass, replace
 from datetime import date, timedelta
 from decimal import Decimal
 from threading import Lock
+from typing import TYPE_CHECKING
 
 from webapp.formatting import Region, format_date
 from webapp.reader.card import Card, Item, card_for
 from webapp.reader.reading import KINDS, Reading, check, tickers
+
+if TYPE_CHECKING:
+    from webapp.reader.model import Backend
 
 # The longest question the reader is sent. Longer text is cut here, never sent whole: a
 # question is a sentence or two, and the reader is paid per token (the owner's card, nov.08.2026).
@@ -236,17 +240,17 @@ class Reader:
     unavailable and every card opens its menus, as Decision 9 says.
     """
 
-    def __init__(self, backend_factory: Callable[[], object] | None, size: int = 512):
+    def __init__(self, backend_factory: Callable[[], Backend] | None, size: int = 512):
         self._factory = backend_factory
-        self._backend = None
+        self._backend: Backend | None = None
         self._failed = backend_factory is None
         self._kept: OrderedDict[tuple[str, date], Reading] = OrderedDict()
         self._size = size
         self._lock = Lock()
 
-    def _get_backend(self):
+    def _get_backend(self) -> Backend | None:
         with self._lock:
-            if self._backend is None and not self._failed:
+            if self._backend is None and not self._failed and self._factory is not None:
                 try:
                     self._backend = self._factory()
                 except Exception:  # no key, no SDK: the menus, never a crash on a page

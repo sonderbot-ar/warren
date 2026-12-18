@@ -75,7 +75,7 @@ def create_app(
     db_path: Path | None = None,
     clock: Callable[[], datetime] = _utc_now,
     bundle_loader: Callable[[str, date], dict] | None = None,
-    reader: Callable[[str, date], object] | None = None,
+    reader: Callable[[str, date], question.Reading] | None = None,
     runner: Callable[[str, date, date], str] | None = None,
 ) -> FastAPI:
     """The app. `db_path` defaults to the engine's database; `clock` is injectable for tests,
@@ -375,7 +375,8 @@ def create_app(
 
         asks = []
         for item in qc.asks:
-            ask = {"text": t(question.ask_key(item), **question.item_params(item, t, region))}
+            ask_text = t(question.ask_key(item), **question.item_params(item, t, region))
+            ask: dict[str, object] = {"text": ask_text}
             if item.code == "company_missing":  # the buttons name the eight; the text need not
                 ask["text"] = t("question.ask.company_pick")
             if item.code in ("company_missing", "one_company"):
@@ -621,7 +622,7 @@ def create_app(
         fields = {"corte": corte.isoformat(), "empresa": ticker, "pregunta": text}
         button_fields = None
         menus_url = None
-        if view.button and view.button.kind == BUTTON_DATE:
+        if view.button and view.button.kind == BUTTON_DATE and view.button.corte is not None:
             button_fields = {**fields, "corte": view.button.corte.isoformat()}
         elif view.button and view.button.kind == BUTTON_MENUS:
             menus_url = (
