@@ -14,3 +14,10 @@ class Assumption(BaseModel):
     value: float | None = Field(..., description="None only for a user's choice of method")
     source: Source
     method: str = Field(..., min_length=1, description="The rule, tags and filings behind it")
+
+    def number(self) -> float:
+        """The value, for a row read as a number; a choice of method (no value) raises a
+        ValueError naming the row instead of passing None on."""
+        if self.value is None:
+            raise ValueError(f"{self.name} {self.period} is a choice of method and has no value")
+        return self.value

@@ -21,6 +21,8 @@ SCOPE = (
     "domains/market",
     "domains/orchestration",  # backlog #917 part 2
     "domains/fundamentals",  # backlog #917 part 3
+    "domains/evaluation",  # backlog #917 part 4
+    "domains/analysis",  # backlog #917 part 5
 )
 
 

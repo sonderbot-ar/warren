@@ -31,7 +31,7 @@ import re
 import sqlite3
 import warnings
 from collections import defaultdict
-from collections.abc import Callable
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import asdict, dataclass, field, replace
 from datetime import date
 
@@ -54,6 +54,7 @@ from domains.analysis.math_engine import (
 )
 from domains.fundamentals.facts import (
     MEANING_CHANGE_MATCH,
+    Frequency,
     MeaningChange,
     Recast,
     dating_changes,
@@ -71,7 +72,7 @@ from domains.fundamentals.facts import (
     version_dates,
 )
 from domains.fundamentals.period_lengths import LENGTH_NOTE_DAYS
-from domains.fundamentals.schemas import Fact
+from domains.fundamentals.schemas import Fact, OwnTagCheck
 from domains.fundamentals.universe import PHASE1_UNIVERSE, warn_if_beyond_history
 
 LATEST_QUARTER, LATEST_YEAR = "latest-quarter", "latest-year"
@@ -133,8 +134,8 @@ def filing_url(cik: str, accession_no: str) -> str:
 @dataclass(frozen=True)
 class Filing:
     accession_no: str
-    form: str | None
-    filed_at: date
+    form: str | None  # None, with filed_at, for an accession no stored fact names
+    filed_at: date | None
     url: str
     # who filed it, when not the company's own CIK: `{"cik", "name", "successor": True, "since"}`
     # for a filing read from a linked successor's CIK (backlog #586), else None
@@ -310,7 +311,7 @@ def _key(fact: Fact, quarterly: bool) -> tuple:
 
 def _views(conn: sqlite3.Connection, cik: str, as_of: date, quarterly: bool) -> _Views:
     names = [r[0] for r in conn.execute("SELECT DISTINCT canonical_name FROM concepts")]
-    frequency = "quarterly" if quarterly else "annual"
+    frequency: Frequency = "quarterly" if quarterly else "annual"
     # quarters on one basis, as a run reads them (#290); the plain derivation is kept beside
     latest = get_facts(conn, cik, names, as_of, frequency=frequency, one_basis=quarterly)
     first = get_facts(conn, cik, names, as_of, mode="first_reported", frequency=frequency)
@@ -353,7 +354,8 @@ def latest_period(views: _Views, quarterly: bool) -> Period:
     if not revenue:
         raise ReportedError("no revenue reported by the as-of date")
     last = max(revenue, key=lambda f: f.period_end)
-    return Period(last.fiscal_year, last.fiscal_period if quarterly else "FY")
+    year, period = last.fiscal()
+    return Period(year, period if quarterly else "FY")
 
 
 class _Filings:
@@ -386,7 +388,7 @@ class _Filings:
         if fact.derived:
             inputs = [self.get(a) for a in fact.inputs]
             return Version(fact.value, fact.xbrl_concept, fact.filed_at, None, inputs)
-        return Version(fact.value, fact.xbrl_concept, fact.filed_at, self.get(fact.accession_no))
+        return Version(fact.value, fact.xbrl_concept, fact.filed_at, self.get(fact.own_accession()))
 
 
 def _line(
@@ -397,14 +399,17 @@ def _line(
     changes: list[MeaningChange] | None = None,
 ) -> Line:
     first = first or fact
-    replaced = fact.one_basis and plain is not None and plain.value != fact.value
+    if not (fact.one_basis and plain is not None and plain.value != fact.value):
+        plain = None  # kept only when a one-basis figure replaced it
+    replaced = plain is not None
+    fiscal_year, fiscal_period = fact.fiscal()
     line = Line(
         name=fact.canonical_name,
         unit=fact.unit,
         period_start=fact.period_start,
         period_end=fact.period_end,
-        fiscal_year=fact.fiscal_year,
-        fiscal_period=fact.fiscal_period,
+        fiscal_year=fiscal_year,
+        fiscal_period=fiscal_period,
         value=fact.value,
         latest=filings.version(fact),
         first_reported=filings.version(first),
@@ -412,12 +417,12 @@ def _line(
         derived=fact.derived,
         mixed_vintage=fact.mixed_vintage,
         one_basis=replaced,
-        plain=filings.version(plain) if replaced else None,
-        basis_note=_basis_note(fact, plain) if replaced else None,
+        plain=filings.version(plain) if plain is not None else None,
+        basis_note=_basis_note(fact, plain) if plain is not None else None,
     )
     if not changes:
         return line
-    facts = {"latest": fact, "first_reported": first, "plain": plain if replaced else None}
+    facts = {"latest": fact, "first_reported": first, "plain": plain}
     return _with_meaning_note(line, facts, changes, filings)
 
 
@@ -431,7 +436,7 @@ def _with_tag_note(line: Line, fact: Fact, narrow: Fact | None, filings: "_Filin
     A quarter kept on its own lower-ranked tag because that tag disagrees with its year says so
     too, with code `quarter_kept_on_own_tag` (backlog #336, `_kept_note`)."""
     if fact.kept_on_own_tag is not None:
-        return replace(line, tag_note=_kept_note(fact, filings))
+        return replace(line, tag_note=_kept_note(fact, fact.kept_on_own_tag, filings))
     if not fact.narrower_tag:
         return line
     period = f"FY{fact.fiscal_year}{fact.fiscal_period}"
@@ -457,7 +462,7 @@ def _with_tag_note(line: Line, fact: Fact, narrow: Fact | None, filings: "_Filin
             "measure the same line or add up to the year"
         )
         return replace(line, tag_note=Coded("quarter_on_year_tag", params, text))
-    filing = filings.get(narrow.accession_no)
+    filing = filings.get(narrow.own_accession())
     filed = filing.filed_at.isoformat() if filing.filed_at else None
     note = Coded(
         "quarter_on_year_tag",
@@ -482,14 +487,13 @@ def _with_tag_note(line: Line, fact: Fact, narrow: Fact | None, filings: "_Filin
     return replace(line, tag_note=note)
 
 
-def _kept_note(fact: Fact, filings: "_Filings") -> Coded:
+def _kept_note(fact: Fact, kept: OwnTagCheck, filings: "_Filings") -> Coded:
     """Backlog #336: a quarter its filing gave only under a tag ranked below its year's, kept as
     filed because the same subtraction on its own tag does not give it (#329): the quarter or an
     input was revised on that tag (the check cannot tell which), so the two tags no longer sit on
     one basis. The four quarters then measure two lines, as before #324."""
-    kept = fact.kept_on_own_tag
     period = f"FY{fact.fiscal_year}{fact.fiscal_period}"
-    filing = filings.get(fact.accession_no)
+    filing = filings.get(fact.own_accession())
     filed = filing.filed_at.isoformat() if filing.filed_at else None
     params = {
         "item": fact.canonical_name,
@@ -687,10 +691,10 @@ def _part_note(line: Line, used: Fact, skipped: Fact, filings: _Filings) -> Code
 
 
 def _filing_params(fact: Fact, filings: _Filings) -> dict:
-    filing = filings.get(fact.accession_no)
+    form = filings.get(fact.accession_no).form if fact.accession_no is not None else None
     return {
         "accession_no": fact.accession_no,
-        "form": filing.form,
+        "form": form,
         "filed_at": fact.filed_at.isoformat(),
         "value": fact.value,
     }
@@ -756,7 +760,7 @@ _MEANING_WORDS = {
 }
 
 
-def _meaning_line_note(line: Line, change: MeaningChange, meaning: dict[str, str]) -> Coded:
+def _meaning_line_note(line: Line, change: MeaningChange, meaning: Mapping[str, str]) -> Coded:
     """Which meaning each of the line's figures carries, and what that does to `changed`."""
     period = f"FY{line.fiscal_year}{_q(line)}"
     day = change.filed_at.isoformat()
@@ -910,6 +914,8 @@ def reported_period(
     lines = [_with_part_notes(x, parts, filings) for x in lines]
     prior_lines = [_with_part_notes(x, parts, filings) for x in prior_lines]
     revenue = next(x for x in lines if x.name == "revenue")
+    if revenue.period_start is None:  # a flow: the facts layer keeps no revenue without a start
+        raise ValueError(f"{cik} {resolved.label}: revenue with no period start")
     universe = next((c for c in PHASE1_UNIVERSE if c.cik == cik), None)
     return ReportedPeriod(
         ticker=company["ticker"],
@@ -1114,11 +1120,13 @@ def _ratios(
     period: Period,
     lines: list[Line],
     prior_lines: list[Line],
-    changes: list[MeaningChange] = (),
+    changes: Sequence[MeaningChange] = (),
     filed_at: dict[str, date] | None = None,
 ):
     get = _getter(views, period)
     revenue = get("revenue")
+    if revenue is None:  # the period was chosen for its revenue line
+        raise ValueError(f"{period.label}: no revenue to divide by")
     out = []
 
     name, fid = "gross_margin", "revenue_less_cost_over_revenue"
@@ -1234,17 +1242,20 @@ def _growth(views, period, revenue, lines, prior_lines, changes=(), filed_at=Non
     prior_period = period.year_earlier()
     formula = f"revenue {period.label} ÷ revenue {prior_period.label} − 1"
     fid = "revenue_yoy"
-    if not prior_lines:
+    # prior_lines are built from the prior period's revenue, so with them `prior` is never None
+    prior = _getter(views, prior_period)("revenue") if prior_lines else None
+    if prior is None:
         return Ratio(
             "revenue_growth_yoy", fid, formula, None, "fraction", [], _missing(["revenue (prior)"])
         )
-    prior = _getter(views, prior_period)("revenue")
     uses = [{"line": "revenue", "period": period.label}]
     uses.append({"line": "revenue", "period": prior_period.label})
     if prior.value <= 0:
         missing = _base_not_positive("revenue (prior)", prior.value)
         return Ratio("revenue_growth_yoy", fid, formula, None, "fraction", uses, missing)
     notes = []
+    if revenue.period_start is None or prior.period_start is None:  # revenue is a flow
+        raise ValueError(f"{period.label}: revenue with no period start")
     days = (revenue.period_end - revenue.period_start).days + 1
     prior_days = (prior.period_end - prior.period_start).days + 1
     length = period_length_note(days, prior_days)
@@ -1528,7 +1539,7 @@ def _series_meaning_notes(
             return []
         views = once(("views", *key, quarterly), lambda: _views(conn, cik, as_of, quarterly))
     filed_at = once(("filings", *key), lambda: _Filings(conn, cik)).filed_at
-    facts = {r.period: _getter(views, parse_period(r.period))("revenue") for r in answers}
+    facts = _series_revenue(views, answers)
     ratios = _revenue_ratios(answers)
     notes = []
     for change in dating_changes(facts.values(), changes, filed_at):
@@ -1538,7 +1549,19 @@ def _series_meaning_notes(
     return notes
 
 
-def _series_note(change: MeaningChange, of: dict[str, str], ratios: list[str]) -> Coded:
+def _series_revenue(views: _Views, answers: list[ReportedPeriod]) -> dict[str, Fact]:
+    """The revenue fact behind each answer's revenue line, by period. Every answer was built on
+    its revenue (`reported_period`), so a ValueError naming the period means a broken view."""
+    facts = {}
+    for r in answers:
+        fact = _getter(views, parse_period(r.period))("revenue")
+        if fact is None:
+            raise ValueError(f"{r.ticker} {r.period}: no revenue in the series' view")
+        facts[r.period] = fact
+    return facts
+
+
+def _series_note(change: MeaningChange, of: Mapping[str, str], ratios: list[str]) -> Coded:
     kinds = ("old", "new", "mixed", "other")
     groups = {s: [k for k, v in of.items() if v == s] for s in kinds}
     day = change.filed_at.isoformat()
@@ -1619,7 +1642,7 @@ def _series_recast_notes(
         views = once(("views", *key, quarterly), lambda: _views(conn, cik, as_of, quarterly))
         versions = once(("versions", *key), lambda: version_dates(conn, cik, "revenue", as_of))
     filed_at = once(("filings", *key), lambda: _Filings(conn, cik)).filed_at
-    facts = {r.period: _getter(views, parse_period(r.period))("revenue") for r in answers}
+    facts = _series_revenue(views, answers)
     ratios = _revenue_ratios(answers)
     notes, seen = [], set()
     for recast in recasts:
@@ -1657,7 +1680,7 @@ _YEAR_MOVE = " on a full year; it moved no tagged quarter"
 
 def _recast_note(
     recast: Recast,
-    side: dict[str, str],
+    side: Mapping[str, str],
     moved: list[str],
     ratios: list[str],
     move: float,

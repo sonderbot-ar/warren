@@ -4,7 +4,7 @@ rebuilding their assumptions from the data they were built from (M2.1)."""
 import dataclasses
 import json
 import sqlite3
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterator, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import date
@@ -94,7 +94,7 @@ def save_run(
     conn: sqlite3.Connection,
     result: EngineResult,
     outputs: dict[tuple[str, str], float],
-    notes: list[Coded | str],
+    notes: Sequence[Coded | str],
     gaps: dict[tuple[str, str], dcf.Gap] | None = None,
 ) -> str:
     """Store a run's assumptions, outputs and the reasons for outputs it has no value for, in one
@@ -124,7 +124,7 @@ def save_rows(
     run,
     assumptions: list[Assumption],
     outputs: dict[tuple[str, str], float],
-    notes: list[Coded | str],
+    notes: Sequence[Coded | str],
     gaps: dict[tuple[str, str], dcf.Gap] | None,
     run_id: str | Callable[[sqlite3.Connection], str],
     parent_run_id: str | None = None,
@@ -155,7 +155,7 @@ def insert_rows(
     run,
     assumptions: list[Assumption],
     outputs: dict[tuple[str, str], float],
-    notes: list[Coded | str],
+    notes: Sequence[Coded | str],
     gaps: dict[tuple[str, str], dcf.Gap],
     run_id: str,
     parent_run_id: str | None,
@@ -164,9 +164,9 @@ def insert_rows(
     """The inserts behind `save_rows`, for a caller already inside `write_lock`. `notes` go to
     `runs.notes` as their texts, one per line, and to `run_notes` with their codes (backlog
     #172); a plain string is stored as `note_text`."""
-    notes = [as_coded(n) for n in notes]
-    columns = ("run_id", "cik", "ticker", "as_of", "code_version", *SNAPSHOT_COLUMNS)
-    columns += ("notes", "parent_run_id")
+    coded = [as_coded(n) for n in notes]
+    head = ("run_id", "cik", "ticker", "as_of", "code_version")
+    columns = (*head, *SNAPSHOT_COLUMNS, "notes", "parent_run_id")
     conn.execute(
         f"INSERT INTO runs ({', '.join(columns)}) VALUES ({', '.join('?' * len(columns))})",
         (
@@ -176,7 +176,7 @@ def insert_rows(
             run["as_of"],
             version,
             *(run[column] for column in SNAPSHOT_COLUMNS),
-            "\n".join(n.text for n in notes),
+            "\n".join(n.text for n in coded),
             parent_run_id,
         ),
     )
@@ -193,7 +193,7 @@ def insert_rows(
         "INSERT INTO run_output_gaps (run_id, name, period, reason, detail) VALUES (?, ?, ?, ?, ?)",
         [(run_id, n, p, g.reason, g.detail) for (n, p), g in gaps.items()],
     )
-    insert_notes(conn, run_id, notes)
+    insert_notes(conn, run_id, coded)
 
 
 def as_coded(note: Coded | str) -> Coded:

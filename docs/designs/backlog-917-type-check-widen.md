@@ -142,3 +142,107 @@ None. The app reads `revenue_parts` output; no key, code, text or number in it c
 ## What is next (after part 3)
 
 `webapp/` (4 findings, the front-end team's: post in `docs/team-sync.md` first), then evaluation (124) and analysis (188), each its own patch under #917.
+
+---
+
+# Part 4: the type check widens to the scoring code (`domains/evaluation/`)
+
+Status: merged (dec.18.2026) as v0.10.161, PR #925, merge `c3309da`; gatekeeper GO with no blocking items (its notes: the new named errors are unreachable today and replace an `AttributeError` or `TypeError`). Branch `backlog-917-mypy-evaluation`.
+
+## Problem
+
+After part 3, the next engine directory #917 names is `domains/evaluation/` (the harness, backtest, honest ranges, track record, past events, streak and bias checks). Measured on this branch (mypy 2.5.0, the part 3 configuration, every pinned dependency installed): 124 findings in 14 files, no new third-party library, so no new override. They fall in five kinds:
+
+- **Optional values the control flow already rules out** (about 70): a judged cell always has an interval to read; a quarter whose EBIT parts were all found has no `None` part; a known row has a filing date; a scaled cell has its without-fallback counts; every summary built here has a drift benchmark; the default `as_of` is filled before it is read.
+- **Variables reused with another type** (about 20): a list filtered into itself (`matched`, `ds`, `own`, `news`), a loop variable `g` that was first a guide and then a growth rate, an exception name `e` reused as a database row.
+- **Containers and returns typed looser than what they hold** (about 20): `**dict` keyword bundles passed to dataclasses (`hindsight.Item`, `past_events.PastCase`), an untyped `_fallback_fields` tuple and `(None,) * 4` spread into `RangeCell`, percentiles of unknown length passed as a `Range`'s three, `basis_flag_dates` declared `date` while it stores `None` for a flag with no filing.
+- **Defaults and inferred types** (about 10): `frozenset()` on a `set` parameter, empty lists and counters, `mode: str` where the reader takes `latest` or `first_reported`.
+- **One real gap**: `BuildReproduction.mismatches` defaulted to `None`, so a reproduction built without it could not record a mismatch. Every caller passed `[]`; the default is now an empty list.
+
+## Plan
+
+**Step 0. This section.** As in parts 1 to 3, the design review is the gatekeeper's PR review: configuration plus type fixes, no change on stored data.
+
+**Step 1. The scope and the 124 findings (one commit).**
+
+1. `pyproject.toml` `files` gains `domains/evaluation`; `tests/shared_kernel/test_type_check.py` `SCOPE` keeps it there.
+2. `harness.py`: `_quarterly` takes `Mode`; `comparative` reads any `Mapping` (the shared read-only reads); EBIT parts are kept only when found, and summed only when all were; a history row with no value raises `EvaluationError` naming the run and quarter (before, a `TypeError` in the score).
+3. `hindsight.py`: the same EBIT-parts rule; `actuals` typed; an EBIT item with neither an actual nor a gap raises `EvaluationError` (above, one of the two is always set); `Item` gets `derived` and `filings` by position instead of a `**dict`.
+4. `past_events.py`: a local `past_case(**rest)` fills the fields every case shares, so each is checked by name; `as_of` filled with `if as_of is None`.
+5. `track_record.py`: `mixed_pairs` types its history; `drift_forecast` and `backtest.pairs` take an `AbstractSet`; `_fallback_fields` returns its four fields as a typed tuple, and a pooled cell spreads four `None`s from a typed tuple; `drift_summary` keeps each benchmark miss beside its row; the grid rows keep only found baseline rows; the report reads where an actual fell through `_where_held` (the result, else the gap's code, else `ValueError`) and raises on a scaled cell with no without-fallback counts or a summary with no drift benchmark (both always built today).
+6. `ranges.py`: `p10_p50_p90` returns `draw_percentiles` at the three range percentiles as a 3-tuple (the same numbers, unpacked); `BuildReproduction.mismatches` defaults to an empty list; the reproduce loop's row is `err`, not the exception's `e`.
+7. `run_ranges.py`, `scaled_ranges.py`, `streak.py`, `ranges_report.py`, `guidance.py`, `bias_check.py`, `backtest_report.py`: `basis_flag_dates` returns `date | None` values, as it stores; `streak` reads flags as a `Mapping`; `_has_scale` is a `TypeGuard`; `_share_of` for rows known not to be empty; `_index` keeps only numeric rows (a choice of method has no value and is never a shock's base); renamed reused variables; annotated containers.
+8. Tests: `tests/evaluation/test_type_guards.py` checks the guidance index skips a choice, `p10_p50_p90` equals `draw_percentiles`, two reproductions do not share a mismatch list, the streak shares read as before, and `_where_held` gives the result, the gap or a named error.
+
+Exit: `mypy` clean on 85 files; ruff, ruff format and the full pytest suite green (4,457 passed, 10 skipped before the new test file; it adds 5).
+
+## Alternatives considered
+
+- **`assert x is not None` and `typing.cast`.** Rejected as in parts 1 to 3: asserts vanish under `python -O`, a cast hides the case.
+- **`dict[str, Any]` for the `**dict` bundles.** Simpler, but the dataclass fields would go unchecked; a local function with named arguments keeps them checked.
+- **Split `track_record.py` (38 findings) into its own patch.** The scope is per directory (part 3's reason).
+
+## Files
+
+`pyproject.toml`, `domains/evaluation/{harness,hindsight,past_events,track_record,ranges,ranges_report,run_ranges,scaled_ranges,streak,guidance,bias_check,backtest,backtest_report}.py`, `tests/shared_kernel/test_type_check.py`, `tests/evaluation/test_type_guards.py`, this doc.
+
+## Product impact
+
+None. The app reads the track record, run ranges and past events; no key, code, text or number in them changes. The new errors fire only on inputs the engine never builds. No real-data reproduce check was run in this patch: no stored number is read differently (the one changed read, the guidance index, drops rows that have no number and are never looked up).
+
+## What is next (after part 4)
+
+`webapp/` (4 findings, the front-end team's: post in `docs/team-sync.md` first), then `domains/analysis` (188), its own patch under #917.
+
+---
+
+# Part 5: the type check widens to the valuation code (`domains/analysis/`)
+
+Status: merged (dec.18.2026) as v0.10.162, PR #927, merge `d555e48`; gatekeeper GO with no blocking items (its notes: the undated-filing skip in `run_ranges` and the prior-missing ratio in `_growth` are on paths stored data never reaches; the seed source keeps the same range). Branch `backlog-917-mypy-analysis`.
+
+## Problem
+
+After part 4, the last engine directory #917 names is `domains/analysis/` (the DCF engine, runs, reported figures, inputs behind an answer, single values, what-ifs, Monte Carlo, report and command line). Measured on this branch (mypy 2.5.0, the part 4 configuration, every pinned dependency installed): 188 findings in 13 files, no new third-party library, so no new override. They fall in five kinds:
+
+- **Optional fields the control flow already rules out** (about 110): a fact read from the quarterly or annual view has a fiscal year and period; a reported (not derived) fact has its accession; a revenue line has a period start; an assumption read as a number is not a choice of method (`Assumption.value` is `None` only there); a period's revenue line and its prior year exist when the period was built on them.
+- **The what-if's mixed rows** (about 40): `RowChange.before` and `after` are `float | str` because the terminal switch stores method names, so every numeric read was a finding.
+- **Variables reused with another type** (about 15): `revenue` as a fact and then as a three-year sum in `_drivers`; `columns` grown from a 9-tuple to an 11-tuple; `notes` rebound to their coded form; a loop variable reused in `reproduce`'s print.
+- **Containers typed looser or tighter than what they hold** (about 15): `Singles.reader` and `filings` as `object`; `list[Coded | str]` parameters given `list[Coded]` (invariance); `dict[str, str]` parameters given `Literal` values; `Filing.filed_at` declared `date` while `_Filings.get` stores `None` for an accession no stored fact names (its `form` was already `str | None`, and every reader already checked).
+- **Defaults and inferred types** (about 8): `changes: list = ()`, empty dicts and lists, the `**{kind: amount}` bundle in `parse_change`.
+
+## Plan
+
+**Step 0. This section.** As in parts 1 to 4, the design review is the gatekeeper's PR review: configuration plus type fixes, no change on stored data.
+
+**Step 1. The scope and the 188 findings (one commit).**
+
+1. `pyproject.toml` `files` gains `domains/analysis`; `tests/shared_kernel/test_type_check.py` `SCOPE` keeps it there.
+2. Two checked readers instead of `None` passed on: `Assumption.number()` (the value, or a `ValueError` naming a choice's row) and, on the filings side, `Fact.fiscal()` and `Fact.own_accession()` (a `ValueError` naming the fact for a broken row). `RowChange.before_value` and `after_value` do the same for the what-if (a `ValueError` on the terminal switch, which no numeric path reads).
+3. `dcf.index_rows` leaves out a choice's row (no value, nothing to look up), still refusing two rows for one key; `sources.output_trace` reads the terminal choice from the rows instead of the index. `post_check_notes` skips a choice too.
+4. `math_engine`: `load_history` and `fallback_backtest` key only facts with a fiscal year (one without could never be looked up); `resolve` and the seed's basis check count reported facts instead of truthy ones; `_snapshot` reads the price download through `market.store.loaded_fetch` (the coded `market_data_not_loaded` for a bare `TypeError`); `EngineResult.add` takes a `float` (no caller passes `None`); `_drivers`'s summed revenue is `revenue_sum`; `_balance` binds `current_assets` once after the required check; `_length` gives a flow's period.
+5. `reported`: `Filing.filed_at` is `date | None`; `_line` keeps `plain` only when a one-basis figure replaced it; `_ratios` and `_growth` raise on a period with no revenue (the period was chosen for it) and return the existing "prior missing" ratio when the prior revenue is absent; `_series_revenue` names a series period with no revenue; `_kept_note` takes its check; `Mapping` for the note dictionaries.
+6. `inputs`, `single_values`, `whatif`, `runs`, `report`, `montecarlo`, `__main__`, `misdated_facts`, `interest_caveats`, `reading_rules`: annotations; `_filing_dict` for a filing that is always there; an uncoded `EngineError` in the working-capital chart is re-raised instead of shown as a chart gap with no code; `montecarlo.save_simulation` draws an unset seed with `secrets.randbits(63)` (as `orchestration.graph.start` since part 2; seeds are stored, so simulations still reproduce); `evaluation.run_ranges` leaves a filing with no date out of the restatement's latest day (before, a `TypeError`).
+7. `domains/analysis/reading_rules.md`: a row under version 19 for the new fingerprint.
+8. Tests: `tests/analysis/test_type_guards.py` (7) checks the readers above, the index, the what-if row, `parse_change`, `misdated_fact` and `resolve`.
+
+Exit: `mypy` clean on 113 files; ruff, ruff format and the full pytest suite green (4,461 passed, 10 skipped before the new file); `reproduce --all` on the restored snapshot reproduces every stored run as before.
+
+**Result (dec.18.2026).** `mypy` clean on 113 files; 4,469 passed and 10 skipped locally (the 7 new tests among them); on the snapshot of dec.10.2026, `reproduce --all` gives 2,764 of 2,764 runs reproduced to the cent.
+
+## Alternatives considered
+
+- **`assert x is not None` and `typing.cast`.** Rejected as in parts 1 to 4.
+- **Two row types for the what-if** (a number change and a method switch). Cleaner types, but the app and the stored sources read `RowChange` as one shape; two checked properties keep the shape.
+- **Type `index_rows` as `float | None`.** Every driver read would need a check; leaving the choice's row out matches what the index is for (numbers by name and period).
+
+## Files
+
+`pyproject.toml`, `domains/analysis/{__main__,dcf,inputs,interest_caveats,math_engine,misdated_facts,montecarlo,reading_rules,report,reported,runs,schemas,single_values,sources,whatif}.py`, `domains/analysis/reading_rules.md`, `domains/fundamentals/schemas.py`, `domains/evaluation/run_ranges.py`, `tests/shared_kernel/test_type_check.py`, `tests/analysis/test_type_guards.py`, this doc.
+
+## Product impact
+
+None. No call, field, code, text or number the app reads changes. `Filing.filed_at` was already `None` for an unknown accession at runtime; only its declared type says so now. The new errors fire only on rows the engine never stores.
+
+## What is next (after part 5)
+
+`webapp/` (4 findings, the front-end team's code: post in `docs/team-sync.md` first), the last directory under #917.

@@ -53,7 +53,7 @@ def render(conn: sqlite3.Connection, run_id: str) -> str:
     gaps = _gaps(conn, run_id, rows, out)
 
     def a(name: str, period: str = SINGLE) -> float:
-        return by_key[(name, period)].value
+        return by_key[(name, period)].number()
 
     def o(name: str, period: str = SINGLE) -> float:
         return out[(name, period)]
@@ -125,7 +125,7 @@ def render(conn: sqlite3.Connection, run_id: str) -> str:
     seed = sorted((p, r) for (n, p), r in by_key.items() if n == dcf.SEED)
     lines.append(
         "- **Revenue seed** (last 4 actual quarters, USD millions): "
-        + "; ".join(f"{p} {_m(r.value)} ({r.method})" for p, r in seed)
+        + "; ".join(f"{p} {_m(r.number())} ({r.method})" for p, r in seed)
     )
 
     lines += [
@@ -175,7 +175,7 @@ def render(conn: sqlite3.Connection, run_id: str) -> str:
         if r.name.startswith(("history:", "balance:")):
             mark = " **(fallback)**" if r.method.startswith("fallback") else ""
             lines.append(
-                f"| {r.name.split(':', 1)[1]}{mark} | {r.period} | {_m(r.value)} | {r.method} |"
+                f"| {r.name.split(':', 1)[1]}{mark} | {r.period} | {_m(r.number())} | {r.method} |"
             )
 
     lines += ["", "## Warnings", ""] + (_warning_lines(conn, run_id) or ["None."])
