@@ -99,7 +99,7 @@ None. `webapp/` imports `PipelineError` nowhere (checked), and no call, field, c
 
 # Part 3: the type check widens to the filings layer (`domains/fundamentals/`)
 
-Status: PR #923 open (dec.18.2026); gatekeeper GO with no blocking items (its note 2, name the two callers of `_with_changes`, fixed; note 1, a `revenue_parts._axis_dict` check on `view.filing` that can no longer be false, left as harmless). Branch `backlog-917-mypy-fundamentals`.
+Status: merged (dec.18.2026) as v0.10.160, PR #923, merge `5b73487`; gatekeeper GO with no blocking items (its note 2, name the two callers of `_with_changes`, fixed; note 1, a `revenue_parts._axis_dict` check on `view.filing` that can no longer be false, left as harmless). Branch `backlog-917-mypy-fundamentals`.
 
 ## Problem
 
