@@ -227,6 +227,8 @@ After part 4, the last engine directory #917 names is `domains/analysis/` (the D
 
 Exit: `mypy` clean on 113 files; ruff, ruff format and the full pytest suite green (4,461 passed, 10 skipped before the new file); `reproduce --all` on the restored snapshot reproduces every stored run as before.
 
+**Result (dec.18.2026).** `mypy` clean on 113 files; 4,468 passed and 10 skipped locally (the 7 new tests among them); on the snapshot of dec.10.2026, `reproduce --all` gives 2,764 of 2,764 runs reproduced to the cent.
+
 ## Alternatives considered
 
 - **`assert x is not None` and `typing.cast`.** Rejected as in parts 1 to 4.
