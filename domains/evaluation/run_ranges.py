@@ -672,7 +672,9 @@ def coverage_cells(
     flags: set[tuple[str, str, str]] | None = None,
     pools: tuple[str, ...] = R.POOLS,
 ) -> list[Cell]:
-    """Inside, below and above p10–p90, per pool, scope (all companies, this one) and item."""
+    """Inside, below and above p10–p90, per pool, scope (all companies, this one) and item.
+    Every count reads only scored rows (backlog #862); the width reads every row with a band,
+    as M9's width always has."""
     cells: list[Cell] = []
     for pool in pools:
         alls: dict[str, float | None] = {}
