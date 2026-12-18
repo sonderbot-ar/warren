@@ -110,6 +110,7 @@ FREE_TEXT = """
     evaluation | ranges test | --guidance
     evaluation | ranges reproduce | --build
     evaluation | ranges scaled-test | --build
+    evaluation | ranges coverage-tests | --build
     evaluation | ranges basis-flags-check | --build
     evaluation | ranges basis-flags-check | --ticker
     evaluation | ranges reproduce | --guidance
