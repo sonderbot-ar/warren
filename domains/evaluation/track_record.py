@@ -586,7 +586,7 @@ def range_cell(
     rows = RR.scored(mine)
     c = RR.cover(rows)
     quarters = len({r["period"] for r in rows})
-    clusters = len({RR.calendar_quarter(r["period_end"]) for r in rows})
+    clusters = RR.n_clusters(rows)
     iv = RR.cluster_bootstrap(rows) if rows else None
     other = RR.cover(RR.scored(others)).share
     missing = _few("few_scored", quarters) if quarters < MIN_QUARTERS else None
@@ -602,25 +602,25 @@ def range_cell(
     if flagged is not None:
         hit = [r for r in rows if (r["period"], r["horizon"]) in flagged]
         changes, outside = len(hit), sum(not RR.is_inside(r) for r in hit)
-    fallback: tuple[int | None, int | None, dict | None, int | None] = (None, None, None, None)
-    if scaled:
-        fallback = _fallback_fields(rows, others, by_origin)
+    fallback = _fallback_fields(rows, others, by_origin) if scaled else {}
+    w = wilson(c.share, clusters) if c.share is not None else None
     return RangeCell(
-        c.inside, c.below, c.above, c.n, quarters, clusters, c.share, list(iv) if iv else None,
-        TARGET, list(ACCEPTABLE), None if missing else RN.verdict(c.share),
-        read[0] <= TARGET <= read[1] if judged and read is not None else None, width, other,
-        differs,
-        RR.cover(RR.scored(by_origin)).share, changes, outside, missing, _many_inside(c, edge),
-        list(w) if (w := wilson(c.share, clusters) if c.share is not None else None) else None,
-        clusters if c.share is not None else None,
-        *fallback,
-        list(edge.read) if edge else None,
+        inside=c.inside, below=c.below, above=c.above, n_rows=c.n, n_quarters=quarters,
+        n_clusters=clusters, share=c.share, interval=list(iv) if iv else None,
+        target=TARGET, acceptable=list(ACCEPTABLE),
+        verdict=None if missing else RN.verdict(c.share),
+        target_in_interval=read[0] <= TARGET <= read[1] if judged and read is not None else None,
+        width=width, others_share=other, differs_from_others=differs,
+        share_by_origin=RR.cover(RR.scored(by_origin)).share,
+        basis_changes=changes, basis_changes_outside=outside, missing=missing,
+        notes=_many_inside(c, edge), wilson_interval=list(w) if w else None,
+        wilson_n=clusters if c.share is not None else None,
+        bound=list(edge.read) if edge else None,
+        **fallback,
     )  # fmt: skip
 
 
-def _fallback_fields(
-    rows: list[dict], others: list[dict], by_origin: list[dict]
-) -> tuple[int, int, dict, int]:
+def _fallback_fields(rows: list[dict], others: list[dict], by_origin: list[dict]) -> dict:
     """n_fallback, n_fallback_by_origin, without_fallback and others_n_fallback of a scaled
     cell (backlog #785 part 2b): `rows` are its scored deduplicated rows."""
     own = [r for r in rows if not r.get("fallback")]
@@ -632,12 +632,12 @@ def _fallback_fields(
         "n_quarters": quarters, "share": c.share,
         "verdict": None if missing else RN.verdict(c.share), "missing": missing,
     }  # fmt: skip
-    return (
-        sum(bool(r.get("fallback")) for r in rows),
-        sum(bool(r.get("fallback")) for r in RR.scored(by_origin)),
-        without,
-        sum(bool(r.get("fallback")) for r in RR.scored(others)),
-    )
+    return {
+        "n_fallback": sum(bool(r.get("fallback")) for r in rows),
+        "n_fallback_by_origin": sum(bool(r.get("fallback")) for r in RR.scored(by_origin)),
+        "without_fallback": without,
+        "others_n_fallback": sum(bool(r.get("fallback")) for r in RR.scored(others)),
+    }
 
 
 def _diffs(xs: list[tuple[Row, ItemRow]], per_quarter: bool) -> list[float]:
