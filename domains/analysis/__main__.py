@@ -8,6 +8,7 @@
     python -m domains.analysis debt-checks [--ticker XOM] [--as-of 2026-11-15] [--near-misses]
     python -m domains.analysis misdated-scan [--ticker KO] [--as-of 2026-11-27]
     python -m domains.analysis tax-screen [--ticker PG] [--as-of 2026-12-19]
+    python -m domains.analysis tax-reconciliation [--ticker AAPL] [--as-of 2026-12-19]
     python -m domains.analysis simulate --run-id AAPL_2024-03-31_1 --shocks FILE [--n] [--seed]
     python -m domains.analysis reproduce-sim --sim-id AAPL_2024-03-31_1_sim1
     python -m domains.analysis reported --ticker AAPL --period latest-quarter [--as-of 2026-11-02]
@@ -38,6 +39,9 @@ row is no longer found, and never writes the file.
 within 5 points of its bounds that stay in, each year's distance from the company's other years'
 median rate, and what each window keeping a near-bound year would read without it (backlog #405).
 Nothing is stored and no rule changes.
+`tax-reconciliation` shows, per profitable fiscal year, whether the tax footnote's reconciliation
+as tagged in EDGAR's company facts adds up to the year's tax, the untagged rest, and the tagged
+one-off lines (backlog #939). Nothing is stored and no rule changes.
 """
 
 import argparse
@@ -289,6 +293,47 @@ def cmd_tax_screen(args: argparse.Namespace) -> int:
     print("Inside years closest to a bound:")
     for name, year, away in closest_to_bound(companies):
         print(f"      {name:5} FY{year.fiscal_year} {year.rate:7.1%}  {away * 100:.1f} pts away")
+    return 0
+
+
+def cmd_tax_reconciliation(args: argparse.Namespace) -> int:
+    from domains.analysis.tax_reconciliation import (
+        CLOSES,
+        LIST_FROM,
+        all_recon,
+        largest_rests,
+        lines,
+        tagged_one_offs,
+    )
+
+    as_of = args.as_of if args.as_of is not None else last_ended_day(datetime.now(UTC))
+    ticker = args.ticker.upper() if args.ticker else None
+    with get_db_connection() as conn:
+        companies = list(all_recon(conn, as_of, ticker))
+    print(
+        f"Tax reconciliation as tagged, known on {as_of.isoformat()} (a table closes when its "
+        f"tagged lines come within {CLOSES * 100:.1f} pts of the year's rate)"
+    )
+    for company in companies:
+        print("\n".join(lines(company)))
+    years = [y for c in companies for y in c.years]
+    closes = sum(1 for y in years if y.status == "closes")
+    other = sum(1 for y in years if y.status_other_reading == "closes")
+    print(
+        f"All companies: {closes} of {len(years)} profitable years close "
+        f"({other} with ambiguous signs read as filed)"
+    )
+    print(f"Largest untagged rests (from {LIST_FROM * 100:.0f} pt):")
+    for name, year in largest_rests(companies):
+        rest = year.residual_points or 0.0
+        print(f"      {name:5} FY{year.fiscal_year} {year.rate:7.1%}  {rest * 100:+.1f} pts")
+    print(f"Tagged one-off lines (from {LIST_FROM * 100:.0f} pt):")
+    for name, year, line in tagged_one_offs(companies):
+        share = line.amount / year.pretax
+        print(
+            f"      {name:5} FY{year.fiscal_year} {year.rate:7.1%}  {line.one_off} "
+            f"{share * 100:+.1f} pts ({line.tag}); less its tax line {year.rate - share:.1%}"
+        )
     return 0
 
 
@@ -992,6 +1037,14 @@ def build_parser() -> argparse.ArgumentParser:
     ts.add_argument("--ticker", help="one company (default: every company)")
     ts.add_argument("--as-of", type=day, help="YYYY-MM-DD (default: the last ended New York day)")
     ts.set_defaults(func=cmd_tax_screen)
+
+    tr = commands.add_parser(
+        "tax-reconciliation",
+        help="how much of each year's tax reconciliation the filings tag, and its one-offs (#939)",
+    )
+    tr.add_argument("--ticker", help="one company (default: every company)")
+    tr.add_argument("--as-of", type=day, help="YYYY-MM-DD (default: the last ended New York day)")
+    tr.set_defaults(func=cmd_tax_reconciliation)
 
     fr = commands.add_parser(
         "fresh-runs",
