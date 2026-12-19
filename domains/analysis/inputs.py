@@ -1054,8 +1054,9 @@ def _kept_years_today(
     pooled = [r for r in cell_rows if r.method_code in POOLED_METHODS]
     if not pooled or len(pooled) != len(cell_rows):
         return None  # a statutory run, or an owner's or what-if value on any row
-    first = pooled[0]
-    row = by_period[first.period]
+    row = by_period.get(pooled[0].period)
+    if row is None:
+        return None
     # the window is every history year the row's derived source names, kept or not
     window = _used(row.name, row, stored.get((row.name, row.period), []), "years_sum_ratio", None)
     run_years = sorted({u for r in pooled for u in r.used})
@@ -1138,7 +1139,9 @@ def _kept_years_today(
 
 def _todays_run(conn: sqlite3.Connection, run, today_value: float) -> str | None:
     """The newest other baseline of the run's company and date whose tax rate is today's value
-    (to 1e-9 relative): a run made under today's rule, for the app to offer. None if none."""
+    (to 1e-9 relative): a run made under today's rule, for the app to offer. None if none.
+    `debt_tax_rate` is one row equal to every `tax_rate` row on a baseline (no what-if), so it
+    stands for the run's tax rate."""
     found = conn.execute(
         "SELECT r.run_id FROM runs r JOIN assumptions a ON a.run_id = r.run_id "
         "AND a.name = 'debt_tax_rate' "

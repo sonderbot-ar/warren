@@ -59,6 +59,16 @@ Exit: tests green; ruff, format, mypy clean.
 
 Serves brief Q3, Q5 and Q8 and every *Estimación* card that shows the tax-rate chart, on an older run (picked by id: a link from the track record, or two runs side by side). Adds one cell note code, `kept_years_differ_today`, with the params above, on `tax_rate` and `debt_tax_rate`; the app words it from the params (Spanish owed by the front-end team) and can offer the run under today's rules (`today_run_id`). On the snapshot it shows on about 7% of stored runs (Exxon, Microsoft, Caterpillar, Johnson & Johnson and Coca-Cola runs made before nov.14; none for Apple, P&G or Walmart). On the default screen (the newest run, read under today's rules) it never shows. Nothing renamed or removed; no other field, code, text or number changes.
 
+## Results (dec.19.2026)
+
+Restored snapshot of dec.10.2026 (schema 29 after migrations). `inputs_behind` on all 2,764 stored baselines, asking for the first quarter's NOPAT and the WACC (27.6 minutes on 8 processes; none refused):
+
+- **192 runs get the note, on both tax cells:** Exxon 74, Microsoft 33, Caterpillar 29, Johnson & Johnson 28, Coca-Cola 28; Apple, P&G and Walmart none. The same 192, by company, as the analyst's independent count at design time.
+- All 192 are runs stored before #393; today's rule keeps fewer years on each (`years_sum_ratio_kept_years`): 148 leave a one-off year out, 44 a loss year; none switches to the statutory rate, none is clipped. The run's rate and today's differ by 14.1 points at the median, 26.3 at most.
+- `XOM_2019-08-19_1`: 13.81% → 30.80% (FY2018), offers `XOM_2019-08-19_3`. `CAT_2019-10-23_1`: 43.42% → 21.71% (FY2018), offers `CAT_2019-10-23_3`. As the issue says.
+- Every noted run has a `today_run_id`; none of the runs offered gets the note itself.
+- Checks: ruff, ruff format, mypy (114 files) clean; 4,515 passed, 10 skipped locally; CI green. Gatekeeper's two notes taken (a missing row returns no note instead of a `KeyError`; a comment on why `debt_tax_rate` stands for the run's rate).
+
 ## Design review (dec.19.2026)
 
 - **Explainer:** 13 places it had to guess; fixed the ones that changed the plan: the window and how it is recovered, the pooled formula, the statutory lookup, where the clip happens, the shared function's signature, per-row vs per-cell for a what-if, the tolerances, the Step 3 scope. The app's pick among several fresh runs is now `today_run_id`.
