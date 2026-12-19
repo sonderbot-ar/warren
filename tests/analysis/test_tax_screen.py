@@ -119,6 +119,16 @@ def test_the_distance_from_the_median_leaves_the_year_itself_out():
     assert [g[1].fiscal_year for g in largest_gaps([c])] == [2019, 2017, 2018]
 
 
+def test_the_earlier_years_median_reads_only_years_filed_before():
+    c = company_of(year(2016, 0.35), year(2017, 0.33), year(2018, 0.20), year(2019, 0.21))
+    assert c.from_prior_median(c.years[0]) is None  # no earlier year
+    assert c.from_prior_median(c.years[2]) == pytest.approx(0.20 - 0.34)
+    assert c.from_prior_median(c.years[3]) == pytest.approx(0.21 - 0.33)
+    # the other years' median looks ahead: FY2016 against FY2017-FY2019
+    assert c.from_median(c.years[0]) == pytest.approx(0.35 - 0.21)
+    assert [g[1].fiscal_year for g in largest_gaps([c], n=2, prior=True)] == [2018, 2019]
+
+
 def test_a_loss_year_has_no_distance_and_a_lone_year_no_median():
     c = company_of(year(2017, None), year(2018, 0.25))
     assert c.from_median(c.years[0]) is None

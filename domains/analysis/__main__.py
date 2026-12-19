@@ -283,6 +283,9 @@ def cmd_tax_screen(args: argparse.Namespace) -> int:
     print("Inside years furthest from their company's other years' median:")
     for name, year, gap in largest_gaps(companies):
         print(f"      {name:5} FY{year.fiscal_year} {year.rate:7.1%}  {gap * 100:+.1f} pts")
+    print("Inside years furthest from their company's earlier years' median:")
+    for name, year, gap in largest_gaps(companies, prior=True):
+        print(f"      {name:5} FY{year.fiscal_year} {year.rate:7.1%}  {gap * 100:+.1f} pts")
     print("Inside years closest to a bound:")
     for name, year, away in closest_to_bound(companies):
         print(f"      {name:5} FY{year.fiscal_year} {year.rate:7.1%}  {away * 100:.1f} pts away")

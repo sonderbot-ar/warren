@@ -115,6 +115,20 @@ class CompanyTaxYears:
         ]
         return year.rate - statistics.median(others) if others else None
 
+    def from_prior_median(self, year: TaxYear) -> float | None:
+        """A profitable year's own rate less the median of the company's *earlier* profitable
+        inside years: what a screen could have known when the year was filed (the #405 analyst:
+        the other years' median looks ahead, so a later regime makes earlier years look odd).
+        None for a loss year or when no earlier year is inside."""
+        if year.rate is None:
+            return None
+        earlier = [
+            y.rate
+            for y in self.years
+            if y.fiscal_year < year.fiscal_year and y.rate is not None and inside(y.rate)
+        ]
+        return year.rate - statistics.median(earlier) if earlier else None
+
     @property
     def flip_risk(self) -> bool:
         """The company's own median rate is within `NEAR_BOUND` of a bound: an ordinary year
@@ -217,15 +231,18 @@ def lines(company: CompanyTaxYears) -> list[str]:
     return out
 
 
-def largest_gaps(companies: list[CompanyTaxYears], n: int = 10) -> list[tuple[str, TaxYear, float]]:
-    """The `n` profitable inside years furthest from their company's other years' median: the
-    one-offs inside the bounds that #405's first gap says pass through (shown, never judged)."""
+def largest_gaps(
+    companies: list[CompanyTaxYears], n: int = 10, prior: bool = False
+) -> list[tuple[str, TaxYear, float]]:
+    """The `n` profitable inside years furthest from their company's other years' median (with
+    `prior`, its earlier years' median): candidates for the one-offs inside the bounds that #405's
+    first gap says pass through (shown, never judged)."""
     gaps = []
     for company in companies:
         for year in company.years:
             if year.rate is None or not inside(year.rate):
                 continue
-            gap = company.from_median(year)
+            gap = company.from_prior_median(year) if prior else company.from_median(year)
             if gap is not None:
                 gaps.append((company.ticker, year, gap))
     return sorted(gaps, key=lambda g: (-abs(g[2]), g[0], g[1].fiscal_year))[:n]
