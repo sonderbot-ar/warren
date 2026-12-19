@@ -39,9 +39,9 @@ from domains.fundamentals.tax_reconciliation import (
 )
 
 # A table closes when its tagged lines come within half a point of the year's own rate: filings
-# round the percent table to a tenth of a point and the amount table to millions, so a complete
-# table of standard tags lands well inside it, and a missing line of half a point or more is
-# one the report should show.
+# round each percent line to a tenth of a point (at most 0.05 off), so ten lines are at most half a
+# point off and typically about 0.1 (the #939 professor); amounts round to millions on billions of
+# pretax income. A missing line of half a point or more is one the report should show.
 CLOSES = 0.005
 # A one-off line or a rest is listed in the closing lists from one point of pretax income (the
 # report's own margin: it chooses what is listed, never what a run reads).
@@ -57,6 +57,10 @@ class Line:
     amount: float  # signed: positive raises the tax
     one_off: str | None
     from_percent: bool
+    # a credit-balance line filed negative: the taxonomy says a positive value lowers the tax,
+    # but some filers enter the sign their table prints (PG's "(2.2)%" FDII line, the #939
+    # analyst), so its sign is read both ways
+    ambiguous: bool = False
 
 
 @dataclass(frozen=True)
@@ -71,6 +75,7 @@ class ReconYear:
     lines: tuple[Line, ...] = ()
     unsigned: tuple[str, ...] = ()  # tags the tag table does not list: not counted
     nested: tuple[str, ...] = ()  # sub-lines left out because their parent line holds them
+    unmatched: tuple[str, ...] = ()  # parent lines counted beside sub-lines they do not equal
 
     @property
     def rate(self) -> float:
@@ -85,6 +90,22 @@ class ReconYear:
         if self.statutory is None:
             return "no_statutory"
         return "closes" if abs(self.residual_points or 0.0) <= CLOSES else "open"
+
+    @property
+    def residual_other_reading(self) -> float | None:
+        """The rest with every ambiguous line read as already signed (its value as filed)."""
+        residual = self.residual
+        if residual is None:
+            return None
+        return residual + 2 * sum(line.amount for line in self.lines if line.ambiguous)
+
+    @property
+    def status_other_reading(self) -> str:
+        """`status` with the ambiguous lines read the other way; the same when there are none."""
+        if self.status in ("no_table", "no_statutory"):
+            return self.status
+        rest = (self.residual_other_reading or 0.0) / self.pretax
+        return "closes" if abs(rest) <= CLOSES else "open"
 
     @property
     def tagged_tax(self) -> float | None:
@@ -125,18 +146,23 @@ class CompanyRecon:
     losses: list[int] = field(default_factory=list)  # loss years: no rate to reconcile (#393)
     unreadable: list[int] = field(default_factory=list)  # no pretax or tax Warren can read
 
-    def count(self, status: str) -> int:
-        return sum(1 for y in self.years if y.status == status)
+    def count(self, status: str, other_reading: bool = False) -> int:
+        return sum(
+            1
+            for y in self.years
+            if (y.status_other_reading if other_reading else y.status) == status
+        )
 
 
 def counted_lines(
     table: FiledTable, pretax: float
-) -> tuple[float | None, list[Line], list[str], list[str]]:
-    """The statutory line, the other counted lines, the unsigned tags and the nested sub-lines of
-    one filed table. A cause filed as both an amount and a percent counts once, as the amount. A
-    parent cause filed with its sub-causes (`TaxCredits` with `TaxCreditsResearch`) counts the
-    parent alone when it equals their sum within `CLOSES`; otherwise every line counts (the
-    parent is then an "other" line beside named ones)."""
+) -> tuple[float | None, list[Line], list[str], list[str], list[str]]:
+    """The statutory line, the other counted lines, the unsigned tags, the nested sub-lines and
+    the unmatched parents of one filed table. A cause filed as both an amount and a percent
+    counts once, as the amount. A parent cause filed with its sub-causes (`TaxCredits` with
+    `TaxCreditsResearch`) counts alone when it equals their sum within `CLOSES`. Otherwise every
+    line counts: the parent is then an "other" line beside named ones, or a total of which only
+    some sub-lines are tagged, which double counts, so it is named in `unmatched`."""
     by_cause: dict[str, ReconLine] = {}
     unsigned: list[str] = []
     for line in table.lines:
@@ -157,20 +183,25 @@ def counted_lines(
     statutory = amount(statutory_line) if statutory_line else None
     amounts = {key: amount(line) for key, line in by_cause.items()}
     nested: set[str] = set()  # causes a parent line holds
+    unmatched: list[str] = []
     for parent in sorted(amounts, key=len):
         children = [k for k in amounts if k != parent and k.startswith(parent)]
         if not children or parent in nested:
             continue
         if abs(amounts[parent] - sum(amounts[k] for k in children)) <= CLOSES * abs(pretax):
             nested.update(children)
+        else:
+            unmatched.append(by_cause[parent].tag)
     lines = []
     for key, line in sorted(by_cause.items()):
         if key in nested:
             continue
         rule = line.rule
         assert rule is not None
-        lines.append(Line(line.tag, key, amounts[key], rule.one_off, line.percent))
-    return statutory, lines, sorted(unsigned), sorted(by_cause[k].tag for k in nested)
+        ambiguous = rule.sign == -1 and line.value < 0
+        lines.append(Line(line.tag, key, amounts[key], rule.one_off, line.percent, ambiguous))
+    nested_tags = sorted(by_cause[k].tag for k in nested)
+    return statutory, lines, sorted(unsigned), nested_tags, sorted(unmatched)
 
 
 def _table_for(tables: list[FiledTable], accession: str | None) -> tuple[FiledTable | None, bool]:
@@ -212,7 +243,7 @@ def company_recon(
             empty = ReconYear(fiscal_year, period_end, pretax.value, tax.value, None, False, None)
             years.append(empty)
             continue
-        statutory, lines, unsigned, nested = counted_lines(table, pretax.value)
+        statutory, lines, unsigned, nested, unmatched = counted_lines(table, pretax.value)
         years.append(
             ReconYear(
                 fiscal_year,
@@ -225,6 +256,7 @@ def company_recon(
                 tuple(lines),
                 tuple(unsigned),
                 tuple(nested),
+                tuple(unmatched),
             )
         )
     return CompanyRecon(ticker, as_of, years, losses, unreadable)
@@ -256,7 +288,10 @@ def lines(company: CompanyRecon) -> list[str]:
         f"{company.ticker:5} {n} profitable years: {company.count('closes')} close within "
         f"{CLOSES * 100:.1f} pts, {company.count('open')} open, "
         f"{company.count('no_statutory')} without a statutory line, "
-        f"{company.count('no_table')} without a table"
+        f"{company.count('no_table')} without a table; "
+        f"{company.count('closes', other_reading=True)} close with ambiguous signs read as filed, "
+        f"{sum(1 for y in company.years if y.status == 'closes' and not y.same_filing)} "
+        "close on a table not filed with the tax figure"
     )
     out = [head]
     if company.losses:
@@ -270,16 +305,22 @@ def lines(company: CompanyRecon) -> list[str]:
             text += f" {year.table.form} {year.table.filed_at.isoformat()} ({where})"
         if year.residual_points is not None:
             text += f"  untagged {_points(year.residual_points)}"
+        if any(line.ambiguous for line in year.lines):
+            other = (year.residual_other_reading or 0.0) / year.pretax
+            text += f" (ambiguous sign: {_points(other)} read as filed)"
         for line in year.one_offs:
             text += f"  {line.one_off} {_points(line.amount / year.pretax)}"
         if year.unsigned:
             text += "  unsigned: " + ", ".join(year.unsigned)
+        if year.unmatched:
+            text += "  parent beside sub-lines: " + ", ".join(year.unmatched)
         out.append(text)
     return out
 
 
 def largest_rests(companies: list[CompanyRecon], n: int = 10) -> list[tuple[str, ReconYear]]:
-    """The `n` years whose untagged rest is largest (from `LIST_FROM`), ties by ticker then year."""
+    """The `n` years whose untagged rest is largest in size (from `LIST_FROM`), ties by ticker
+    then year."""
     rows = [
         (c.ticker, y)
         for c in companies

@@ -318,7 +318,11 @@ def cmd_tax_reconciliation(args: argparse.Namespace) -> int:
         print("\n".join(lines(company)))
     years = [y for c in companies for y in c.years]
     closes = sum(1 for y in years if y.status == "closes")
-    print(f"All companies: {closes} of {len(years)} profitable years close")
+    other = sum(1 for y in years if y.status_other_reading == "closes")
+    print(
+        f"All companies: {closes} of {len(years)} profitable years close "
+        f"({other} with ambiguous signs read as filed)"
+    )
     print(f"Largest untagged rests (from {LIST_FROM * 100:.0f} pt):")
     for name, year in largest_rests(companies):
         rest = year.residual_points or 0.0

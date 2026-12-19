@@ -55,10 +55,10 @@ def table(*lines_: ReconLine) -> FiledTable:
 
 
 def year(tax: float, *lines_: ReconLine, pretax: float = 100.0) -> ReconYear:
-    statutory, counted, unsigned, nested = counted_lines(table(*lines_), pretax)
+    statutory, counted, unsigned, nested, unmatched = counted_lines(table(*lines_), pretax)
     return ReconYear(
         2019, END, pretax, tax, table(*lines_), True, statutory, tuple(counted), tuple(unsigned),
-        tuple(nested),
+        tuple(nested), tuple(unmatched),
     )  # fmt: skip
 
 
@@ -66,7 +66,7 @@ def year(tax: float, *lines_: ReconLine, pretax: float = 100.0) -> ReconYear:
 
 
 def test_a_percent_line_is_its_share_of_pretax_and_a_credit_subtracts():
-    statutory, counted, _, _ = counted_lines(
+    statutory, counted, *_ = counted_lines(
         table(line(STAT_PCT, 0.21, "pure"), line(STATE, 4.0), line(RESEARCH, 2.0)), 200.0
     )
     assert statutory == pytest.approx(42.0)
@@ -74,28 +74,42 @@ def test_a_percent_line_is_its_share_of_pretax_and_a_credit_subtracts():
 
 
 def test_a_cause_filed_as_amount_and_percent_counts_once_as_the_amount():
-    _, counted, _, _ = counted_lines(table(line(STATE_PCT, 0.05, "pure"), line(STATE, 4.0)), 100.0)
+    _, counted, *_ = counted_lines(table(line(STATE_PCT, 0.05, "pure"), line(STATE, 4.0)), 100.0)
     assert [(c.tag, c.amount, c.from_percent) for c in counted] == [(STATE, 4.0, False)]
 
 
 def test_a_parent_equal_to_its_sub_lines_holds_them():
-    _, counted, _, nested = counted_lines(
+    _, counted, _, nested, unmatched = counted_lines(
         table(line(CREDITS, 3.0), line(RESEARCH, 2.0), line(FOREIGN_CREDIT, 1.0)), 100.0
     )
     assert [c.tag for c in counted] == [CREDITS]
-    assert nested == [FOREIGN_CREDIT, RESEARCH]
+    assert (nested, unmatched) == ([FOREIGN_CREDIT, RESEARCH], [])
 
 
 def test_a_parent_beside_named_sub_lines_counts_with_them():
-    _, counted, _, nested = counted_lines(table(line(CREDITS, 3.0), line(RESEARCH, 2.0)), 100.0)
+    _, counted, _, nested, unmatched = counted_lines(
+        table(line(CREDITS, 3.0), line(RESEARCH, 2.0)), 100.0
+    )
     assert sorted(c.amount for c in counted) == [-3.0, -2.0]
-    assert nested == []
+    assert (nested, unmatched) == ([], [CREDITS])  # named, so a double count can be seen
 
 
 def test_an_unlisted_tag_is_named_and_never_counted():
     tag = "IncomeTaxReconciliationSomethingNew"
-    statutory, counted, unsigned, _ = counted_lines(table(line(STAT, 21.0), line(tag, 9.0)), 100.0)
+    statutory, counted, unsigned, *_ = counted_lines(table(line(STAT, 21.0), line(tag, 9.0)), 100.0)
     assert (statutory, counted, unsigned) == (21.0, [], [tag])
+
+
+def test_a_credit_line_filed_negative_is_read_both_ways():
+    # PG FY2019: "(2.2)%" filed as -0.022 on a credit-balance tag (the #939 analyst)
+    deductions = "EffectiveIncomeTaxRateReconciliationDeductions"
+    y = year(18.8, line(STAT, 21.0), line(deductions, -0.022, "pure"))
+    (only,) = y.lines
+    assert only.ambiguous and only.amount == pytest.approx(2.2)  # the taxonomy's reading
+    assert y.status == "open" and y.residual == pytest.approx(-4.4)
+    assert y.status_other_reading == "closes" and y.residual_other_reading == pytest.approx(0.0)
+    plain = year(25.0, line(STAT, 21.0), line(STATE, 4.0))
+    assert not plain.lines[0].ambiguous and plain.status_other_reading == plain.status == "closes"
 
 
 # a year's status
