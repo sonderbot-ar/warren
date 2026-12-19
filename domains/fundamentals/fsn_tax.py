@@ -26,7 +26,7 @@ import tempfile
 import zipfile
 from collections.abc import Callable, Iterable, Iterator
 from dataclasses import dataclass, replace
-from datetime import UTC, date, datetime
+from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -459,14 +459,45 @@ def _tables_of(
         # up to its own total: a coincidence of rounded lines must not drop real lines.
         plain = _nested(base, arcs, runs=False)
         with_runs = _nested(base, arcs, runs=True)
-        out.append(with_runs if with_runs.adds_up and not plain.adds_up else plain)
+        chosen = with_runs if with_runs.adds_up and not plain.adds_up else plain
+        if not chosen.adds_up:  # a running subtotal printed mid-table, the same guard
+            running = _without_running_totals(chosen)
+            chosen = running if running.adds_up else chosen
+        out.append(chosen)
     return out
+
+
+def _without_running_totals(table: PresentedTable) -> PresentedTable:
+    """The table less any line that is the statutory line plus every line above it: a running
+    subtotal printed mid-table (Caterpillar's "Total of taxes at statutory rate plus increases
+    and decreases", FY2008 to FY2014)."""
+    tol = FLOOR[table.kind] / 2
+    kept: list[PresentedLine] = []
+    dropped: list[str] = []
+    for line in table.lines:
+        above = table.statutory + sum(x.presented for x in kept)
+        if kept and abs(line.presented - above) <= tol * (len(kept) + 1):
+            dropped.append(line.tag)
+            continue
+        kept.append(line)
+    nested = tuple(sorted({*table.nested, *dropped}))
+    return replace(table, lines=tuple(kept), nested=nested)
+
+
+def nearest_month_end(day: date) -> date:
+    """The date the FSN data sets give a period ending on `day`: they round `ddate` to the
+    nearest month end (Apple's year ending 2019-09-28 is 20190930; J&J's ending 2017-01-01 is
+    20161231)."""
+    this = date(day.year + day.month // 12, day.month % 12 + 1, 1) - timedelta(days=1)
+    last = date(day.year, day.month, 1) - timedelta(days=1)
+    return this if (this - day) <= (day - last) else last
 
 
 def presented_tables(
     files: Iterable[TaxFiltered], ciks: Iterable[str | int], as_of: date
 ) -> dict[date, list[PresentedTable]]:
-    """Every 10-K's and 10-K/A's reconciliation table for each fiscal year end, filed on or
+    """Every 10-K's and 10-K/A's reconciliation table for each fiscal year end (rounded to the
+    nearest month end, as the SEC gives it: `nearest_month_end`), filed on or
     before `as_of` (point in time), oldest filing first. Per filing and year, the candidate
     report with the most valued lines is the table; a tie is kept and marked ambiguous."""
     wanted = {int(c) for c in ciks}

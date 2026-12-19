@@ -729,3 +729,39 @@ def test_the_fetch_command_fetches_each_zip_that_holds_a_filing(company, monkeyp
     out = capsys.readouterr().out
     assert "2020q1_notes: " in out
     assert "no notes data set on the SEC's listing for filings dated" in out
+
+
+def test_a_running_subtotal_printed_mid_table_is_left_out_when_that_makes_it_add_up():
+    """Caterpillar FY2008-FY2014 print "Total of taxes at statutory rate plus increases and
+    decreases" between the lines: the statutory line plus every line above it."""
+    b = Build()
+    running = "IncomeTaxReconciliationTotalOfStatutoryAmountPlusIncreasesAndDecreases"
+    amount_table(b, b.filing(), 1000, [(STATE, 10, False), (running, 1010, False),
+                                       (OTHER, 5, False)], 1015)  # fmt: skip
+    ((table,),) = b.tables().values()
+    assert table.adds_up
+    assert [x.tag for x in table.lines] == [STATE, OTHER]
+    assert running in table.nested
+
+
+def test_a_line_equal_to_the_lines_above_stays_when_the_table_adds_up_with_it():
+    b = Build()
+    amount_table(b, b.filing(), 1000, [(STATE, 10, False), (OTHER, 1010, False)], 2020)
+    ((table,),) = b.tables().values()
+    assert table.adds_up and [x.tag for x in table.lines] == [STATE, OTHER]
+
+
+@pytest.mark.parametrize(
+    "day, month_end",
+    [
+        (date(2019, 9, 28), date(2019, 9, 30)),  # Apple's 52-week year
+        (date(2017, 1, 1), date(2016, 12, 31)),  # J&J's year that ends in January
+        (date(2026, 1, 31), date(2026, 1, 31)),
+        (date(2019, 12, 15), date(2019, 11, 30)),
+        (date(2019, 12, 16), date(2019, 12, 31)),
+    ],
+)
+def test_the_sec_rounds_a_period_end_to_the_nearest_month_end(day, month_end):
+    from domains.fundamentals.fsn_tax import nearest_month_end
+
+    assert nearest_month_end(day) == month_end

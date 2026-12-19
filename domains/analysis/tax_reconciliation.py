@@ -36,6 +36,7 @@ from domains.fundamentals.fsn_tax import (
     PresentedTable,
     TaxFiltered,
     load_cached,
+    nearest_month_end,
     presented_tables,
 )
 from domains.fundamentals.tax_reconciliation import (
@@ -477,7 +478,7 @@ def company_fsn(
             continue
         fact = tax.facts[0] if tax.facts else None
         period_end = fact.period_end if fact else pretax.facts[0].period_end
-        found = tables.get(period_end, [])
+        found = tables.get(nearest_month_end(period_end), [])
         accession = fact.accession_no if fact else None
         same = [t for t in found if t.accession_no == accession]
         table = same[0] if same else (found[-1] if found else None)
