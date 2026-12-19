@@ -511,7 +511,7 @@ def test_the_fsn_command(company, monkeypatch, capsys):
     assert (
         "All companies, 6 profitable years, close: presented 1 of 6, taxonomy 0 of 6, "
         "as_filed 1 of 6; 1 add up to their own total as printed; 5 without a table; "
-        "0 read from a newer table; 0 ambiguous; 0 two-axis values"
+        "0 read from another filing's table; 0 ambiguous; 0 two-axis values"
     ) in text
     assert "Close as printed on both checks (own total and the engine's tax): 1" in text
     assert "Under ASU 2023-09 (years from 2024-12-16): 0 of 0 close as printed" in text

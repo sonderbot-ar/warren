@@ -369,7 +369,9 @@ class FsnYear:
     pretax: float
     tax: float
     table: PresentedTable | None
-    same_filing: bool  # the table is from the filing of the tax figure a run reads (else newest)
+    # the table is from the filing of the tax figure a run reads; else the newest table for the
+    # year, which can be older than that filing (Coca-Cola FY2023 and FY2024, the #943 gatekeeper)
+    same_filing: bool
 
     @property
     def rate(self) -> float:
@@ -536,7 +538,7 @@ def fsn_lines(company: CompanyFsn) -> list[str]:
         if table is None:
             out.append(text + "  no_table")
             continue
-        where = "the tax figure's filing" if year.same_filing else "newer table"
+        where = "the tax figure's filing" if year.same_filing else "another filing's table"
         own = "adds up" if table.adds_up else "does not add up"
         text += (
             f"  {table.kind} table, {table.form} {table.filed_at.isoformat()} ({where}), "
