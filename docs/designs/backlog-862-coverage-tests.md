@@ -106,6 +106,8 @@ The before-results claim needs one correction: after the dedup moved before the 
 
 **What this means.** The ranges miss at about the right rate overall, but when a shock moves a company, the pooled range takes several quarters to widen, so its misses bunch. That echoes v0.10.119's "the range learns late" reading (not met then on coverage by run position). Since the gate is met, the owner gets a decision card: whether a "the misses came in runs" reading should reach students. The recommendation is no verdict change now: the evidence is one 2021 shock and two edge-case pairs.
 
+**The owner's choice (dec.19.2026):** keep it in the report. No verdict, note or screen changes; the check is re-run as new quarters are filed.
+
 ## Design review
 
 Run dec.18.2026 on the first draft (commit on this branch).
