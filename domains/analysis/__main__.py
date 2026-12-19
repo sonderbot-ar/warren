@@ -373,8 +373,8 @@ def _tax_reconciliation_fsn(as_of: date, ticker: str | None) -> int:
         + f"; {sum(1 for y in years if y.adds_up)} add up to their own total as printed; "
         f"{sum(1 for y in years if y.table is None)} without a table; "
         f"{sum(1 for y in years if y.table is not None and not y.same_filing)} read from "
-        f"another filing's table; {sum(1 for y in years if y.table is not None and y.table.ambiguous)} "
-        "ambiguous; "
+        f"another filing's table; "
+        f"{sum(1 for y in years if y.table is not None and y.table.ambiguous)} ambiguous; "
         f"{sum(len(y.table.two_axis) for y in years if y.table is not None)} two-axis values"
     )
     both = [y for y in years if y.status("presented") == "closes" and y.adds_up]
