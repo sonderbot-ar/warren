@@ -91,6 +91,7 @@ FREE_TEXT = """
     analysis | sources | --name
     analysis | debt-checks | --ticker
     analysis | misdated-scan | --ticker
+    analysis | tax-screen | --ticker
     analysis | fresh-runs | --ticker
     analysis | notes | --run-id
     analysis | inputs | --run-id
@@ -260,7 +261,7 @@ def test_the_walk_finds_the_options_it_should():
     assert _is_shared_check(dated[("fundamentals", "revenue-parts fetch", "--since")])
     assert dated[("fundamentals", "report", "--as-of")] is day  # added after its group
     assert dated[("orchestration", "run", "--as-of")] is day
-    assert len(dated) == 21
+    assert len(dated) == 22  # tax-screen --as-of (#405)
     # options inside a mutually exclusive group are seen, with their command
     assert ("fundamentals", "ingest", "--all") in found
     assert ("webapp", "", "--port") in found

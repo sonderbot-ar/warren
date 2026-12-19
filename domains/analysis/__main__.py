@@ -7,6 +7,7 @@
     python -m domains.analysis fallbacks [--as-of 2026-10-26]
     python -m domains.analysis debt-checks [--ticker XOM] [--as-of 2026-11-15] [--near-misses]
     python -m domains.analysis misdated-scan [--ticker KO] [--as-of 2026-11-27]
+    python -m domains.analysis tax-screen [--ticker PG] [--as-of 2026-12-19]
     python -m domains.analysis simulate --run-id AAPL_2024-03-31_1 --shocks FILE [--n] [--seed]
     python -m domains.analysis reproduce-sim --sim-id AAPL_2024-03-31_1_sim1
     python -m domains.analysis reported --ticker AAPL --period latest-quarter [--as-of 2026-11-02]
@@ -33,6 +34,10 @@ runs stored before them their codes, only where the rebuilt text matches the sto
 `misdated-scan` lists annual figures a filing may have put under the wrong year and compares them
 with `misdated_facts.csv` (backlog #613): it exits 1 when a candidate is not listed or a listed
 row is no longer found, and never writes the file.
+`tax-screen` lists, per company, the fiscal years the tax rate's year screen leaves out, the years
+within 5 points of its bounds that stay in, each year's distance from the company's other years'
+median rate, and what each window keeping a near-bound year would read without it (backlog #405).
+Nothing is stored and no rule changes.
 """
 
 import argparse
@@ -253,6 +258,37 @@ def cmd_debt_checks(args: argparse.Namespace) -> int:
         for check in all_debt_checks(conn, as_of, args.ticker):
             if check.near_miss or not args.near_misses:
                 print(line(check))
+    return 0
+
+
+def cmd_tax_screen(args: argparse.Namespace) -> int:
+    from domains.analysis.tax_screen import (
+        NEAR_BOUND,
+        all_tax_years,
+        closest_to_bound,
+        largest_gaps,
+        lines,
+    )
+
+    as_of = args.as_of if args.as_of is not None else last_ended_day(datetime.now(UTC))
+    ticker = args.ticker.upper() if args.ticker else None
+    with get_db_connection() as conn:
+        companies = list(all_tax_years(conn, as_of, ticker))
+    print(
+        f"Tax rate year screen as known on {as_of.isoformat()} "
+        f"(near a bound: inside the bounds, within {NEAR_BOUND * 100:.0f} points of one)"
+    )
+    for company in companies:
+        print("\n".join(lines(company)))
+    print("Inside years furthest from their company's other years' median:")
+    for name, year, gap in largest_gaps(companies):
+        print(f"      {name:5} FY{year.fiscal_year} {year.rate:7.1%}  {gap * 100:+.1f} pts")
+    print("Inside years furthest from their company's earlier years' median:")
+    for name, year, gap in largest_gaps(companies, prior=True):
+        print(f"      {name:5} FY{year.fiscal_year} {year.rate:7.1%}  {gap * 100:+.1f} pts")
+    print("Inside years closest to a bound:")
+    for name, year, away in closest_to_bound(companies):
+        print(f"      {name:5} FY{year.fiscal_year} {year.rate:7.1%}  {away * 100:.1f} pts away")
     return 0
 
 
@@ -949,6 +985,13 @@ def build_parser() -> argparse.ArgumentParser:
     ms.add_argument("--ticker", help="one company (default: every company)")
     ms.add_argument("--as-of", type=day, help="YYYY-MM-DD (default: the last ended New York day)")
     ms.set_defaults(func=cmd_misdated_scan)
+
+    ts = commands.add_parser(
+        "tax-screen", help="where the tax rate's year screen fires or nearly does (#405)"
+    )
+    ts.add_argument("--ticker", help="one company (default: every company)")
+    ts.add_argument("--as-of", type=day, help="YYYY-MM-DD (default: the last ended New York day)")
+    ts.set_defaults(func=cmd_tax_screen)
 
     fr = commands.add_parser(
         "fresh-runs",
