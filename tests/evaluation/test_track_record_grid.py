@@ -327,6 +327,76 @@ def test_not_yet_scorable_failed_and_left_out(company):
     assert notes["left_out"] == {"dates": ["2021-05-15"]}
 
 
+def test_a_case_an_older_batch_scored_but_the_newest_left_out_is_named(company):
+    """Backlog #442 item 2: a later grid batch that does not score every earlier case again would
+    silently shrink the section; the case is named as not re-scored, not as failed."""
+    old = batch(company, "eval_g_1", "2021-06-01T00:00:00Z")
+    new = batch(company, "eval_g_2", "2021-06-02T00:00:00Z")
+    grid_quarter(company, old, date(2021, 2, 15))
+    grid_quarter(company, old, date(2021, 3, 15), period="FY2021Q2")
+    grid_quarter(company, new, date(2021, 3, 15), period="FY2021Q2")
+    case(company, date(2021, 4, 15))  # in no batch: failed
+    g = grid(company)
+    notes = {n.code: n.params for n in g.notes}
+    assert g.batch_id == new and [r.case_id for r in g.rows] == ["TST_2021-03-15"]
+    assert notes["grid_cases_not_rescored"] == {
+        "case_ids": ["TST_2021-02-15"], "batch_id": new, "older_batch_ids": [old],
+    }  # fmt: skip
+    assert notes["grid_cases_failed"] == {"case_ids": ["TST_2021-04-15"], "batch_id": new}
+
+
+def test_a_dirty_or_mixed_older_batch_does_not_count_as_scoring_a_case(company):
+    dirty = batch(company, "eval_g_1", "2021-06-01T00:00:00Z", "v-clean+dirty")
+    new = batch(company, "eval_g_2", "2021-06-02T00:00:00Z")
+    grid_quarter(company, dirty, date(2021, 2, 15))
+    grid_quarter(company, new, date(2021, 3, 15), period="FY2021Q2")
+    notes = {n.code: n.params for n in grid(company).notes}
+    assert "grid_cases_not_rescored" not in notes
+    assert notes["grid_cases_failed"]["case_ids"] == ["TST_2021-02-15"]
+
+
+def test_the_newest_older_batch_is_named_when_several_scored_the_case(company):
+    b1 = batch(company, "eval_g_1", "2021-06-01T00:00:00Z")
+    b2 = batch(company, "eval_g_2", "2021-06-02T00:00:00Z")
+    b3 = batch(company, "eval_g_3", "2021-06-03T00:00:00Z")
+    for b in (b1, b2):
+        grid_quarter(company, b, date(2021, 2, 15))
+    grid_quarter(company, b3, date(2021, 3, 15), period="FY2021Q2")
+    assert T.grid_batches(company) == [b3, b2, b1]
+    notes = {n.code: n.params for n in grid(company).notes}
+    assert notes["grid_cases_not_rescored"]["older_batch_ids"] == [b2]
+    assert "grid_cases_failed" not in notes
+
+
+def test_an_older_batch_holding_only_a_news_row_does_not_count(company):
+    """The same test as `grid_cases_failed`: a baseline row, not any row (analyst, #442)."""
+    old = batch(company, "eval_g_1", "2021-06-01T00:00:00Z")
+    new = batch(company, "eval_g_2", "2021-06-02T00:00:00Z")
+    cid, rid = case(company, date(2021, 2, 15))
+    result(company, old, cid, rid, "llm_masked", "revenue", 1, "FY2021Q1", 100.0, 110.0)
+    grid_quarter(company, new, date(2021, 3, 15), period="FY2021Q2")
+    notes = {n.code: n.params for n in grid(company).notes}
+    assert "grid_cases_not_rescored" not in notes
+    assert notes["grid_cases_failed"]["case_ids"] == ["TST_2021-02-15"]
+
+
+def test_an_older_batch_whose_forecast_awaited_its_actual_still_counts(company):
+    old = batch(company, "eval_g_1", "2021-06-01T00:00:00Z")
+    new = batch(company, "eval_g_2", "2021-06-02T00:00:00Z")
+    grid_quarter(company, old, date(2021, 2, 15), status="missing", filed=None)
+    grid_quarter(company, new, date(2021, 3, 15), period="FY2021Q2")
+    notes = {n.code: n.params for n in grid(company).notes}
+    assert notes["grid_cases_not_rescored"]["case_ids"] == ["TST_2021-02-15"]
+
+
+def test_every_case_rescored_gives_no_note(company):
+    old = batch(company, "eval_g_1", "2021-06-01T00:00:00Z")
+    new = batch(company, "eval_g_2", "2021-06-02T00:00:00Z")
+    for b in (old, new):
+        grid_quarter(company, b, date(2021, 2, 15))
+    assert "grid_cases_not_rescored" not in codes(grid(company))
+
+
 def test_a_company_with_no_grid_row_gets_a_coded_gap(company):
     company.execute(
         "INSERT INTO companies (cik, ticker, name) VALUES ('0000000002', 'OTH', 'Other')"
