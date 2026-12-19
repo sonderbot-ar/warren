@@ -107,7 +107,7 @@ def score(rows: Iterable[dict], answers: Mapping[str, dict], today: date) -> dic
             got = check(Reading.from_dict(raw), row["text"], today)
             fields, missing = compare(got, expected), False
         right = all(fields[f] for f in FIELDS)
-        unsure = missing or got.unsure
+        unsure = missing or got is None or got.unsure
         per_question.append(
             {
                 "id": row["id"],
