@@ -144,6 +144,36 @@ def cmd_revenue_parts_fetch(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_tax_tables_fetch(args: argparse.Namespace) -> int:
+    """Fetch every notes data set zip that holds a universe 10-K or 10-K/A, keeping its tax
+    reconciliation reports (#943)."""
+    from domains.fundamentals import fsn_tax
+    from domains.fundamentals.tax_reconciliation import company_facts_document
+
+    download = fsn_client.http_downloader()
+    with get_db_connection() as conn:
+        apply_migrations(conn)
+        ciks = _fsn_ciks(conn)
+        rows = conn.execute("SELECT cik FROM companies ORDER BY ticker").fetchall()
+    if not rows:
+        print("no company ingested: run fundamentals ingest --all first")
+        return 1
+    dates: set = set()
+    for (cik,) in rows:
+        dates |= fsn_tax.filing_dates(company_facts_document(cik))
+    listing = fsn_client.list_files(download)
+    found = {n for d in dates if (n := fsn_tax.zip_for(d, listing))}
+    names = sorted(found, key=fsn_client.file_period)
+    missing = sorted(d for d in dates if fsn_tax.zip_for(d, listing) is None)
+    for name in names:
+        filtered = fsn_tax.fetch_tax_file(name, ciks, download, refresh=args.refresh)
+        print(f"{name}: {filtered.rows()}")
+    if missing:
+        dated = ", ".join(map(str, missing))
+        print(f"no notes data set on the SEC's listing for filings dated {dated}")
+    return 0
+
+
 def _period(text: str) -> tuple[int, str]:
     match = re.fullmatch(r"FY(\d{4})(Q[1-4])?", text.upper())
     if match is None:
@@ -290,6 +320,13 @@ def build_parser() -> argparse.ArgumentParser:
     )
     fetch.add_argument("--refresh", action="store_true")
     fetch.set_defaults(func=cmd_revenue_parts_fetch)
+    tables = commands.add_parser("tax-tables", help="the 10-K tax reconciliation tables (#943)")
+    tax_actions = tables.add_subparsers(dest="action", required=True)
+    tax_fetch = tax_actions.add_parser(
+        "fetch", help="download the notes data sets that hold a universe 10-K, keep the tax notes"
+    )
+    tax_fetch.add_argument("--refresh", action="store_true")
+    tax_fetch.set_defaults(func=cmd_tax_tables_fetch)
     show = actions.add_parser("show")
     show.add_argument("--ticker", required=True)
     show.add_argument("--period", help="FY2025 or FY2025Q3 (default: the last --years years)")
