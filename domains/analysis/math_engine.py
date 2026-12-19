@@ -2220,8 +2220,7 @@ def _drivers(
     tax_sources = [src.derived(*tax_inputs)]
     tax_sum = _sum(result, "tax", fiscal_years)
     pretax_sum = _sum(result, "pretax", fiscal_years)
-    # a multiplication, so a zero pretax sum never reaches a division (backlog #385)
-    if pretax_sum <= PRETAX_MARGIN_FLOOR * revenue_sum:
+    if uses_statutory_tax(pretax_sum, revenue_sum):
         clipped, tax_method = _statutory_tax(
             result, fiscal_years, span, tax_sum, pretax_sum, revenue_sum
         )
@@ -2344,6 +2343,13 @@ def tax_years(pretax_tax: dict[int, tuple[float, float]]) -> TaxYears:
     left_out = len(outside) < len(profitable)
     kept = [y for y in profitable if not (left_out and y in outside)]
     return TaxYears(loss, outside, bool(outside) and left_out, kept)
+
+
+def uses_statutory_tax(pretax_sum: float, revenue_sum: float) -> bool:
+    """Whether a window's tax rate is the statutory rate (backlog #385): its pretax income is at
+    or below `PRETAX_MARGIN_FLOOR` of its revenue. A multiplication, so a zero pretax sum never
+    reaches a division. Shared by the engine and `inputs`' `kept_years_differ_today` (#489)."""
+    return pretax_sum <= PRETAX_MARGIN_FLOOR * revenue_sum
 
 
 # The notes that say the tax rate reads only some of the window's years.
