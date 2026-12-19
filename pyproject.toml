@@ -34,6 +34,7 @@ files = [
     "domains/fundamentals",
     "domains/evaluation",
     "domains/analysis",
+    "webapp",
 ]
 python_version = "3.11"
 plugins = ["pydantic.mypy"]

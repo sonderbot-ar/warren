@@ -25,15 +25,19 @@ same weights. Claude's current models refuse a temperature, so none is sent.
 
 from __future__ import annotations
 
+import importlib
 import json
 import urllib.error
 import urllib.request
 from dataclasses import dataclass, field
 from datetime import date
-from typing import Protocol
+from typing import TYPE_CHECKING, Literal, Protocol
 
 from webapp.reader.prompt import answer_schema, system_prompt, user_message
 from webapp.reader.reading import Reading, check
+
+if TYPE_CHECKING:
+    from anthropic.types import MessageParam, OutputConfigParam, TextBlockParam
 
 SEED = 7
 MAX_TOKENS = 400
@@ -82,9 +86,10 @@ class LlamaCppBackend:
     name: str = field(default="llama-cpp-python", init=False)
 
     def __post_init__(self) -> None:
-        from llama_cpp import Llama  # optional: only for running the exam without Ollama
+        # optional and not pinned: only for running the exam without Ollama, so it has no types
+        llama_cpp = importlib.import_module("llama_cpp")
 
-        self._llm = Llama(
+        self._llm = llama_cpp.Llama(
             model_path=self.model_path,
             n_ctx=self.n_ctx,
             n_threads=self.n_threads,
@@ -127,7 +132,7 @@ def closed_schema(schema):
 @dataclass
 class ClaudeBackend:
     model: str = "claude-haiku-5-5"
-    effort: str = "low"
+    effort: Literal["low", "medium", "high", "xhigh", "max"] = "low"
     max_tokens: int = 2000
     name: str = field(default="anthropic", init=False)
     usage: list = field(default_factory=list, init=False)
@@ -147,17 +152,22 @@ class ClaudeBackend:
         )
 
     def complete(self, system: str, user: str, schema: dict) -> str:
+        # the rules are the same for every question, so they are cached after the first
+        rules: list[TextBlockParam] = [
+            {"type": "text", "text": system, "cache_control": {"type": "ephemeral"}}
+        ]
+        question: list[MessageParam] = [{"role": "user", "content": user}]
+        output: OutputConfigParam = {
+            "effort": self.effort,
+            "format": {"type": "json_schema", "schema": closed_schema(schema)},
+        }
         try:
             msg = self._client.messages.create(
                 model=self.model,
                 max_tokens=self.max_tokens,
-                # the rules are the same for every question, so they are cached after the first
-                system=[{"type": "text", "text": system, "cache_control": {"type": "ephemeral"}}],
-                messages=[{"role": "user", "content": user}],
-                output_config={
-                    "effort": self.effort,
-                    "format": {"type": "json_schema", "schema": closed_schema(schema)},
-                },
+                system=rules,
+                messages=question,
+                output_config=output,
             )
         except self._anthropic.APIError as e:
             raise OSError(f"{type(e).__name__}: {e}") from e
