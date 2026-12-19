@@ -294,3 +294,14 @@ def test_rule_a_catches_a_new_plain_text_option(type_, monkeypatch):
 
     monkeypatch.setattr(module, "build_parser", with_start)
     assert _plain(_options("domains.market.__main__")) - _free_text() == {("market", "", "--start")}
+
+
+def test_the_tax_tables_options_are_seen_and_need_no_free_text_entry():
+    """Backlog #943: `--source` has choices and `tax-tables fetch --refresh` takes no value, so
+    neither belongs in FREE_TEXT."""
+    found = {**_options("domains.fundamentals.__main__"), **_options("domains.analysis.__main__")}
+    source = found[("analysis", "tax-reconciliation", "--source")]
+    assert tuple(source.choices) == ("companyfacts", "fsn") and source.default == "companyfacts"
+    assert found[("fundamentals", "tax-tables fetch", "--refresh")].nargs == 0
+    assert ("analysis", "tax-reconciliation", "--source") not in _free_text()
+    assert ("fundamentals", "tax-tables fetch", "--refresh") not in _free_text()

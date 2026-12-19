@@ -27,15 +27,24 @@ team's measurements, not for the app. Nothing is stored and no reading rule chan
 import sqlite3
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field
-from datetime import date
+from datetime import date, timedelta
 from typing import Any
 
 from domains.analysis.math_engine import EngineError, load_history, resolve
+from domains.fundamentals.fsn_tax import (
+    PresentedLine,
+    PresentedTable,
+    TaxFiltered,
+    load_cached,
+    nearest_month_end,
+    presented_tables,
+)
 from domains.fundamentals.tax_reconciliation import (
     FiledTable,
     ReconLine,
     company_facts_document,
     filed_tables,
+    load_tags,
 )
 
 # A table closes when its tagged lines come within half a point of the year's own rate: filings
@@ -339,3 +348,211 @@ def tagged_one_offs(companies: list[CompanyRecon]) -> list[tuple[str, ReconYear,
         for line in y.one_offs
         if abs(line.amount / y.pretax) >= LIST_FROM
     ]
+
+
+# --- The tables as the filing presents them (backlog #943) --------------------------------
+
+# Three readings of a table's signs, for a student: "as printed in the 10-K" (a line's value,
+# minus it when its label is negating), "as the XBRL dictionary signs it" (#939's tag table; a
+# custom or unlisted tag has no sign, so the reading is incomplete) and "as typed into the data".
+READINGS = ("presented", "taxonomy", "as_filed")
+# ASU 2023-09's new reconciliation applies to annual periods beginning after 2024-12-15.
+ASU_2023_09_STARTS = date(2024, 12, 16)
+
+
+@dataclass(frozen=True)
+class FsnYear:
+    """One profitable fiscal year against the table its 10-K presents (FSN data sets)."""
+
+    fiscal_year: int
+    period_end: date
+    pretax: float
+    tax: float
+    table: PresentedTable | None
+    # the table is from the filing of the tax figure a run reads; else the newest table for the
+    # year, which can be older than that filing (Coca-Cola FY2023 and FY2024, the #943 gatekeeper)
+    same_filing: bool
+
+    @property
+    def rate(self) -> float:
+        return self.tax / self.pretax
+
+    @property
+    def scale(self) -> float:
+        """What turns a table value into currency: pretax for a percent table."""
+        return self.pretax if self.table is not None and self.table.kind == "percent" else 1.0
+
+    def signed(self, line: PresentedLine, reading: str) -> float | None:
+        if reading == "presented":
+            return line.presented
+        if reading == "as_filed":
+            return line.value
+        rule = None if line.custom else load_tags().get(line.tag)
+        return None if rule is None else rule.sign * line.value
+
+    def rest(self, reading: str) -> float | None:
+        """The engine's tax less the statutory line and the signed lines, in currency; None
+        without a table, or when a line has no sign under the reading."""
+        if self.table is None:
+            return None
+        signed = [self.signed(line, reading) for line in self.table.lines]
+        if any(v is None for v in signed):
+            return None
+        total = self.table.statutory + sum(v for v in signed if v is not None)
+        return self.tax - total * self.scale
+
+    def rest_points(self, reading: str) -> float | None:
+        rest = self.rest(reading)
+        return None if rest is None else rest / self.pretax
+
+    def status(self, reading: str) -> str:
+        """`no_table`, `incomplete` (a line with no sign under the reading), `closes` (within
+        `CLOSES` of the engine's tax) or `open`."""
+        if self.table is None:
+            return "no_table"
+        points = self.rest_points(reading)
+        if points is None:
+            return "incomplete"
+        return "closes" if abs(points) <= CLOSES else "open"
+
+    @property
+    def adds_up(self) -> bool:
+        """The table, as printed, adds up to its own total line."""
+        return self.table is not None and self.table.adds_up
+
+    @property
+    def asu_2023_09(self) -> bool:
+        """A year under ASU 2023-09's new table: it began (52 weeks before its end, the day
+        after the year before ended) on or after 2024-12-16."""
+        return self.period_end - timedelta(days=364) >= ASU_2023_09_STARTS
+
+    def candidates(self) -> list[tuple[PresentedLine, float, str]]:
+        """Lines from `LIST_FROM` of pretax, as printed, that are a custom tag or carry a #939
+        one-off role: candidates for a later rule, not identified one-offs."""
+        if self.table is None:
+            return []
+        out = []
+        tags = load_tags()
+        for line in self.table.lines:
+            share = line.presented * self.scale / self.pretax
+            rule = None if line.custom else tags.get(line.tag)
+            why = "custom" if line.custom else (rule.role if rule and rule.one_off else "")
+            if why and abs(share) >= LIST_FROM:
+                out.append((line, share, why))
+        return out
+
+
+@dataclass(frozen=True)
+class CompanyFsn:
+    ticker: str
+    as_of: date
+    years: list[FsnYear]
+    losses: list[int] = field(default_factory=list)
+    unreadable: list[int] = field(default_factory=list)
+
+    def count(self, status: str, reading: str = "presented") -> int:
+        return sum(1 for y in self.years if y.status(reading) == status)
+
+
+def company_fsn(
+    conn: sqlite3.Connection,
+    ticker: str,
+    ciks: list[str],
+    as_of: date,
+    files: list[TaxFiltered],
+) -> CompanyFsn:
+    history = load_history(conn, ciks[0], as_of)
+    tables = presented_tables(files, ciks, as_of)
+    years: list[FsnYear] = []
+    losses: list[int] = []
+    unreadable: list[int] = []
+    for fiscal_year in sorted({y for (name, y) in history.annual if name == "revenue"}):
+        get = history.year(fiscal_year)
+        where = f"FY{fiscal_year}"
+        try:
+            pretax = resolve("pretax", get, where)
+            tax = resolve("tax", get, where)
+        except EngineError:
+            unreadable.append(fiscal_year)
+            continue
+        if pretax.value <= 0:
+            losses.append(fiscal_year)
+            continue
+        fact = tax.facts[0] if tax.facts else None
+        period_end = fact.period_end if fact else pretax.facts[0].period_end
+        found = tables.get(nearest_month_end(period_end), [])
+        accession = fact.accession_no if fact else None
+        same = [t for t in found if t.accession_no == accession]
+        table = same[0] if same else (found[-1] if found else None)
+        years.append(FsnYear(fiscal_year, period_end, pretax.value, tax.value, table, bool(same)))
+    return CompanyFsn(ticker, as_of, years, losses, unreadable)
+
+
+def universe_ciks(cik: str) -> list[str]:
+    """A company's CIK and its linked successor's (Exxon's holding company), whose filings
+    the ingest merges in (#573)."""
+    from domains.fundamentals.edgar_client import pad_cik
+    from domains.fundamentals.universe import load_universe
+
+    out = [cik]
+    for company in load_universe():
+        if company.cik is not None and pad_cik(company.cik) == pad_cik(cik):
+            if company.successor_linked and company.successor_cik:
+                out.append(company.successor_cik)
+    return out
+
+
+def all_fsn(
+    conn: sqlite3.Connection,
+    as_of: date,
+    ticker: str | None = None,
+    files: list[TaxFiltered] | None = None,
+) -> Iterator[CompanyFsn]:
+    """Each company's years against its presented tables (default: the cached FSN files)."""
+    held = files if files is not None else load_cached()
+    rows = conn.execute("SELECT ticker, cik FROM companies ORDER BY ticker").fetchall()
+    for name, cik in rows:
+        if ticker is None or name == ticker:
+            yield company_fsn(conn, name, universe_ciks(cik), as_of, held)
+
+
+def fsn_lines(company: CompanyFsn) -> list[str]:
+    """The report for one company: a header with its counts per reading, then one line per
+    profitable year."""
+    years = company.years
+    head = (
+        f"{company.ticker:5} {len(years)} profitable years; close within {CLOSES * 100:.1f} pts "
+        "of the engine's tax: "
+        + ", ".join(f"{r} {company.count('closes', r)}" for r in READINGS)
+        + f"; {sum(1 for y in years if y.adds_up)} add up to their own total as printed, "
+        f"{company.count('no_table')} without a table"
+    )
+    out = [head]
+    if company.losses:
+        out.append("      loss years: " + ", ".join(f"FY{y}" for y in company.losses))
+    if company.unreadable:
+        out.append("      unreadable: " + ", ".join(f"FY{y}" for y in company.unreadable))
+    for year in years:
+        text = f"      FY{year.fiscal_year} {year.rate:6.1%}"
+        table = year.table
+        if table is None:
+            out.append(text + "  no_table")
+            continue
+        where = "the tax figure's filing" if year.same_filing else "another filing's table"
+        own = "adds up" if table.adds_up else "does not add up"
+        text += (
+            f"  {table.kind} table, {table.form} {table.filed_at.isoformat()} ({where}), "
+            f"{own} to its own total"
+        )
+        for reading in READINGS:
+            points = year.rest_points(reading)
+            value = f"{points * 100:+.1f}" if points is not None else "n/a"
+            text += f"; {reading} {year.status(reading)} {value}"
+        if table.ambiguous:
+            text += "  AMBIGUOUS"
+        if table.two_axis:
+            text += f"  two-axis values {len(table.two_axis)}"
+        for line, share, why in year.candidates():
+            text += f"  [{why} {share * 100:+.1f}: {line.label}]"
+        out.append(text)
+    return out

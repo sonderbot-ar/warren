@@ -308,6 +308,8 @@ def cmd_tax_reconciliation(args: argparse.Namespace) -> int:
 
     as_of = args.as_of if args.as_of is not None else last_ended_day(datetime.now(UTC))
     ticker = args.ticker.upper() if args.ticker else None
+    if args.source == "fsn":
+        return _tax_reconciliation_fsn(as_of, ticker)
     with get_db_connection() as conn:
         companies = list(all_recon(conn, as_of, ticker))
     print(
@@ -334,6 +336,70 @@ def cmd_tax_reconciliation(args: argparse.Namespace) -> int:
             f"      {name:5} FY{year.fiscal_year} {year.rate:7.1%}  {line.one_off} "
             f"{share * 100:+.1f} pts ({line.tag}); less its tax line {year.rate - share:.1%}"
         )
+    return 0
+
+
+def _tax_reconciliation_fsn(as_of: date, ticker: str | None) -> int:
+    from domains.analysis.tax_reconciliation import (
+        CLOSES,
+        LIST_FROM,
+        READINGS,
+        all_fsn,
+        fsn_lines,
+    )
+    from domains.fundamentals.fsn_tax import load_cached
+
+    files = load_cached()
+    if not files:
+        print("no tax tables fetched: run python -m domains.fundamentals tax-tables fetch")
+        return 1
+    with get_db_connection() as conn:
+        companies = list(all_fsn(conn, as_of, ticker, files))
+    print(
+        f"Tax reconciliation as the 10-K presents it (SEC notes data sets, {len(files)} files), "
+        f"known on {as_of.isoformat()}; a year closes within {CLOSES * 100:.1f} pts of the "
+        "engine's tax"
+    )
+    for company in companies:
+        print("\n".join(fsn_lines(company)))
+    years = [y for c in companies for y in c.years]
+
+    def closing(group: list, reading: str = "presented") -> str:
+        return f"{sum(1 for y in group if y.status(reading) == 'closes')} of {len(group)}"
+
+    print(
+        f"All companies, {len(years)} profitable years, close: "
+        + ", ".join(f"{r} {closing(years, r)}" for r in READINGS)
+        + f"; {sum(1 for y in years if y.adds_up)} add up to their own total as printed; "
+        f"{sum(1 for y in years if y.table is None)} without a table; "
+        f"{sum(1 for y in years if y.table is not None and not y.same_filing)} read from "
+        f"another filing's table; "
+        f"{sum(1 for y in years if y.table is not None and y.table.ambiguous)} ambiguous; "
+        f"{sum(len(y.table.two_axis) for y in years if y.table is not None)} two-axis values"
+    )
+    both = [y for y in years if y.status("presented") == "closes" and y.adds_up]
+    print(f"Close as printed on both checks (own total and the engine's tax): {len(both)}")
+    new = [y for y in years if y.asu_2023_09]
+    old = [y for y in years if not y.asu_2023_09]
+    print(
+        f"Under ASU 2023-09 (years from 2024-12-16): {closing(new)} close as printed, "
+        f"{sum(1 for y in new if y.adds_up)} add up to their own total; before it: "
+        f"{closing(old)}, {sum(1 for y in old if y.adds_up)}"
+    )
+    recent = [y for c in companies for y in c.years[-3:]]
+    good = sum(1 for y in recent if y.status("presented") == "closes" and y.adds_up)
+    print(
+        f"Today's windows (each company's last three profitable years): {good} of "
+        f"{len(recent)} close as printed on both checks"
+    )
+    print(f"Candidate lines (custom tags or one-off roles, from {LIST_FROM * 100:.0f} pt):")
+    for company in companies:
+        for year in company.years:
+            for line, share, why in year.candidates():
+                print(
+                    f"      {company.ticker:5} FY{year.fiscal_year} {year.rate:7.1%}  {why} "
+                    f"{share * 100:+.1f} pts  {line.label} ({line.tag})"
+                )
     return 0
 
 
@@ -1044,6 +1110,12 @@ def build_parser() -> argparse.ArgumentParser:
     )
     tr.add_argument("--ticker", help="one company (default: every company)")
     tr.add_argument("--as-of", type=day, help="YYYY-MM-DD (default: the last ended New York day)")
+    tr.add_argument(
+        "--source",
+        choices=("companyfacts", "fsn"),
+        default="companyfacts",
+        help="companyfacts (#939) or fsn: the tables as the 10-K presents them (#943)",
+    )
     tr.set_defaults(func=cmd_tax_reconciliation)
 
     fr = commands.add_parser(
