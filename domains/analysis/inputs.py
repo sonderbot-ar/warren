@@ -1004,8 +1004,13 @@ def _inputs_behind(
         if cell.gap is None and name in DRIVER_CELLS:  # single values check their own
             cell = _with_run_reads(cell, run_values, growth_pairs, reading_versions(singles))
             cell = _with_references(cell)
-        if name in ("tax_rate", "debt_tax_rate") and tax_notes:
-            cell = Cell(cell.name, cell.rows, cell.history, cell.gap, [*tax_notes, *cell.notes])
+        if name in ("tax_rate", "debt_tax_rate"):
+            today = _kept_years_today(conn, run, cell.rows, reached, stored, run_values)
+            first = [today] if today is not None else []
+            if first or tax_notes:
+                cell = Cell(
+                    cell.name, cell.rows, cell.history, cell.gap, [*first, *tax_notes, *cell.notes]
+                )
         cells.append(cell)
     return InputsBehind(
         run_id=run_id,
@@ -1015,6 +1020,137 @@ def _inputs_behind(
         outputs=[{"name": n, "period": p, "value": values.get((n, p))} for n, p in pairs],
         cells=cells,
     )
+
+
+# -- an older run's tax years against today's rule (backlog #489) --------------------------------
+
+KEPT_YEARS_TODAY = "kept_years_differ_today"
+
+
+def _kept_years_today(
+    conn: sqlite3.Connection,
+    run,
+    cell_rows: list[CellRow],
+    reached: list[Assumption],
+    stored: dict,
+    run_values: dict,
+) -> Coded | None:
+    """`kept_years_differ_today` when today's rule (`math_engine.tax_years`, and the statutory
+    switch `uses_statutory_tax`) applied to the run's own stored figures keeps other years than
+    the run pooled: a run stored before #393 or #400. None for a statutory run, an owner's or a
+    what-if value, a window with a stored figure missing, and whenever the years agree (always on
+    a run made under today's rule). Only the rule differs here; a figure read differently is
+    `run_read_differently` on the chart's point."""
+    from domains.analysis.math_engine import (
+        PRETAX_MARGIN_FLOOR,
+        TAX_JURISDICTION,
+        TAX_RATE_BOUNDS,
+        tax_years,
+        uses_statutory_tax,
+    )
+    from domains.analysis.statutory_tax import StatutoryRateError, statutory_rate
+
+    by_period = {a.period: a for a in reached}
+    pooled = [r for r in cell_rows if r.method_code in POOLED_METHODS]
+    if not pooled or len(pooled) != len(cell_rows):
+        return None  # a statutory run, or an owner's or what-if value on any row
+    row = by_period.get(pooled[0].period)
+    if row is None:
+        return None
+    # the window is every history year the row's derived source names, kept or not
+    window = _used(row.name, row, stored.get((row.name, row.period), []), "years_sum_ratio", None)
+    run_years = sorted({u for r in pooled for u in r.used})
+    if not window or not run_years:
+        return None
+    figures: dict[int, tuple[float, float, float]] = {}
+    for label in window:
+        pretax, tax, revenue = (
+            run_values.get((f"history:{item}", label)) for item in ("pretax", "tax", "revenue")
+        )
+        if pretax is None or tax is None or revenue is None:
+            return None  # no note rather than a guess
+        figures[int(label[2:])] = (pretax, tax, revenue)
+    years = sorted(figures)
+    pretax_sum = sum(figures[y][0] for y in years)
+    revenue_sum = sum(figures[y][2] for y in years)
+    low, high = TAX_RATE_BOUNDS
+    as_of = date.fromisoformat(run["as_of"])
+    span = f"{window[0]}-{window[-1]}" if len(window) > 1 else window[0]
+    params: dict = {"period": span, "run_years": run_years, "run_value": row.value}
+    if uses_statutory_tax(pretax_sum, revenue_sum):
+        try:
+            law = statutory_rate(TAX_JURISDICTION, as_of)
+        except StatutoryRateError:
+            return None
+        params |= {
+            "today_method": "statutory_tax_rate",
+            "today_years": [],
+            "loss_years": [],
+            "outside_years": [],
+            "outside_rates": [],
+            "low": low,
+            "high": high,
+            "today_rate": law.rate,
+            "today_value": law.rate,
+            "today_clipped": False,
+            "pretax_sum": pretax_sum,
+            "revenue_sum": revenue_sum,
+            "pretax_margin": pretax_sum / revenue_sum if revenue_sum else None,
+            "floor": PRETAX_MARGIN_FLOOR,
+            "jurisdiction": law.jurisdiction,
+            "law": law.law,
+            "enacted_on": law.enacted_on.isoformat(),
+            "applies_from": law.applies_from.isoformat(),
+            "source": law.source,
+        }
+    else:
+        chosen = tax_years({y: (figures[y][0], figures[y][1]) for y in years})
+        today_years = [f"FY{y}" for y in chosen.kept]
+        if today_years == run_years:
+            return None
+        outside = chosen.outside if chosen.outside_left_out else []
+        rate = fm.pooled_ratio(
+            [figures[y][1] for y in chosen.kept], [figures[y][0] for y in chosen.kept]
+        )
+        used = min(max(rate, low), high)
+        params |= {
+            "today_method": "years_sum_ratio_kept_years"
+            if len(chosen.kept) < len(years)
+            else "years_sum_ratio",
+            "today_years": today_years,
+            "loss_years": [f"FY{y}" for y in chosen.loss],
+            "outside_years": [f"FY{y}" for y in outside],
+            "outside_rates": [fm.ratio(figures[y][1], figures[y][0]) for y in outside],
+            "low": low,
+            "high": high,
+            "today_rate": rate,
+            "today_value": used,
+            "today_clipped": used != rate,
+        }
+    params["today_run_id"] = _todays_run(conn, run, params["today_value"])
+    shown = ", ".join(params["today_years"]) or "the statutory rate"
+    return Coded(
+        KEPT_YEARS_TODAY,
+        params,
+        f"this run pooled {', '.join(run_years)} to {row.value:.1%}; today's rule, on the same "
+        f"figures, reads {shown}: {params['today_value']:.1%}",
+    )
+
+
+def _todays_run(conn: sqlite3.Connection, run, today_value: float) -> str | None:
+    """The newest other baseline of the run's company and date whose tax rate is today's value
+    (to 1e-9 relative): a run made under today's rule, for the app to offer. None if none.
+    `debt_tax_rate` is one row equal to every `tax_rate` row on a baseline (no what-if), so it
+    stands for the run's tax rate."""
+    found = conn.execute(
+        "SELECT r.run_id FROM runs r JOIN assumptions a ON a.run_id = r.run_id "
+        "AND a.name = 'debt_tax_rate' "
+        "WHERE r.ticker = ? AND r.as_of = ? AND r.run_id != ? AND r.seed IS NULL "
+        "AND r.parent_run_id IS NULL AND abs(a.value - ?) <= 1e-9 * max(1.0, abs(?)) "
+        "ORDER BY r.created_at DESC, r.run_id DESC LIMIT 1",
+        (run["ticker"], run["as_of"], run["run_id"], today_value, today_value),
+    ).fetchone()
+    return found["run_id"] if found is not None else None
 
 
 def _period_order(period: str):
