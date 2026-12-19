@@ -1,6 +1,6 @@
 # Backlog #865: one story told twice in the events the AI reads
 
-Status: stopped at design (dec.15.2026): a word rule between events is not precise enough, measured on stored runs; the next step waits on the owner's choice (Where the work stopped). Branch `backlog-865-split-stories`. From the #859 check (`docs/designs/backlog-859-cluster-check.md`, Results).
+Status: stopped at design (dec.15.2026): a word rule between events is not precise enough, measured on stored runs. The owner chose a free local sentence model on dec.19.2026; the next run designs it (Where the work stopped). Branch `backlog-865-split-stories`. From the #859 check (`docs/designs/backlog-859-cluster-check.md`, Results).
 
 ## Problem
 
@@ -93,4 +93,4 @@ Waiting on the owner's choice (decision card, dec.15.2026), between:
 2. **The AI groups each date's chosen events into stories**: one short call per date, a fraction of a cent with Haiku, on every news run from then on; costs money.
 3. **Leave grouping as it is**: keep the note that one story can count twice (brief.md line 135), and revisit with #892.
 
-The next run starts from the owner's answer: option 1 or 2 gets its own design doc on this branch, using the review points above (best score, the first event's span, `PARAMS_V1` pinned, stored cases kept on version 1, the bar on merges into chosen stories).
+**Owner's answer (dec.19.2026): option 1, the free local sentence model**, including installing its package and downloading the model. The next run writes that design on this branch; it must keep the model free (no paid service), pin the package and model versions, and keep CI able to run without the model download where it can. Originally: the next run starts from the owner's answer: option 1 or 2 gets its own design doc on this branch, using the review points above (best score, the first event's span, `PARAMS_V1` pinned, stored cases kept on version 1, the bar on merges into chosen stories).
