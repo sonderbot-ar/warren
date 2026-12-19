@@ -28,6 +28,7 @@ difference.
     python -m domains.evaluation ranges streak-test [--out FILE] [--write]
     python -m domains.evaluation ranges streak-why [--out FILE]
     python -m domains.evaluation ranges bias-check [--out FILE]
+    python -m domains.evaluation ranges coverage-tests [--build B] [--out FILE]
 
 M9 (honest ranges): `origins` runs the baseline on the 1st of every month for every company and
 stores each forecast quarter's miss; `test` builds every range from the misses public on its
@@ -300,6 +301,33 @@ def cmd_ranges_bias_check(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_ranges_coverage_tests(args: argparse.Namespace) -> int:
+    """Backlog #862 item 3: do the ranges' misses come at the right rate, and in runs? A report
+    only; nothing is stored."""
+    from domains.evaluation import coverage_tests, ranges, scaled_ranges
+
+    with get_db_connection() as conn:
+        apply_migrations(conn)
+        try:
+            build_id = args.build or scaled_ranges.latest_build(conn)
+            result = coverage_tests.run_tests(conn, build_id)
+        except ranges.RangeError as e:
+            print(f"error: {e}", file=sys.stderr)
+            return 1
+    if not result.cells:
+        print(f"error: build {build_id} has no scored horizon-1 rows", file=sys.stderr)
+        return 1
+    path = (
+        Path(args.out)
+        if args.out
+        else (PROJECT_ROOT / "data" / "reports" / "eval" / f"coverage_tests_{build_id}.md")
+    )
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(coverage_tests.render(result), encoding="utf-8")
+    print(f"{_shown(path)}")
+    return 0
+
+
 def cmd_ranges_streak_why(args: argparse.Namespace) -> int:
     """Backlog #799 item 2: why the scaled range covers better during a streak. A report only;
     nothing is stored."""
@@ -559,6 +587,10 @@ def build_parser() -> argparse.ArgumentParser:
     rbc = rcmd.add_parser("bias-check", help="would a recent-miss correction have helped")
     rbc.add_argument("--out", type=Path, help="where to write the report")
     rbc.set_defaults(func=cmd_ranges_bias_check)
+    rct = rcmd.add_parser("coverage-tests", help="miss rate and runs of misses (#862)")
+    rct.add_argument("--build", help="a stored range build (default: the newest)")
+    rct.add_argument("--out", type=Path, help="where to write the report")
+    rct.set_defaults(func=cmd_ranges_coverage_tests)
     rbf = rcmd.add_parser(
         "basis-flags-check", help="are the change-of-basis flags point in time (#789)"
     )

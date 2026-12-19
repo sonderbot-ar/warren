@@ -672,7 +672,9 @@ def coverage_cells(
     flags: set[tuple[str, str, str]] | None = None,
     pools: tuple[str, ...] = R.POOLS,
 ) -> list[Cell]:
-    """Inside, below and above p10–p90, per pool, scope (all companies, this one) and item."""
+    """Inside, below and above p10–p90, per pool, scope (all companies, this one) and item.
+    Every count reads only scored rows (backlog #862); the width reads every row with a band,
+    as M9's width always has."""
     cells: list[Cell] = []
     for pool in pools:
         alls: dict[str, float | None] = {}
@@ -681,10 +683,11 @@ def coverage_cells(
                     and (scope == "all" or r["ticker"] == ticker)]  # fmt: skip
             width = RR.widths(mine)
             for item in ITEMS:
-                rs = [r for r in mine if r["item"] == item]
+                # scored rows only, as the cover and the edge read count (backlog #862)
+                rs = RR.scored([r for r in mine if r["item"] == item])
                 c = cover(rs)
                 quarters = len({(r["ticker"], r["period"]) for r in rs})
-                clusters = len({RR.calendar_quarter(r["period_end"]) for r in rs})
+                clusters = RR.n_clusters(rs)
                 missing = None
                 if on <= R.ROLLING_FROM:
                     missing = Coded(
@@ -728,13 +731,20 @@ def coverage_cells(
                 elif scope == "all":
                     notes.append(_unchecked(ticker))
                 cells.append(Cell(
-                    pool, scope, item, c.inside, c.below, c.above, c.n, quarters, clusters,
-                    share, list(iv) if iv else None, TARGET, list(ACCEPTABLE),
-                    None if missing else verdict(share),
-                    None if not judged or read is None else read[0] <= TARGET <= read[1],
-                    differs, width[item], changes, outside, R.ROLLING_FROM, missing, notes,
-                    sum(bool(r.get("fallback")) for r in rs) if pool == SCALED else None,
-                    per_horizon(rs), list(bound) if bound else None,
+                    pool=pool, scope=scope, item=item, inside=c.inside, below=c.below,
+                    above=c.above, n=c.n, n_quarters=quarters, n_clusters=clusters,
+                    share=share, interval=list(iv) if iv else None, target=TARGET,
+                    acceptable=list(ACCEPTABLE), verdict=None if missing else verdict(share),
+                    target_in_interval=(
+                        None if not judged or read is None else read[0] <= TARGET <= read[1]
+                    ),
+                    differs_from_all=differs, width=width[item], basis_changes=changes,
+                    basis_changes_outside=outside, origins_from=R.ROLLING_FROM,
+                    missing=missing, notes=notes,
+                    n_fallback=(
+                        sum(bool(r.get("fallback")) for r in rs) if pool == SCALED else None
+                    ),
+                    by_horizon=per_horizon(rs), bound=list(bound) if bound else None,
                 ))  # fmt: skip
     return cells
 
