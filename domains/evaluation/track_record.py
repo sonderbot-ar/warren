@@ -947,14 +947,40 @@ class GridSection:
 def grid_batch(conn: sqlite3.Connection) -> str | None:
     """The newest stored batch whose cases are all grid cases and whose code was clean (a batch
     re-scores every grid case, so the newest holds the latest actuals); None if none."""
+    batches = grid_batches(conn)
+    return batches[0] if batches else None
+
+
+def grid_batches(conn: sqlite3.Connection) -> list[str]:
+    """Every stored clean grid batch, newest first (`grid_batch` is the first)."""
     rows = conn.execute(
         "SELECT b.batch_id, b.code_version FROM eval_batches b WHERE EXISTS (SELECT 1 FROM "
         "eval_results r WHERE r.batch_id = b.batch_id) AND NOT EXISTS (SELECT 1 FROM eval_results "
         "r JOIN eval_cases c USING (case_id) WHERE r.batch_id = b.batch_id "
         "AND c.event_type != ?) ORDER BY b.created_at DESC, b.batch_id DESC", (GRID_EVENT_TYPE,)
     ).fetchall()  # fmt: skip
-    clean = [r["batch_id"] for r in rows if not r["code_version"].endswith("+dirty")]
-    return clean[0] if clean else None
+    return [r["batch_id"] for r in rows if not r["code_version"].endswith("+dirty")]
+
+
+def scored_earlier(conn: sqlite3.Connection, batch_id: str, case_ids: list[str]) -> dict[str, str]:
+    """Of `case_ids`, those an older clean grid batch than `batch_id` holds a baseline row for (a
+    forecast, scored or still waiting for its actual), each with the newest such batch (backlog
+    #442: a later batch must re-score every earlier case). Same test as `grid_cases_failed`'s."""
+    batches = grid_batches(conn)
+    older = batches[batches.index(batch_id) + 1 :] if batch_id in batches else []
+    found: dict[str, str] = {}
+    for older_id in older:
+        held = {
+            r["case_id"]
+            for r in conn.execute(
+                "SELECT DISTINCT case_id FROM eval_results WHERE batch_id = ? AND variant = ?",
+                (older_id, BASIS),
+            )
+        }
+        for case_id in case_ids:
+            if case_id in held and case_id not in found:
+                found[case_id] = older_id
+    return found
 
 
 def _filed_by(r, on: date) -> bool:
@@ -1092,6 +1118,17 @@ def grid_section(
         notes.append(Coded(
             "not_yet_scorable", {"case_ids": waiting},
             f"{len(waiting)} grid dates have no quarter reported by {on} yet",
+        ))  # fmt: skip
+    dropped = scored_earlier(conn, batch_id, failed)
+    failed = [c for c in failed if c not in dropped]
+    if dropped:
+        notes.append(Coded(
+            "grid_cases_not_rescored",
+            {"case_ids": sorted(dropped), "batch_id": batch_id,
+             "older_batch_ids": [dropped[c] for c in sorted(dropped)]},
+            f"{len(dropped)} grid dates are left out because the newest grid batch ({batch_id}) "
+            f"did not score them again, though an older batch held a forecast for them: run the "
+            f"grid batch again over every grid case",
         ))  # fmt: skip
     if failed:
         notes.append(Coded(
